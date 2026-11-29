@@ -75,6 +75,19 @@ class Ritual:
                                explode, np.asarray(at, float), axis, spin, phantom))
         return self
 
+    def fastener(self, fastener, rite=None, explode=1.0, end_rite=None, end_explode=None):
+        """Add the reagents of a fastener from fasteners.install(): the screw, the washer, and the nut or the insert.
+
+        The screw and the washer go on in `rite`. The nut or the insert goes on in `end_rite` (default: `rite`).
+        `end_explode` is the explode distance of the nut or the insert (default: `explode`)."""
+        end_rite = rite if end_rite is None else end_rite
+        end_explode = explode if end_explode is None else end_explode
+        for part in fastener.parts():
+            e = {'screw': explode, 'washer': 0.6 * explode}.get(part.role, end_explode)
+            self.reagent(part.name, part.at, part.axis, end_rite if part.role == 'end' else rite, e, part.direction,
+                         part.spin, part.solid, part.tincture)
+        return self
+
     def resolve(self, kinds):
         known = {r.key for r in self.rites}
         models = {}

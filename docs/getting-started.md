@@ -35,7 +35,7 @@ A chapter is a folder with a rubric (`rubric.toml`) and an incantation (a Python
 part-grimoire inscribe my-box
 ```
 
-This makes `my-box/rubric.toml` and `my-box/my-box.py`: a box with rounded edges and an empty space in the `base` talisman, a cap, and four screws.
+This makes `my-box/rubric.toml` and `my-box/my-box.py`: a box with rounded edges and an empty space in the `base` talisman, and a cap. Four M3 screws hold the cap. They go into four heat-set inserts in the `base` talisman. `install()` from `partgrimoire.fasteners` makes their holes and their reagents. See [Fasteners](fasteners.md).
 
 ![inscribe makes the two files of a new chapter.](assets/figures/term-inscribe.png)
 
@@ -69,9 +69,9 @@ The cast shows one line for each stage. When it stops, the page is in `my-box/pa
 
 *The cast shows one line for each stage, with its time.*
 
-![Three of the pictures that the cast makes for my-box.](assets/figures/my-box-pictures.png)
+![Four of the pictures that the cast makes for my-box, in its illuminations folder.](assets/figures/my-box-pictures.png)
 
-*Three of the pictures that the cast makes for my-box.*
+*Four of the pictures that the cast makes for my-box, in its illuminations folder.*
 
 
 If you cast again and nothing changed, the cast says that the spell is cast. Use `--force` to cast it again.
@@ -83,7 +83,7 @@ If you cast again and nothing changed, the cast says that the spell is cast. Use
 
 ## 5. Change the part
 
-1. Edit `my-box/my-box.py`. For example, change the dimensions in `base()` and `cap()`.
+1. Edit `my-box/my-box.py`. For example, change the dimensions in `base()` and `cap()`, or change `HeatSetInsert(grip=3)` in `SCREWS` to `HexNut(recess=5)`. The nut then sits in a pocket in the bottom of the `base` talisman.
 2. Edit `my-box/rubric.toml`. For example, change the `[tinctures]` colour of `cap`, or add a `[rites.screws]` camera.
 3. Cast again.
 
@@ -105,5 +105,6 @@ This writes `my-box/visions.toml`. Each cast after that uses those cameras. See 
 ## Next steps
 
 - [The incantation](incantation.md): write your own part.
+- [Fasteners](fasteners.md): install screws, nuts, washers, and inserts.
 - [Rubric reference](rubric.md): all the settings.
 - [The familiar](familiar.md): set the printer and the print settings.

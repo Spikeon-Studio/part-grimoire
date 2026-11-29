@@ -80,7 +80,12 @@ def rubric_markdown():
     for name, (fn, color) in sorted(hardware.KINDS.items()):
         params = []
         for p in inspect.signature(fn).parameters.values():
-            params.append(f'`{p.name}`' if p.default is inspect.Parameter.empty else f'`{p.name}` (automatic)')
+            if p.default is inspect.Parameter.empty:
+                params.append(f'`{p.name}`')
+            elif isinstance(p.default, str):
+                params.append(f'`{p.name}` (default `"{p.default}"`)')
+            else:
+                params.append(f'`{p.name}` (automatic)')
         out.append(f'| `{name}` | {", ".join(params)} | `{color}` |')
     out += ['', '## [rites.<key>]', '', DYNAMIC['rites'] + ' The key is the key that the incantation gives to '
             '`rite()`.', ''] + _table(RITE_KEYS) + ['',
