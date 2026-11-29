@@ -1,0 +1,10 @@
+{
+  "name": "part-grimoire",
+  "version": "0.1.0",
+  "description": "Make 3D-printable parts with part-grimoire: inscribe, scry, cast, and read a chapter, and show its pictures.",
+  "author": { "name": "Spikeon Studio" },
+  "homepage": "https://github.com/Spikeon-Studio/part-grimoire",
+  "repository": "https://github.com/Spikeon-Studio/part-grimoire",
+  "license": "MIT",
+  "keywords": ["cad", "3d-printing", "badcad", "stl", "step", "bambu-studio"]
+}

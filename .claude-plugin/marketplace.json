@@ -1,0 +1,14 @@
+{
+  "name": "spikeon-studio",
+  "owner": {
+    "name": "Spikeon Studio"
+  },
+  "description": "Claude Code plugins from Spikeon Studio.",
+  "plugins": [
+    {
+      "name": "part-grimoire",
+      "source": "./claude",
+      "description": "Make 3D-printable parts with part-grimoire: inscribe, scry, cast, and read a chapter, and show its pictures."
+    }
+  ]
+}
