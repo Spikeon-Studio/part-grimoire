@@ -1,6 +1,11 @@
 <h1><img src="assets/headers/index.png" alt="part-grimoire documentation" width="100%"></h1>
 
-part-grimoire turns a part, written as a config file and Python CAD code, into a folder with everything to make it. It operates in the terminal, on your own computer, one stage after the other.
+part-grimoire turns a part, written as a config file and Python CAD code
+
+![A chapter (left) and some of the files that the cast makes from it (right).](assets/figures/overview.png)
+
+*A chapter (left) and some of the files that the cast makes from it (right).*
+, into a folder with everything to make it. It operates in the terminal, on your own computer, one stage after the other.
 
 ## Start here
 

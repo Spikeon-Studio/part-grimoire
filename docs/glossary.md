@@ -2,6 +2,11 @@
 
 part-grimoire names its parts with grimoire terms. This table gives the plain meaning of each term.
 
+![Six of the terms, shown on the cable-clip example.](assets/figures/anatomy.png)
+
+*Six of the terms, shown on the cable-clip example.*
+
+
 | Term | Meaning | In part-grimoire |
 | --- | --- | --- |
 | Grimoire | A book of magic | This tool, and your collection of chapters |

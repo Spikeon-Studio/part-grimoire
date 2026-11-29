@@ -9,6 +9,11 @@ Scrying makes the pictures of a page:
 | The exploded view of each rite | `rite:<key>` | `illuminations/rites/NN-<key>.png` |
 | The unveiling: the exploded view of all rites | `unveiling` | `illuminations/unveiling.png` |
 
+![The four kinds of picture of the cable-clip example.](assets/figures/views.png)
+
+*The four kinds of picture of the cable-clip example.*
+
+
 ## The camera
 
 The pictures use an orthographic camera. A camera has these values:
@@ -18,6 +23,19 @@ The pictures use an orthographic camera. A camera has these values:
 | `camera = [azimuth, elevation]` | The direction of view, in degrees. Azimuth 0 looks from the front (-y). Azimuth 90 looks from the right (+x). Elevation 0 looks level, 90 looks down from above, and a negative elevation looks up from below. |
 | `zoom` | 1 fits the whole view in the picture. 2 shows half the width, around the center. |
 | `center = [x, y, z]` | The point at the center of the picture, in mm. If you do not set it, the view is centered on its contents. |
+
+![The azimuth turns the camera around the part. The elevation here is 28.](assets/figures/camera-azimuth.png)
+
+*The azimuth turns the camera around the part. The elevation here is 28.*
+
+![The elevation lifts the camera above the part, or puts it below the part.](assets/figures/camera-elevation.png)
+
+*The elevation lifts the camera above the part, or puts it below the part.*
+
+![zoom makes the view larger. center moves the center of the picture, here to the screw head.](assets/figures/zoom-center.png)
+
+*zoom makes the view larger. center moves the center of the picture, here to the screw head.*
+
 
 ## Where a camera comes from
 
@@ -81,6 +99,15 @@ The fit tries 72 cameras: 12 azimuths around the default camera, at the elevatio
 
 The focus items of a rite are the items of that rite. The focus items of the sigil are the talismans. Reagents in the bound form do not count, because the bound form hides them. Only rites can use a camera from below.
 
+![The fit makes a picture of object numbers. Each colour is one item. From [-35, -30], the latch hides a part of the screw.](assets/figures/fit-ids.png)
+
+*The fit makes a picture of object numbers. Each colour is one item. From [-35, -30], the latch hides a part of the screw.*
+
+![Some of the 72 cameras of the fit for the latch rite, with their scores. The gold frame is the best camera.](assets/figures/fit-candidates.png)
+
+*Some of the 72 cameras of the fit for the latch rite, with their scores. The gold frame is the best camera.*
+
+
 ### Jev (optional)
 
 Jev is a decision model that reads images. With `--jev` or `auto = "jev"`, part-grimoire makes a picture with each of the best cameras of the fit. `[scrying] candidates` sets the number (default 4). Jev gets three questions about each picture of a rite or the unveiling:
@@ -105,6 +132,11 @@ part-grimoire finds the Jev script at `[scrying] jev` (default `~/.claude/skills
 
 The `--auto` option of `cast` overrides it. A cast with `auto` does not store the cameras. To store them, use `divine`.
 
+![The same rite with the default camera [-35, -30], and with the camera that the fit finds.](assets/figures/auto-fit.png)
+
+*The same rite with the default camera [-35, -30], and with the camera that the fit finds.*
+
+
 ## Explode distances
 
 The explode distance is the unit distance in mm of the moves in an exploded view. Each item moves by its own `explode` multiple of it.
@@ -114,9 +146,51 @@ The explode distance is the unit distance in mm of the moves in an exploded view
 3. `[scrying] explode` for all views.
 4. If none is set: 35 % of the largest dimension of the bound form, minimum 10 mm.
 
+![The unveiling with three explode distances.](assets/figures/explode.png)
+
+*The unveiling with three explode distances.*
+
+
 ## Style
 
 The `[scrying]` table also sets the picture dimensions, the margin, the supersampling, the background, the edge lines, and the dash-dot lines. See the [rubric reference](rubric.md#scrying).
+
+![[tinctures] sets the colour of each talisman. default applies to each talisman with no colour of its own.](assets/figures/tinctures.png)
+
+*[tinctures] sets the colour of each talisman. default applies to each talisman with no colour of its own.*
+
+![margin is the empty border around the contents. The frame shows the edge of the picture.](assets/figures/margin.png)
+
+*margin is the empty border around the contents. The frame shows the edge of the picture.*
+
+![background is transparent by default. The squares show the transparent area.](assets/figures/background.png)
+
+*background is transparent by default. The squares show the transparent area.*
+
+![edge_color sets the colour of the edge lines.](assets/figures/edge-color.png)
+
+*edge_color sets the colour of the edge lines.*
+
+![crease_angle: a low value puts an edge line on each small face of a curve.](assets/figures/crease-angle.png)
+
+*crease_angle: a low value puts an edge line on each small face of a curve.*
+
+![supersample smooths the edges. The crops show the screw head, three times larger.](assets/figures/supersample.png)
+
+*supersample smooths the edges. The crops show the screw head, three times larger.*
+
+![lines puts a dash-dot line from each moved reagent to its seat.](assets/figures/lines.png)
+
+*lines puts a dash-dot line from each moved reagent to its seat.*
+
+![line_width and line_color change the dash-dot lines.](assets/figures/line-style.png)
+
+*line_width and line_color change the dash-dot lines.*
+
+![dash sets the pattern of the lines in pixels: a dash, a space, a dot, and a space.](assets/figures/dash.png)
+
+*dash sets the pattern of the lines in pixels: a dash, a space, a dot, and a space.*
+
 
 ## Renderers
 
@@ -127,3 +201,8 @@ The `[scrying]` table also sets the picture dimensions, the margin, the supersam
 | `auto` | `gl` if it can, else `soft`. |
 
 Set the renderer with `[scrying] renderer` or the `--renderer` option. `part-grimoire augur` shows if headless OpenGL works.
+
+![The two renderers make the same picture. The times are from one computer.](assets/figures/renderer.png)
+
+*The two renderers make the same picture. The times are from one computer.*
+

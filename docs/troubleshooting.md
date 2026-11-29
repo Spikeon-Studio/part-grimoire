@@ -14,6 +14,11 @@ Start with `part-grimoire augur`. It checks each dependency and names the missin
 | `the incantation x.py does not exist` | The path in `incantation` is relative to the rubric. |
 | `has dimensions (…) but no "kind"` | A `[reagents]` table has dimensions. Add `kind`. |
 
+![A typing error in a key name. The message gives the nearest name.](assets/figures/term-error-rubric.png)
+
+*A typing error in a key name. The message gives the nearest name.*
+
+
 ## Incantation errors
 
 | Message | Cause and fix |
@@ -26,6 +31,11 @@ Start with `part-grimoire augur`. It checks each dependency and names the missin
 | `not exact solids …, so no STEP file` | A talisman is a mesh on the `occt` engine. Use exact operations, or `--allow-mesh`. |
 | `unexpected keyword argument 'x'` | The function does not take the axis `x` of `[aspects]`. Add the argument. |
 
+![An item names a rite that ritual() did not add.](assets/figures/term-error-incantation.png)
+
+*An item names a rite that ritual() did not add.*
+
+
 ## Picture problems
 
 | Problem | Cause and fix |
@@ -34,6 +44,11 @@ Start with `part-grimoire augur`. It checks each dependency and names the missin
 | An item hides another item. | Store a better camera in the rubric, or use `part-grimoire divine`. |
 | The items move too far or not far enough. | Set `explode` in `[scrying]`, in `[rites.<key>]`, or in `[scrying.unveiling]`. Or change the `explode` multiple of the item in `ritual()`. |
 | `jev: … does not exist` | Jev is not installed. The fit camera stays. Set `[scrying] jev` or `PART_GRIMOIRE_JEV` to the Jev script, or do not use `--jev`. |
+
+![An item that hides a different item (left), and the camera that the fit finds (right).](assets/figures/auto-fit.png)
+
+*An item that hides a different item (left), and the camera that the fit finds (right).*
+
 
 ## Familiar errors
 

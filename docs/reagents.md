@@ -21,6 +21,19 @@ r.reagent("M3x12 screw", at=(-9, 0, 20), axis=(0, 0, 1), rite="latch")
 
 The [rubric reference](rubric.md#reagent-kinds) lists each kind with its dimensions. Each kind has its seat at the origin and its axis along +z. The axis points out of the part. A screw has its head above the seat and its shank below. A magnet, an insert, a nut, a washer, and a rod are below the seat.
 
+![The eight reagent kinds, with the dimensions that the rubric gives them.](assets/figures/kinds.png)
+
+*The eight reagent kinds, with the dimensions that the rubric gives them.*
+
+![The dimensions change the shape. Here, three screws with d = 3.](assets/figures/screw-length.png)
+
+*The dimensions change the shape. Here, three screws with d = 3.*
+
+![The seat and the axis of the two reagents of the cable-clip example.](assets/figures/seat-axis.png)
+
+*The seat and the axis of the two reagents of the cable-clip example.*
+
+
 For a shape that is not a kind, give the solid in the incantation. Build it with its seat at the origin and its axis along +z:
 
 ```python
@@ -52,6 +65,11 @@ The reagent list gives each line:
 | `packs` | The number of packs to buy. |
 | `grams` | The filament weight of a talisman: its volume × `[materia] density`. |
 
+![The reagent list of the cable-clip example.](assets/figures/reagent-table.png)
+
+*The reagent list of the cable-clip example.*
+
+
 A talisman with no price costs its filament: `grams / 1000 × [materia] price_per_kg`. To set the price of a talisman, add a table with only a price:
 
 ```toml
@@ -64,6 +82,11 @@ A reagent with no price has no cost. The page text, `scry`, and the cast log nam
 ## Phantoms
 
 A phantom is an item that shows in the pictures but is not a part of the product. An example is a rail that the part attaches to. Give `phantom=True` to `talisman()` or `reagent()`. A phantom is not in the reagent list.
+
+![A cable as a phantom shows how to use the part. The cable is not in the reagent list.](assets/figures/phantom.png)
+
+*A cable as a phantom shows how to use the part. The cable is not in the reagent list.*
+
 
 ## The reagent files
 

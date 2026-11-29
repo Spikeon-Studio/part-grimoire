@@ -20,6 +20,10 @@ pages/
     └── manifestation/   cable-clip.3mf  cable-clip.gcode.3mf
 ```
 
+![The page of the my-box chapter.](assets/figures/term-page-tree.png)
+
+*The page of the my-box chapter.*
+
 ## The outputs
 
 `[page] outputs` selects the outputs. The default is all of them.
@@ -50,6 +54,15 @@ The glyph of a talisman is a DXF file in millimetres, in the x-y frame of the ta
 | `SHADOW` | The outline of the talisman seen from above (+z): all the material, at all heights |
 | `BED` | The cut `[glyphs] bed_lift` mm (default 0.05) above the bottom of the talisman: the shape of the first printed layer |
 
+![The glyphs of the cable-clip example. Black is SHADOW, and gold is BED.](assets/figures/glyph-layers.png)
+
+*The glyphs of the cable-clip example. Black is SHADOW, and gold is BED.*
+
+![A talisman with a step at its bottom. bed_lift sets the height of the BED cut.](assets/figures/bed-lift.png)
+
+*A talisman with a step at its bottom. bed_lift sets the height of the BED cut.*
+
+
 ## The colophon
 
 `colophon.json` records how the cast made the page:
@@ -65,6 +78,15 @@ The glyph of a talisman is a DXF file in millimetres, in the x-y frame of the ta
 | `warnings` | The warnings of the cast, for example the talismans with no STEP file. |
 | `slice` | The print time, the filament weight, and the number of plates from the familiar. |
 | `files` | The MD5 checksum of each file of the page. |
+
+![The colophon of the my-box page. The picture shows only the first files of the list.](assets/figures/term-colophon.png)
+
+*The colophon of the my-box page. The picture shows only the first files of the list.*
+
+
+![The spell holds all the files of the page.](assets/figures/term-spell.png)
+
+*The spell holds all the files of the page.*
 
 ## The seal
 

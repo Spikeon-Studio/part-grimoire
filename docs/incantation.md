@@ -9,7 +9,17 @@ The incantation is the Python file that makes the solids of a part. The `incanta
 | `talismans(**aspect)` | Yes | A dict of name to Solid, or one Solid. Each Solid is a talisman (a printed piece). |
 | `ritual(talismans, **aspect)` | No | A `Ritual`: each item in its bound (assembled) location, and the rites (assembly steps). |
 
+![The two talismans that talismans() of the example below gives.](assets/figures/talismans.png)
+
+*The two talismans that talismans() of the example below gives.*
+
+
 Each function gets the values of one aspect as keyword arguments. If the rubric has `[aspects] cable = [4, 6, 8]`, the cast calls `talismans(cable=4)`, then `talismans(cable=6)`, and so on. With no aspects, the cast calls `talismans()`.
+
+![The cable-clip example has three aspects. The cast writes one page for each.](assets/figures/aspects.png)
+
+*The cable-clip example has three aspects. The cast writes one page for each.*
+
 
 If `talismans()` gives one Solid, the talisman gets the name of the chapter.
 
@@ -47,6 +57,10 @@ def ritual(talismans):
     return r
 ```
 
+![The ritual of the example: the bound form, and the exploded view of the rite "screws".](assets/figures/demo-ritual.png)
+
+*The ritual of the example: the bound form, and the exploded view of the rite "screws".*
+
 ## The Ritual methods
 
 ### `rite(key, title="", text="", camera=None)`
@@ -72,6 +86,14 @@ Add a talisman in its bound location.
 | `explode` | The distance of the move, as a multiple of the explode distance. |
 | `tincture` | The colour. The default comes from `[tinctures]`. |
 | `phantom` | `True` shows the item in the pictures, but it is not in the reagent list. |
+
+![The explode argument multiplies the move of one item. The screw stays the same.](assets/figures/explode-multiple.png)
+
+*The explode argument multiplies the move of one item. The screw stays the same.*
+
+![The direction argument sets the line along which the item moves out.](assets/figures/direction.png)
+
+*The direction argument sets the line along which the item moves out.*
 
 ### `reagent(name, at, axis=(0, 0, 1), rite=None, explode=1.0, direction=None, spin=0, solid=None, tincture=None, phantom=False)`
 

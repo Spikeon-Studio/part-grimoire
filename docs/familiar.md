@@ -45,6 +45,11 @@ part-grimoire lore process --printer "Bambu Lab A1 0.4 nozzle"
 
 The `docker` backend copies the profiles out of the image one time, into `~/.cache/part-grimoire/profiles/`.
 
+![The start of the list of machine profiles.](assets/figures/term-lore.png)
+
+*The start of the list of machine profiles.*
+
+
 ## The manifestation settings
 
 The `[manifestation]` table of the rubric controls the print files:
@@ -68,6 +73,18 @@ wall_loops = 3
 
 If a profile does not fit the printer, part-grimoire uses the profile with the same first name for that printer. The first name is the text before `@`. The `settings` table replaces values of the process profile. Use the names that Bambu Studio uses in its profile files.
 
+![One layer of the sliced plate with three values of sparse_infill_density. Each colour is a type of tool path.](assets/figures/infill.png)
+
+*One layer of the sliced plate with three values of sparse_infill_density. Each colour is a type of tool path.*
+
+![The same layer with three values of wall_loops.](assets/figures/walls.png)
+
+*The same layer with three values of wall_loops.*
+
+![The colour of each type of tool path.](assets/figures/toolpath-legend.png)
+
+*The colour of each type of tool path.*
+
 The [rubric reference](rubric.md#manifestation) gives each key.
 
 ## The files
@@ -76,6 +93,10 @@ The [rubric reference](rubric.md#manifestation) gives each key.
 | --- | --- |
 | `manifestation/<name>.3mf` | The Bambu Studio project: the talismans on the plates, with the profiles. Open it in Bambu Studio to check it or to change it. |
 | `manifestation/<name>.gcode.3mf` | The sliced plates, ready to send to the printer. Only if `slice = true`. |
+
+![The tool paths of the sliced plate of the cable-clip example.](assets/figures/plate.png)
+
+*The tool paths of the sliced plate of the cable-clip example.*
 
 The page text gives the print time and the filament weight from the slicer.
 

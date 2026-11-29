@@ -22,6 +22,11 @@ part-grimoire augur
 
 Each line must say `ok` or `warn`. A `FAIL` line names a dependency that is missing.
 
+![The output of augur on a computer that has all the dependencies.](assets/figures/term-augur.png)
+
+*The output of augur on a computer that has all the dependencies.*
+
+
 ## 2. Inscribe a chapter
 
 A chapter is a folder with a rubric (`rubric.toml`) and an incantation (a Python file). Make one with the example part:
@@ -31,6 +36,11 @@ part-grimoire inscribe my-box
 ```
 
 This makes `my-box/rubric.toml` and `my-box/my-box.py`: a box with a cap and four screws.
+
+![inscribe makes the two files of a new chapter.](assets/figures/term-inscribe.png)
+
+*inscribe makes the two files of a new chapter.*
+
 
 ## 3. Scry the chapter
 
@@ -42,6 +52,11 @@ part-grimoire scry my-box
 
 `scry` shows each talisman (printed piece), each rite (assembly step), and the cost of the reagents. It shows the reagents that have no price.
 
+![scry reads the chapter and writes no files.](assets/figures/term-scry.png)
+
+*scry reads the chapter and writes no files.*
+
+
 ## 4. Cast the spell
 
 ```bash
@@ -50,7 +65,21 @@ part-grimoire cast my-box
 
 The cast shows one line for each stage. When it stops, the page is in `my-box/pages/my-box/` and the spell is `my-box/pages/my-box.spell.zip`. Open `my-box/pages/my-box/README.md` to read the page text.
 
+![The cast shows one line for each stage, with its time.](assets/figures/term-cast.png)
+
+*The cast shows one line for each stage, with its time.*
+
+![Three of the pictures that the cast makes for my-box.](assets/figures/my-box-pictures.png)
+
+*Three of the pictures that the cast makes for my-box.*
+
+
 If you cast again and nothing changed, the cast says that the spell is cast. Use `--force` to cast it again.
+
+![A second cast with no changes does nothing.](assets/figures/term-recast.png)
+
+*A second cast with no changes does nothing.*
+
 
 ## 5. Change the part
 
@@ -67,6 +96,11 @@ part-grimoire divine my-box
 ```
 
 This writes `my-box/visions.toml`. Each cast after that uses those cameras. See [Scrying and cameras](scrying.md).
+
+![divine finds a camera for each view and stores it in visions.toml.](assets/figures/term-divine.png)
+
+*divine finds a camera for each view and stores it in visions.toml.*
+
 
 ## Next steps
 
