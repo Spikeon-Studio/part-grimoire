@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import re
 import shutil
@@ -6,7 +7,9 @@ import subprocess
 import tempfile
 import tomllib
 import zipfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
+from xml.sax.saxutils import quoteattr
 
 DOCKER_IMAGE = 'ghcr.io/spikeon/bambu-studio-mcp:latest'
 DOCKER_PROFILES = '/opt/bambu/squashfs-root/resources/profiles'
@@ -160,35 +163,107 @@ def write_settings(presets, printer, process, filament, color, workdir, override
     return ['--load-settings', f'{files["machine"]};{files["process"]}', '--load-filaments', str(files['filament'])]
 
 
-def manifest(familiar, stls, out_3mf, out_gcode, cfg):
+def manifest(familiar, stls, out_3mf, out_gcode, cfg, pauses=None):
+    """Make the print project, and slice it if out_gcode is given. `pauses` maps the file name of an STL to a list of
+    (height, label): the print stops before the first layer above each height, so that you can put in an item."""
     work = Path(tempfile.mkdtemp(prefix='part-grimoire-bambu-'))
     try:
         local = []
         for stl in stls:
             local.append(work / Path(stl).name)
             shutil.copyfile(stl, local[-1])
-        args = write_settings(familiar.profiles(), cfg['printer'], cfg['process'], cfg['filament'], cfg['tincture'],
+        presets = familiar.profiles()
+        args = write_settings(presets, cfg['printer'], cfg['process'], cfg['filament'], cfg['tincture'],
                               work, cfg.get('settings'))
+        bed = [f'--curr-bed-type={cfg["bed_type"]}'] if cfg.get('bed_type') else []
         common = args + ['--arrange', '1' if cfg.get('arrange', True) else '0',
-                         '--orient', '1' if cfg.get('orient', True) else '0']
-        if cfg.get('bed_type'):
-            common.append(f'--curr-bed-type={cfg["bed_type"]}')
+                         '--orient', '1' if cfg.get('orient', True) else '0'] + bed
         project = work / 'project.3mf'
         r = familiar.run(common + ['--export-3mf', str(project)] + [str(p) for p in local], work)
         if not project.is_file():
             raise FamiliarError('Bambu Studio did not make the print 3MF: ' + _errors(r))
+        stops = []
+        if pauses:
+            stops = add_pauses(project, pauses, layers(presets, cfg))
         shutil.copyfile(project, out_3mf)
         info = None
         if out_gcode:
             sliced = work / 'sliced.3mf'
-            r = familiar.run(common + ['--slice', '0', '--export-3mf', str(sliced)] + [str(p) for p in local], work)
+            if stops:   # slice the project itself, so that the G-code has the pauses
+                r = familiar.run(args + bed + ['--slice', '0', '--export-3mf', str(sliced), str(project)], work)
+            else:
+                r = familiar.run(common + ['--slice', '0', '--export-3mf', str(sliced)] + [str(p) for p in local], work)
             if not sliced.is_file():
                 raise FamiliarError('Bambu Studio did not slice the talismans: ' + _errors(r))
             shutil.copyfile(sliced, out_gcode)
             info = slice_info(sliced)
+            if info is not None and stops:
+                info['pauses'] = stops
+        elif stops:
+            info = {'pauses': stops}
         return info
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def layers(presets, cfg):
+    """The height of the first layer and of the other layers, in mm, from the process profile and its overrides."""
+    proc = presets.flat('process', presets.pick('process', cfg['process'], cfg['printer']))
+    proc.update(cfg.get('settings') or {})
+
+    def value(key, default):
+        v = proc.get(key, default)
+        return float(v[0] if isinstance(v, list) else v)
+    return value('initial_layer_print_height', 0.2), value('layer_height', 0.2)
+
+
+def pause_height(top, first, height):
+    """The top of the layer that covers a pocket whose top is at `top`: the first layer whose middle is above it.
+    The print stops before this layer."""
+    k = max(1, math.ceil((top + height / 2 - 1e-3 - first) / height - 1e-9))
+    return round(first + k * height, 3)
+
+
+def add_pauses(project, pauses, layer):
+    """Write the pauses into the custom G-code of the plates of a Bambu Studio project. Return one entry for each
+    pause: the plate, the height, and the items to put in."""
+    with zipfile.ZipFile(project) as z:
+        config = ET.fromstring(z.read('Metadata/model_settings.config'))
+    names = {o.get('id'): next((m.get('value') for m in o.findall('metadata') if m.get('key') == 'name'), '')
+             for o in config.findall('object')}
+    plates = {}
+    for plate in config.findall('plate'):
+        pid = next(m.get('value') for m in plate.findall('metadata') if m.get('key') == 'plater_id')
+        for inst in plate.findall('model_instance'):
+            oid = next(m.get('value') for m in inst.findall('metadata') if m.get('key') == 'object_id')
+            plates[names.get(oid, '')] = int(pid)
+    stops = {}
+    for stl, items in pauses.items():
+        if stl not in plates:
+            raise FamiliarError(f'Bambu Studio did not put {stl} on a plate, so the print has no pause for it')
+        for top, label in items:
+            stops.setdefault((plates[stl], pause_height(top, *layer)), []).append(label)
+    out = []
+    xml = ['<?xml version="1.0" encoding="utf-8"?>', '<custom_gcodes_per_layer>']
+    for pid in sorted({p for p, _ in stops}):
+        xml += ['<plate>', f'<plate_info id="{pid}"/>']
+        for (p, z), labels in sorted(stops.items()):
+            if p != pid:
+                continue
+            text = 'Put in: ' + ', '.join(sorted(set(f'{labels.count(n)} x {n}' for n in labels)))
+            xml.append(f'<layer top_z="{z:g}" type="1" extruder="1" color="" extra={quoteattr(text)} '
+                       'gcode="M400 U1"/>')
+            out.append({'plate': pid, 'z': z, 'items': sorted(labels)})
+        xml += ['<mode value="SingleExtruder"/>', '</plate>']
+    xml.append('</custom_gcodes_per_layer>')
+    tmp = project.with_suffix('.tmp')
+    with zipfile.ZipFile(project) as zin, zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            if item.filename != 'Metadata/custom_gcode_per_layer.xml':
+                zout.writestr(item, zin.read(item.filename))
+        zout.writestr('Metadata/custom_gcode_per_layer.xml', '\n'.join(xml) + '\n')
+    tmp.replace(project)
+    return out
 
 
 def slice_info(path):

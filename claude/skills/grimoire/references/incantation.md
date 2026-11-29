@@ -118,7 +118,7 @@ A dash-dot line connects each reagent that moves to its seat.
 
 ### `fastener(fastener, rite=None, explode=1.0, end_rite=None, end_explode=None)`
 
-Add the reagents of a fastener from `partgrimoire.fasteners.install()`: the screw, the washer, and the nut or the insert. The screw and the washer go on in `rite`. The nut or the insert goes on in `end_rite`. See [Fasteners](fasteners.md).
+Add the reagents of a fastener from `partgrimoire.fasteners.install()` or `install_magnet()`: the screw, the washer, and the nut or the insert, or a magnet. The screw and the washer go on in `rite`. The nut or the insert goes on in `end_rite`. An entrapped item goes in during the print, before the rites. See [Fasteners](fasteners.md).
 
 ## Engines: exact solids and meshes
 

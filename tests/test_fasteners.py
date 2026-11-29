@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+from badcad import cube
 
 from partgrimoire import Ritual
 from partgrimoire import fasteners as fx
@@ -237,3 +238,116 @@ def test_the_user_words_for_the_choices_work():
 def test_the_mount_of_an_insert_is_front_or_back():
     with pytest.raises(fx.FastenerError, match='front'):
         fx.HeatSetInsert('side')
+
+
+# Entrapped nuts, magnets, and the pauses of the print.
+
+@pytest.mark.parametrize('direction', [DOWN, (0, 1, 0), (1, 0, 0)])
+@pytest.mark.parametrize('end', [fx.HexNut(entrapped=True), fx.SquareNut(entrapped=True)], ids=['hex', 'square'])
+def test_an_entrapped_nut_fits_its_closed_pocket(end, direction):
+    f = fx.install(3, (0, 0, 15), direction, 12, end)
+    trap, = f.traps()
+    nut = items(f)[-1]
+    assert (nut.solid - trap.pocket).volume() < 1e-3
+    assert (nut.solid - f.cut()).volume() < 1e-3
+    assert trap.skin.volume() > 0
+
+
+def test_an_entrapped_pocket_is_closed_and_the_screw_hole_continues():
+    f = fx.install(3, (0, 0, 15), DOWN, 12, fx.HexNut(entrapped=True))
+    box = f.cut().bounding_box()
+    assert box[2] == pytest.approx(15 - 12 - fx.TIP_GAP)  # only the screw hole goes past the nut
+    pocket = f.traps()[0].pocket.bounding_box()
+    assert pocket[5] - pocket[2] == pytest.approx(2.4 + fx.ENTRAP_GAP)
+    assert pocket[3] - pocket[0] == pytest.approx(5.5 + fx.ENTRAP_GAP)  # across flats
+    assert pocket[4] - pocket[1] == pytest.approx((5.5 + fx.ENTRAP_GAP) * 2 / 3 ** 0.5)  # across corners
+
+
+def test_an_entrapped_item_on_its_side_has_one_flat_roof():
+    f = fx.install(3, (0, -15, 8), (0, 1, 0), 12, fx.HexNut(entrapped=True), spin=30)  # a corner of the hex is up
+    pocket = f.traps()[0].pocket
+    box = pocket.bounding_box()
+    top = pocket & cube(40, 40, 0.01, center=True).move(z=box[5] - 0.02)
+    assert top.volume() / 0.01 == pytest.approx((box[3] - box[0]) * (box[4] - box[1]), rel=0.02)
+    m = fx.install_magnet('6x3', (0, -10, 8), (0, 1, 0), mount='entrapped', recess=1)
+    box = m.traps()[0].pocket.bounding_box()
+    assert box[5] - 8 == pytest.approx(8 - box[2])  # a flat roof at the top of the circle
+
+
+def test_an_entrapped_item_can_not_tilt():
+    with pytest.raises(fx.FastenerError, match='vertical or horizontal'):
+        fx.install(3, (0, 0, 15), (0, 1, -1), 12, fx.HexNut(entrapped=True))
+    with pytest.raises(fx.FastenerError, match='vertical or horizontal'):
+        fx.install_magnet('6x3', (0, 0, 0), (1, 0, 1), mount='entrapped', recess=1)
+
+
+def test_an_entrapped_nut_has_no_recess():
+    with pytest.raises(fx.FastenerError, match='no recess'):
+        fx.install(3, (0, 0, 15), DOWN, 12, fx.HexNut(recess=1, entrapped=True))
+
+
+@pytest.mark.parametrize('flip, positive_z', [(False, (7, 8.5)), (True, (8.5, 10))])
+def test_the_positive_pole_points_along_the_direction(flip, positive_z):
+    m = fx.install_magnet('6x3', (0, 0, 10), DOWN, flip=flip)
+    plus, minus = items(m)
+    assert plus.tincture == fx.POSITIVE and minus.tincture == fx.NEGATIVE
+    assert not plus.phantom and minus.phantom  # one line in the reagent list
+    assert z_range(plus.solid) == positive_z
+    assert plus.name == '6x3 mm magnet'
+
+
+def test_a_press_fit_magnet_hole_has_crush_ribs_and_a_lead_in():
+    m = fx.install_magnet('6x3', (0, 0, 10), DOWN, recess=0.5)
+    cut = m.cut()
+    box = cut.bounding_box()
+    assert box[5] == pytest.approx(11) and box[2] == pytest.approx(10 - 0.5 - 3 - fx.PRESS_DEPTH)
+    plus, _ = items(m)
+    grip = (plus.solid & cut).volume() / plus.solid.volume()
+    assert 0.97 < grip < 1.0  # the ribs reach into the magnet, so the hole does not hold all of it
+    deep = cut & cube(20, 20, 1, center=True).move(z=8)
+    assert deep.volume() < np.pi * ((6 + fx.PRESS_FIT) / 2) ** 2  # less than a round hole: the ribs
+
+
+def test_a_press_fit_magnet_hole_on_its_side_has_a_pointed_top():
+    m = fx.install_magnet('6x3', (0, 0, 10), (0, 1, 0))
+    box = (m.cut() & cube(20, 1, 20, center=True).move(y=2, z=10)).bounding_box()  # past the lead-in
+    r = (6 + fx.PRESS_FIT) / 2
+    assert box[5] - 10 == pytest.approx(r * 2 ** 0.5, abs=0.01) and 10 - box[2] == pytest.approx(r, abs=0.01)
+
+
+def test_an_entrapped_magnet_needs_a_cover():
+    with pytest.raises(fx.FastenerError, match='needs a recess'):
+        fx.install_magnet('6x3', (0, 0, 0), DOWN, mount='entrapped')
+
+
+def test_magnet_sizes():
+    assert fx.install_magnet('1/4x1/8', (0, 0, 0), DOWN, system='imperial').name == '1/4" x 1/8" magnet'
+    with pytest.raises(fx.FastenerError, match='not a metric magnet size'):
+        fx.install_magnet('7x3', (0, 0, 0), DOWN)
+
+
+def pair(flip=False, repel=False, gap=0.0, offset=0.0):
+    return [fx.install_magnet('6x3', (0, 0, 10), DOWN),
+            fx.install_magnet('6x3', (offset, 0, 10 + gap), (0, 0, 1), flip=flip, repel=repel)]
+
+
+def test_magnets_with_like_poles_face_to_face_warn():
+    warning, = fx.magnet_warnings(pair())
+    assert 'face - to -' in warning and 'repel=True' in warning
+
+
+@pytest.mark.parametrize('kw', [dict(flip=True), dict(repel=True), dict(gap=20), dict(offset=10)])
+def test_magnets_that_attract_or_are_far_or_silenced_do_not_warn(kw):
+    assert fx.magnet_warnings(pair(**kw)) == []
+
+
+def test_the_pause_plan_finds_the_talisman_around_each_pocket():
+    nut = fx.install(3, (0, 0, 20), DOWN, 16, fx.HexNut(entrapped=True))
+    magnet = fx.install_magnet('6x3', (12, 0, 0), (0, 0, 1), mount='entrapped', recess=1)
+    loose = fx.install_magnet('6x3', (100, 0, 0), (0, 0, 1), mount='entrapped', recess=1)
+    base = cube(40, 30, 16, center=True).move(z=8) - nut.cut() - magnet.cut()
+    lid = cube(40, 30, 4, center=True).move(z=18) - nut.cut()
+    plan, lost = fx.pause_plan({'base': base, 'lid': lid}, [nut, magnet, loose])
+    assert sorted((h, label) for h, label, _ in plan['base']) == [(pytest.approx(4.4), '6x3 mm magnet'),
+                                                              (pytest.approx(6.6), 'M3 hex nut')]
+    assert 'lid' not in plan and lost == ['6x3 mm magnet']

@@ -35,7 +35,7 @@ def text(rubric, aspect, ritual, reagents, files, seal, slice_info=None):
             f'| Cost of the reagents | ${reagents.total:.2f} |']
     if aspect:
         out += [f'| {axis} | {value} |' for axis, value in aspect.items()]
-    if slice_info:
+    if slice_info and 'time' in slice_info:
         out += [f'| Print time ({rubric.manifestation["printer"]}) | {slice_info["time"]} |',
                 f'| Filament from the familiar | {slice_info["grams"]:.1f} g |']
     out.append('')
@@ -54,6 +54,17 @@ def text(rubric, aspect, ritual, reagents, files, seal, slice_info=None):
 
     out += ['## Reagents', '', reagents.markdown(),
             'Get the reagent list as [CSV](reagents.csv) or [JSON](reagents.json).', '']
+
+    if files.get('printing'):
+        out += ['## During the print', '',
+                'Each entrapped item goes into a closed pocket. The print stops before the layer that covers the '
+                'pocket. Put in the items, then continue the print.', '']
+        for n, step in enumerate(files['printing'], start=1):
+            out += [f'### Pause {n}: {step["talisman"]} at {step["z"]:g} mm', '']
+            if step.get('png'):
+                out += [f'![Pause {n}]({step["png"]})', '']
+            out += ['Put in:', ''] + [f'- {qty} × {name}' for name, qty in sorted(Counter(step['items']).items())]
+            out.append('')
 
     if ritual.rites:
         out += ['## The ritual', '']

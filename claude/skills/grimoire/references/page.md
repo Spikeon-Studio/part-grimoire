@@ -18,6 +18,7 @@ pages/
     ├── ritual/          cable-clip.stl  cable-clip.3mf  cable-clip.step
     ├── illuminations/   sigil.png  unveiling.png
     │   ├── talismans/   base.png  latch.png
+    │   ├── printing/    01-base.png        (pauses of the print, with entrapped items)
     │   └── rites/       01-magnet.png  02-latch.png
     └── manifestation/   cable-clip.3mf  cable-clip.gcode.3mf
 ```
@@ -38,7 +39,7 @@ pages/
 | `bound` | `ritual/<name>.stl`, `.3mf`, `.step`: the bound form (assembled part) |
 | `sigil` | `illuminations/sigil.png` |
 | `illuminations` | `illuminations/talismans/<name>.png` |
-| `rites` | `illuminations/rites/NN-<key>.png` |
+| `rites` | `illuminations/rites/NN-<key>.png`, and `illuminations/printing/NN-<talisman>.png` for each pause of the print |
 | `unveiling` | `illuminations/unveiling.png` |
 | `manifestation` | `manifestation/<name>.3mf` and `.gcode.3mf` |
 | `reagents` | `reagents.csv`, `reagents.json`, `reagents.md` |

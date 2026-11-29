@@ -8,9 +8,12 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import __version__, exports, familiar, glyphs, page, reagents, scrying, visions
+import numpy as np
+from badcad import cube
+
+from . import __version__, exports, familiar, fasteners, glyphs, page, reagents, scrying, visions
 from . import rubric as rubric_mod
-from .ritual import Ritual, default
+from .ritual import Ritual, Scene, SceneObject, default
 from .rubric import ViewSpec
 
 SKIP_DIRS = {'pages', '.git', '__pycache__', '.venv', 'venv', 'node_modules'}
@@ -161,6 +164,43 @@ def _key_text(key):
     return kind if name is None else f'{kind}:{name}'
 
 
+PRINTING_CAMERA = (-35.0, 50.0)
+
+
+def printing_steps(talismans, pauses, layer=None):
+    """One step for each pause of the print: the talisman, the height of the pause, and the entrapped items.
+    `layer` is (first, height) of the print layers; without it the height is the top of the pocket."""
+    steps = []
+    for name in talismans:
+        groups = {}
+        for height, label, item in pauses.get(name, []):
+            z = familiar.pause_height(height, *layer) if layer else round(height, 2)
+            groups.setdefault(z, []).append((height, label, item))
+        for z, entries in sorted(groups.items()):
+            steps.append({'talisman': name, 'z': z, 'pocket_top': round(max(h for h, _, _ in entries), 3),
+                          'items': sorted(label for _, label, _ in entries),
+                          'parts': [part for _, _, item in entries for part in item.parts() if part.entrapped]})
+    return steps
+
+
+def printing_scene(rubric, talismans, step, lift):
+    """The talisman as the print is at the pause, with each entrapped item above its pocket."""
+    solid = talismans[step['talisman']]
+    box = solid.bounding_box()
+    cut = box[2] + step['pocket_top'] - 0.001     # the pocket is open at the pause
+    half = solid & cube(box[3] - box[0] + 2, box[4] - box[1] + 2, cut - box[2] + 1).move(box[0] - 1, box[1] - 1,
+                                                                                          box[2] - 1)
+    objects = [SceneObject(step['talisman'], half, rubric.tincture(step['talisman']))]
+    lines = []
+    up = np.array([0.0, 0.0, lift])
+    for part in step['parts']:
+        objects.append(SceneObject(part.name, part.placed().move(*up), part.tincture))
+        if not part.phantom:
+            seat = np.asarray(part.at, float)
+            lines.append((seat, seat + up))
+    return Scene(f'printing-{step["talisman"]}', '', PRINTING_CAMERA, objects, lines, list(range(len(objects))))
+
+
 def cast(path, out=None, force=False, renderer=None, allow_mesh=False, aspect_filter=None, manifest=True,
          auto=None, log=print):
     rubric = rubric_mod.load(path)
@@ -235,7 +275,12 @@ def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, au
 
     p.stage('ritual')
     ritual = make_ritual(mod, rubric, talismans, aspect)
-    p.done(f'{len(ritual.items)} items, {len(ritual.rites)} rites')
+    warnings += fasteners.magnet_warnings(ritual.fasteners)
+    pauses, lost = fasteners.pause_plan(talismans, ritual.fasteners)
+    warnings += [f'the pocket of the entrapped {label} is not inside a talisman, so the print has no pause for it'
+                 for label in lost]
+    p.done(f'{len(ritual.items)} items, {len(ritual.rites)} rites'
+           + (f', {sum(len(v) for v in pauses.values())} entrapped' if pauses else ''))
 
     for name, solid in talismans.items():
         files['talismans'][name] = {'size': page.size(solid.bounding_box())}
@@ -320,19 +365,48 @@ def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, au
             note(png, 'the unveiling: exploded view of all rites')
         p.done(f'{len(scenes)} rites')
 
-    slice_info = None
+    slice_info, layer = None, None
     if wants['manifestation']:
         p.stage('manifestation with the familiar (Bambu Studio)')
-        m = rubric.manifestation
+        m = dict(rubric.manifestation)
+        if pauses and m['orient']:
+            m['orient'] = False
+            warnings.append('the familiar did not turn the talismans to a print orientation, because the pauses for '
+                            'the entrapped items need the orientation of the model')
         stls = [tmp / files['talismans'][name]['stl'] for name in talismans]
+        stops = {Path(files['talismans'][name]['stl']).name: [(h, label) for h, label, _ in items]
+                 for name, items in pauses.items()}
         project = folder('manifestation') / f'{slug(rubric.name)}.3mf'
         gcode = folder('manifestation') / f'{slug(rubric.name)}.gcode.3mf' if m['slice'] else None
         helper = familiar.Familiar(timeout=m['timeout'])
-        slice_info = familiar.manifest(helper, stls, project, gcode, m)
+        slice_info = familiar.manifest(helper, stls, project, gcode, m, stops)
         note(project, f'Bambu Studio project for {m["printer"]}')
         if gcode:
             note(gcode, 'sliced plate (G-code 3MF), ready to print')
-        p.done(f'{helper.backend}' + (f', {slice_info["time"]}, {slice_info["grams"]:.1f} g' if slice_info else ''))
+        done = [helper.backend]
+        if slice_info and 'time' in slice_info:
+            done.append(f'{slice_info["time"]}, {slice_info["grams"]:.1f} g')
+        if slice_info and slice_info.get('pauses'):
+            done.append('pauses at ' + ', '.join(f'{s["z"]:g} mm' for s in slice_info['pauses']))
+        p.done(', '.join(done))
+        if pauses:
+            layer = familiar.layers(helper.profiles(), m)
+    elif pauses:
+        warnings.append('the entrapped items need a pause in the print, but the cast made no print file; '
+                        'turn on [manifestation]')
+
+    if pauses:
+        p_files = files['printing'] = []
+        lift = 0.6 * explode_distance(rubric, ritual)
+        for n, step in enumerate(printing_steps(talismans, pauses, layer), start=1):
+            png = folder('illuminations/printing') / f'{n:02d}-{slug(step["talisman"])}.png'
+            if rubric.wants('rites'):
+                scene = printing_scene(rubric, talismans, step, lift)
+                spec = ViewSpec(camera=PRINTING_CAMERA).over(rubric.default_view())
+                seer.render(scene, png, seer.view([scene], spec, size))
+                note(png, f'pause {n} of the print')
+                step['png'] = str(png.relative_to(tmp))
+            p_files.append({k: v for k, v in step.items() if k != 'parts'})
 
     needed = reagents.gather(ritual, rubric)
     if wants['reagents']:
