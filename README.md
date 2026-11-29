@@ -175,7 +175,8 @@ The plugin has:
 | The `grimoire` skill | Claude uses it when you talk about a chapter, a rubric, an incantation, or a cast. It knows the commands, the page layout, and the grimoire terms. |
 | `/part-grimoire:cast [chapter] [options]` | Scry and cast the chapter. Then show the sigil, the unveiling, the reagent cost, the print time, and the warnings. |
 | `/part-grimoire:show [page] [picture]` | Show a picture of a page: `sigil`, `unveiling`, `talisman:<name>`, or `rite:<key>`. |
-| The MCP server | `part-grimoire mcp`. It gives Claude the tools `augur`, `inscribe`, `scry`, `cast`, `divine`, `lore`, `read_page`, and `view`. The tools return JSON and small pictures. It needs the `mcp` extra. |
+| The MCP server | `part-grimoire mcp`. It gives Claude the tools `augur`, `inscribe`, `scry`, `cast`, `divine`, `lore`, `read_page`, `view`, and `show_page`. The tools return JSON and small pictures. It needs the `mcp` extra. |
+| The page viewer | `show_page` opens an interactive viewer in the chat: the pictures, a 3D view of the bound form that you can turn, and the reagent list. Claude Desktop and claude.ai show it. Claude Code does not show MCP Apps. |
 
 ### Claude Desktop and other MCP clients
 

@@ -3,116 +3,34 @@
 Each tool calls the Python API in this process. The tools take paths on this computer. The SDK runs each tool in
 a worker thread, and it sends all other output on stdout to stderr while it serves.
 """
-import functools
-import io
 import json
 from pathlib import Path
 
-from mcp.server.mcpserver import Image, MCPServer
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.mcpserver import MCPServer
 
 from . import __version__, api
 from . import cast as cast_mod
+from .pagefiles import PARTS, PageError, guarded, pages_of, picture_path, small_image, summary
+from .viewer import apps
 
 INSTRUCTIONS = """part-grimoire casts a chapter (a folder with rubric.toml and an incantation, a Python file of badcad
 code) into a page: STL, STEP, DXF glyphs, pictures, Bambu Studio print files, a reagent list (BOM), and text.
 
 Do the steps in this sequence: augur (check the dependencies), inscribe (a new chapter with an example part),
-edit the rubric and the incantation, scry (fast, no files), cast, then read_page and view.
+edit the rubric and the incantation, scry (fast, no files), cast, then read_page and view, or show_page
+to show the user the page in an interactive viewer.
 A cast can take minutes. Give manifest=false to skip Bambu Studio while you change the part.
 After a cast, tell the user the warnings of each page, and show the sigil and the unveiling.
 The grimoire terms: a talisman is a printed piece, a reagent is a hardware item, a rite is an assembly step,
 the familiar is Bambu Studio, the sigil is the thumbnail, the unveiling is the exploded view of all the rites."""
 
-PICTURES = 'sigil, unveiling, talisman:<name>, or rite:<key>'
-PARTS = ('colophon', 'reagents', 'readme', 'files')
 
-server = MCPServer('part-grimoire', version=__version__, instructions=INSTRUCTIONS)
+server = MCPServer('part-grimoire', version=__version__, instructions=INSTRUCTIONS, extensions=[apps])
 
 
 def tool(**options):
-    """Register a tool. An error keeps its text, because Claude needs it to fix a rubric or an incantation.
-
-    The SDK hides the text of an unexpected error. This server runs on the computer of the user, with the files of
-    the user, so the text is safe to show."""
-    def register(fn):
-        @functools.wraps(fn)
-        def run(*args, **kwargs):
-            try:
-                return fn(*args, **kwargs)
-            except ToolError:
-                raise
-            except Exception as e:  # noqa: BLE001 - give Claude the message of each failure
-                raise ToolError(f'{type(e).__name__}: {e}') from e
-        return server.tool(**options)(run)
-    return register
-
-
-class PageError(ValueError):
-    """The path is not a page, and not a chapter with pages."""
-
-
-def pages_of(path):
-    """The page folders at a path: the page itself, or the cast pages of a chapter."""
-    path = Path(path).expanduser().resolve()
-    if (path / 'colophon.json').is_file():
-        return [path]
-    if path.is_file():
-        path = path.parent
-    found = [*path.glob('*/colophon.json'), *path.glob('*/*/colophon.json')]
-    pages = sorted(p.parent for p in found if not p.parent.name.startswith('.'))
-    if not pages:
-        raise PageError(f'{path} is not a page and has no cast pages: cast the chapter first')
-    return pages
-
-
-def picture_path(page, picture):
-    """The file of one picture of a page."""
-    folder = Path(page) / 'illuminations'
-    kind, _, name = picture.partition(':')
-    if kind in ('sigil', 'unveiling') and not name:
-        path = folder / f'{kind}.png'
-    elif kind == 'talisman' and name:
-        path = folder / 'talismans' / f'{name}.png'
-    elif kind == 'rite' and name:
-        found = sorted((folder / 'rites').glob(f'[0-9]*-{name}.png'))
-        path = found[0] if found else folder / 'rites' / f'NN-{name}.png'
-    else:
-        raise PageError(f'picture {picture!r}: use {PICTURES}')
-    if not path.is_file():
-        raise PageError(f'{page} has no {picture} picture. It has: {", ".join(list_pictures(page)) or "none"}')
-    return path
-
-
-def list_pictures(page):
-    """The names of all the pictures of a page, in the form that `view` takes."""
-    folder = Path(page) / 'illuminations'
-    names = [k for k in ('sigil', 'unveiling') if (folder / f'{k}.png').is_file()]
-    names += [f'talisman:{p.stem}' for p in sorted((folder / 'talismans').glob('*.png'))]
-    names += [f'rite:{p.stem.split("-", 1)[1]}' for p in sorted((folder / 'rites').glob('*.png')) if '-' in p.stem]
-    return names
-
-
-def small_image(path, max_px):
-    """A copy of a picture with its long side at most max_px pixels, as an MCP image."""
-    from PIL import Image as PILImage
-    with PILImage.open(path) as im:
-        im.thumbnail((max_px, max_px))
-        out = io.BytesIO()
-        im.save(out, format='PNG', optimize=True)
-    return Image(data=out.getvalue(), format='png')
-
-
-def summary(page):
-    """The important facts of a page, from its colophon and reagent list."""
-    colophon = json.loads((page / 'colophon.json').read_text())
-    reagents_file = page / 'reagents.json'
-    reagents = json.loads(reagents_file.read_text()) if reagents_file.is_file() else {}
-    spell = cast_mod.spell_path(page)
-    return {'page': str(page), 'spell': str(spell) if spell.exists() else None, 'aspect': colophon.get('aspect'),
-            'warnings': colophon.get('warnings', []), 'slice': colophon.get('slice'),
-            'reagent_total': reagents.get('total'), 'unpriced': reagents.get('unpriced', []),
-            'pictures': list_pictures(page)}
+    """Register a tool on the server, with the error text kept."""
+    return lambda fn: server.tool(**options)(guarded(fn))
 
 
 @tool()

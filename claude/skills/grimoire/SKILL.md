@@ -23,6 +23,7 @@ The plugin starts the part-grimoire MCP server (`part-grimoire mcp`). If its too
 | `lore` | `part-grimoire lore` |
 | `read_page` | Reads `colophon.json`, `reagents.json`, `README.md`, and the file list of a page. |
 | `view` | Returns one picture of a page: `sigil`, `unveiling`, `talisman:<name>`, or `rite:<key>`. |
+| `show_page` | Shows the page to the user in an interactive viewer: the pictures, a 3D view of the bound form, and the reagent list. Only a client with MCP Apps (for example Claude Desktop) shows the viewer. Claude Code shows only its text, so use `view` there. |
 
 If the tools are not there, the MCP server did not start. The usual cause is an install without the `mcp` extra. Use the shell commands. If the user wants the tools, tell them to install `part-grimoire[mcp]`.
 
