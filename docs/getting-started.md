@@ -35,7 +35,7 @@ A chapter is a folder with a rubric (`rubric.toml`) and an incantation (a Python
 part-grimoire inscribe my-box
 ```
 
-This makes `my-box/rubric.toml` and `my-box/my-box.py`: a box with a cap and four screws.
+This makes `my-box/rubric.toml` and `my-box/my-box.py`: a box with rounded edges and an empty space in the `base` talisman, a cap, and four screws.
 
 ![inscribe makes the two files of a new chapter.](assets/figures/term-inscribe.png)
 

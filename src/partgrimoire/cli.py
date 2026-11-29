@@ -34,22 +34,32 @@ process = "0.20mm Standard @BBL X1C"
 filament = "Bambu PLA Basic @BBL X1C"
 '''
 
-INCANTATION = '''from badcad import cube, cylinder
+INCANTATION = '''from badcad import cube, cylinder, square
 
 from partgrimoire import Ritual
 
 HOLES = [(x, y) for x in (-15, 15) for y in (-15, 15)]
 
 
+def rounded(x, y, h, r):
+    return square(x - 2 * r, y - 2 * r, center=True).offset(r, join_type="round").extrude(h)
+
+
+def block():
+    body = rounded(40, 40, 15, 4)
+    return body.fillet(1.5, body.edges(kind="convex"))
+
+
 def base():
-    body = cube(40, 40, 12, center=True).move(z=6)
+    body = block() & cube(50, 50, 12, center=True).move(z=6)
+    body -= rounded(22, 22, 10, 3).move(z=3)
     for x, y in HOLES:
         body -= cylinder(h=12, d=2.6).move(x, y, 2)
     return body
 
 
 def cap():
-    plate = cube(40, 40, 3, center=True).move(z=13.5)
+    plate = block() & cube(50, 50, 3, center=True).move(z=13.5)
     for x, y in HOLES:
         plate -= cylinder(h=4, d=3.4).move(x, y, 11.5)
     return plate
@@ -63,9 +73,9 @@ def ritual(talismans):
     r = Ritual()
     r.rite("screws", camera=(-40, 35))
     r.talisman("base", talismans["base"])
-    r.talisman("cap", talismans["cap"], rite="screws", explode=0.6)
+    r.talisman("cap", talismans["cap"], rite="screws", explode=1.4)
     for x, y in HOLES:
-        r.reagent("M3x10 screw", at=(x, y, 15), axis=(0, 0, 1), rite="screws", explode=1.8)
+        r.reagent("M3x10 screw", at=(x, y, 15), axis=(0, 0, 1), rite="screws", explode=2.4)
     return r
 '''
 
