@@ -116,6 +116,10 @@ Add a reagent (a hardware item).
 
 A dash-dot line connects each reagent that moves to its seat.
 
+### `fastener(fastener, rite=None, explode=1.0, end_rite=None, end_explode=None)`
+
+Add the reagents of a fastener from `partgrimoire.fasteners.install()`: the screw, the washer, and the nut or the insert. The screw and the washer go on in `rite`. The nut or the insert goes on in `end_rite`. See [Fasteners](fasteners.md).
+
 ## Engines: exact solids and meshes
 
 `[chapter] engine` selects the badcad engine before the cast reads the incantation.

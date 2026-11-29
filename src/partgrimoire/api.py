@@ -22,12 +22,17 @@ incantation = "{name}.py"
 default = "#8f9296"
 cap = "#3d7ab8"
 
-[reagents."M3x10 screw"]
-kind = "screw"
-d = 3
-length = 10
+[reagents."M3x10 socket head screw"]
 price = 6.99
 pack = 100
+
+[reagents."M3 heat-set insert"]
+price = 9.99
+pack = 100
+
+[rites.inserts]
+title = "Press in the inserts"
+text = "Use a soldering iron to press the four heat-set inserts into the base."
 
 [rites.screws]
 title = "Attach the cap"
@@ -39,11 +44,14 @@ process = "0.20mm Standard @BBL X1C"
 filament = "Bambu PLA Basic @BBL X1C"
 '''
 
-INCANTATION = '''from badcad import cube, cylinder, square
+INCANTATION = '''from badcad import cube, square
 
 from partgrimoire import Ritual
+from partgrimoire.fasteners import HeatSetInsert, install
 
-HOLES = [(x, y) for x in (-15, 15) for y in (-15, 15)]
+# Four M3x10 screws go down through the 3 mm cap into heat-set inserts in the base.
+SCREWS = [install(3, at=(x, y, 15), direction=(0, 0, -1), length=10, end=HeatSetInsert(grip=3))
+          for x in (-15, 15) for y in (-15, 15)]
 
 
 def rounded(x, y, h, r):
@@ -58,15 +66,15 @@ def block():
 def base():
     body = block() & cube(50, 50, 12, center=True).move(z=6)
     body -= rounded(22, 22, 10, 3).move(z=3)
-    for x, y in HOLES:
-        body -= cylinder(h=12, d=2.6).move(x, y, 2)
+    for screw in SCREWS:
+        body -= screw.cut()
     return body
 
 
 def cap():
     plate = block() & cube(50, 50, 3, center=True).move(z=13.5)
-    for x, y in HOLES:
-        plate -= cylinder(h=4, d=3.4).move(x, y, 11.5)
+    for screw in SCREWS:
+        plate -= screw.cut()
     return plate
 
 
@@ -76,11 +84,12 @@ def talismans():
 
 def ritual(talismans):
     r = Ritual()
+    r.rite("inserts", camera=(-40, 35))
     r.rite("screws", camera=(-40, 35))
     r.talisman("base", talismans["base"])
     r.talisman("cap", talismans["cap"], rite="screws", explode=1.4)
-    for x, y in HOLES:
-        r.reagent("M3x10 screw", at=(x, y, 15), axis=(0, 0, 1), rite="screws", explode=2.4)
+    for screw in SCREWS:
+        r.fastener(screw, rite="screws", explode=2.4, end_rite="inserts", end_explode=1.0)
     return r
 '''
 

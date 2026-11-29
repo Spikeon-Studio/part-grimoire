@@ -83,9 +83,12 @@ def model(name, spec):
     if spec['kind'] not in KINDS:
         raise ReagentError(f'reagent "{name}": unknown kind {spec["kind"]!r}; use one of {", ".join(sorted(KINDS))}')
     fn, color = KINDS[spec['kind']]
-    sizes = {k: float(v) for k, v in spec.items() if k not in ('kind', 'tincture')}
+    sizes = {k: v if isinstance(v, str) else float(v) for k, v in spec.items() if k not in ('kind', 'tincture')}
     try:
         solid = fn(**sizes)
-    except TypeError as e:
+    except (TypeError, ValueError) as e:
         raise ReagentError(f'reagent "{name}": {e}') from e
     return solid, spec.get('tincture', color)
+
+
+from . import fasteners  # noqa: E402,F401 - registers the metric kinds

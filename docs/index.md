@@ -19,6 +19,7 @@ part-grimoire turns a part, written as a config file and Python CAD code
 | [The incantation](incantation.md) | The Python source: `talismans()`, `ritual()`, and the `Ritual` methods |
 | [Scrying and cameras](scrying.md) | The pictures, the stored cameras, `visions.toml`, `divine`, and the optional Jev choice |
 | [Reagents](reagents.md) | Hardware items, prices, the reagent list (BOM), and phantoms |
+| [Fasteners](fasteners.md) | Metric and imperial screws, nuts, washers, and inserts, and `install()` for their holes |
 | [The familiar](familiar.md) | Bambu Studio: the backends, the profiles, and the print files |
 | [The page](page.md) | The output folder, the spell, the colophon, and the seal |
 | [Troubleshooting](troubleshooting.md) | Errors and their causes |

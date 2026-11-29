@@ -21,9 +21,9 @@ r.reagent("M3x12 screw", at=(-9, 0, 20), axis=(0, 0, 1), rite="latch")
 
 The [rubric reference](rubric.md#reagent-kinds) lists each kind with its dimensions. Each kind has its seat at the origin and its axis along +z. The axis points out of the part. A screw has its head above the seat and its shank below. A magnet, an insert, a nut, a washer, and a rod are below the seat.
 
-![The eight reagent kinds, with the dimensions that the rubric gives them.](assets/figures/kinds.png)
+![The eight basic reagent kinds, with the dimensions that the rubric gives them.](assets/figures/kinds.png)
 
-*The eight reagent kinds, with the dimensions that the rubric gives them.*
+*The eight basic reagent kinds, with the dimensions that the rubric gives them. The [fastener kinds](fasteners.md#rubric-kinds) have standard sizes.*
 
 ![The dimensions change the shape. Here, three screws with d = 3.](assets/figures/screw-length.png)
 
@@ -33,6 +33,12 @@ The [rubric reference](rubric.md#reagent-kinds) lists each kind with its dimensi
 
 *The seat and the axis of the two reagents of the cable-clip example.*
 
+
+## Screws, nuts, washers, and inserts
+
+For screws, use `partgrimoire.fasteners`. One call to `install()` gives the holes in the talismans. It also gives the reagents: the screw, the washer, and the nut or the insert. It has metric and imperial sizes. See [Fasteners](fasteners.md).
+
+## Other shapes
 
 For a shape that is not a kind, give the solid in the incantation. Build it with its seat at the origin and its axis along +z:
 

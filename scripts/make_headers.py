@@ -23,6 +23,7 @@ TITLES = {
     'incantation': 'The Incantation',
     'scrying': 'Scrying & Cameras',
     'reagents': 'Reagents',
+    'fasteners': 'Fasteners',
     'familiar': 'The Familiar',
     'page': 'The Page',
     'glossary': 'Glossary',
