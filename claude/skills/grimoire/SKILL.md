@@ -82,7 +82,7 @@ After a cast, read `colophon.json`. Tell the user each item in `warnings`. Give 
 
 ## Show the pictures
 
-Look at the pictures after each cast: open `sigil.png` and `unveiling.png` with your file reader. Make sure that the part looks correct and that no item hides another item. If an item hides another item, use `part-grimoire divine` or store a camera (see [references/scrying.md](references/scrying.md)).
+Look at the pictures after each cast: open `sigil.png` and `unveiling.png` with your file reader. Make sure that the part looks correct and that no item hides another item. If an item hides another item, use `part-grimoire divine` or store a camera (see [references/scrying.md](references/scrying.md)). The user can also find the cameras by hand with `part-grimoire gaze`, a window on their own computer (see [references/glass.md](references/glass.md)).
 
 Show each picture that you open to the user:
 

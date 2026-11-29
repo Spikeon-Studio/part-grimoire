@@ -163,6 +163,10 @@ def augur():
     except Exception as e:  # noqa: BLE001
         row(False, 'headless OpenGL (EGL)', f'{str(e).splitlines()[0]} — scrying uses the slow CPU renderer', False)
 
+    glass = glass_path()
+    row(glass is not None, 'the scrying glass (part-grimoire gaze)', str(glass) if glass else
+        'not built: run ./install.sh, or cargo install --path glass --root ~/.local', False)
+
     from . import familiar
     backend = familiar.settings().get('backend') or familiar.detect()
     row(backend != 'none', 'the familiar (Bambu Studio)', backend if backend != 'none' else 'not found: run ./install.sh')
@@ -185,3 +189,20 @@ def lore(kind, printer=None):
     presets = familiar.Familiar().profiles()
     return [name for name in presets.names(kind)
             if printer is None or kind == 'machine' or presets.compatible(kind, name, printer)]
+
+GLASS = 'scrying-glass'
+
+
+def glass_path():
+    """The scrying-glass program: $PART_GRIMOIRE_GLASS, then the PATH, then the build in this checkout."""
+    import os
+    if os.environ.get('PART_GRIMOIRE_GLASS'):
+        return Path(os.environ['PART_GRIMOIRE_GLASS']).expanduser()
+    found = shutil.which(GLASS)
+    if found:
+        return Path(found)
+    root = Path(__file__).resolve().parents[2] / 'glass' / 'target'
+    for build in ('release', 'debug'):
+        if (root / build / GLASS).is_file():
+            return root / build / GLASS
+    return None

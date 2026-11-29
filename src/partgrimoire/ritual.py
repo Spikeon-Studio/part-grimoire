@@ -15,6 +15,7 @@ class Rite:
     title: str = ''
     text: str = ''
     camera: tuple | None = None
+    free: bool = False
 
 
 @dataclass
@@ -112,27 +113,59 @@ class Ritual:
             item.solid = local.orient(item.axis, origin=item.seat)
         return self
 
+    def add_free(self, key, title='', text='', after=None):
+        """Add a free rite: a step of the rubric that shows all the items at their assembled positions. It comes after
+        the rite `after` ("start": the first rite; no value or an unknown rite: the last rite)."""
+        if any(r.key == key for r in self.rites):
+            raise RitualError(f'rite {key!r} is defined two times')
+        keys = [r.key for r in self.rites]
+        at = 0 if after == 'start' else keys.index(after) + 1 if after in keys else len(keys)
+        self.rites.insert(at, Rite(str(key), title, text, None, True))
+        return self
+
     def order(self, item):
         if item.rite is None:
             return -1
-        return [r.key for r in self.rites].index(item.rite)
+        return [r.key for r in self.rites if not r.free].index(item.rite)
 
     def bound(self):
         objects = [self._object(i, 0.0) for i in self.items]
         focus = [k for k, i in enumerate(self.items) if i.kind == 'talisman' and not i.phantom]
         return Scene('bound', 'Bound', None, objects, [], focus or list(range(len(objects))))
 
-    def rite_scenes(self, explode):
+    def factor(self, item, factors=None):
+        """The explode factor of an item: the stored factor of its name in its rite, else its explode=."""
+        if factors is None or item.rite is None:
+            return item.explode
+        return factors(item.rite).get(item.name, item.explode)
+
+    def scene_items(self, rite, hidden=None):
+        """The items of the scene of a rite, in scene order: [(item, moves), ...]. `moves` is true for an item that
+        the rite moves: the items of the rite, or each item of a free rite."""
+        hide = set(hidden(rite.key)) if hidden else set()
+        if rite.free:
+            return [(i, True) for i in self.items if i.name not in hide]
+        k = [r.key for r in self.rites if not r.free].index(rite.key)
+        out = []
+        for item in self.items:
+            n = self.order(item)
+            if n <= k and item.name not in hide:
+                out.append((item, n == k))
+        return out
+
+    def rite_scenes(self, explode, factors=None, hidden=None):
         scenes = []
-        for k, rite in enumerate(self.rites):
+        for rite in self.rites:
             e = explode(rite.key)
             objects, lines, focus = [], [], []
-            for item in self.items:
-                n = self.order(item)
-                if n > k:
-                    continue
-                move = e * item.explode if n == k else 0.0
-                if n == k:
+            for item, moves in self.scene_items(rite, hidden):
+                if rite.free:
+                    move = e * (factors(rite.key).get(item.name, 0.0) if factors else 0.0)
+                    focused = move > 0
+                else:
+                    move = e * self.factor(item, factors) if moves else 0.0
+                    focused = moves
+                if focused:
                     focus.append(len(objects))
                 objects.append(self._object(item, move))
                 if move > 0 and item.seat is not None:
@@ -140,10 +173,10 @@ class Ritual:
             scenes.append(Scene(rite.key, rite.title, rite.camera, objects, lines, focus))
         return scenes
 
-    def unveiling(self, e):
+    def unveiling(self, e, factors=None):
         objects, lines = [], []
         for item in self.items:
-            move = (self.order(item) + 1) * e * item.explode
+            move = (self.order(item) + 1) * e * self.factor(item, factors)
             objects.append(self._object(item, move))
             if move > 0 and item.seat is not None:
                 lines.append((item.seat, item.seat + item.direction * move))

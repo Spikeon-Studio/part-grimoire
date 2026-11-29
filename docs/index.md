@@ -17,6 +17,7 @@ part-grimoire turns a part, written as a config file and Python CAD code
 | Page | Contents |
 | --- | --- |
 | [The incantation](incantation.md) | The Python source: `talismans()`, `ritual()`, and the `Ritual` methods |
+| [The scrying glass](glass.md) | The window of `part-grimoire gaze`: cameras, exploded views, steps, the page text, the pictures, the reagents, and the cast |
 | [Scrying and cameras](scrying.md) | The pictures, the stored cameras, `visions.toml`, `divine`, and the optional Jev choice |
 | [Reagents](reagents.md) | Hardware items, prices, the reagent list (BOM), and phantoms |
 | [Fasteners](fasteners.md) | Metric and imperial screws, nuts, washers, and inserts, and `install()` for their holes |

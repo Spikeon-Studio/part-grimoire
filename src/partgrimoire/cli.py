@@ -32,6 +32,17 @@ def build_parser():
                    help='the aspect to look at (default: the first aspect)')
     d.add_argument('--renderer', choices=('auto', 'gl', 'soft'))
 
+    g = sub.add_parser('gaze', help='open the scrying glass: a window to find the camera of each view by hand')
+    g.add_argument('chapter', nargs='?', default='.')
+    g.add_argument('--aspect', action='append', default=[], metavar='AXIS=VALUE',
+                   help='the aspect to look at (default: the first aspect)')
+    g.add_argument('--renderer', choices=('auto', 'gl', 'soft'))
+
+    o = sub.add_parser('oracle', help='the render server of the scrying glass (the glass starts it)')
+    o.add_argument('chapter', nargs='?', default='.')
+    o.add_argument('--aspect', action='append', default=[], metavar='AXIS=VALUE')
+    o.add_argument('--renderer', choices=('auto', 'gl', 'soft'))
+
     s = sub.add_parser('scry', help='read the chapter and show the talismans, rites, and reagent cost, with no files')
     s.add_argument('chapter', nargs='?', default='.')
 
@@ -53,7 +64,8 @@ def build_parser():
 def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
-        return {'cast': cmd_cast, 'divine': cmd_divine, 'scry': cmd_scry, 'inscribe': cmd_inscribe, 'augur': cmd_augur,
+        return {'cast': cmd_cast, 'divine': cmd_divine, 'gaze': cmd_gaze, 'oracle': cmd_oracle,
+                'scry': cmd_scry, 'inscribe': cmd_inscribe, 'augur': cmd_augur,
                 'lore': cmd_lore, 'mcp': cmd_mcp}[args.command](args) or 0
     except Exception as e:  # noqa: BLE001 - the CLI shows one line, not a traceback, for a known failure
         from .cast import CastError
@@ -88,6 +100,31 @@ def cmd_cast(args):
 def cmd_divine(args):
     from .cast import divine
     divine(args.chapter, args.jev, args.all, _aspects(args.aspect), args.renderer)
+
+
+
+def cmd_gaze(args):
+    import os
+
+    from pathlib import Path
+
+    from .api import GLASS, glass_path
+    glass = glass_path()
+    if glass is None or not glass.is_file():
+        raise SystemExit(f'{GLASS} is not installed. Run ./install.sh, or build it with:\n'
+                         f'  cargo install --path glass --root ~/.local')
+    argv = [str(glass), str(Path(args.chapter).resolve())]
+    for item in args.aspect:
+        argv += ['--aspect', item]
+    if args.renderer:
+        argv += ['--renderer', args.renderer]
+    os.environ['PART_GRIMOIRE_PYTHON'] = sys.executable
+    os.execv(argv[0], argv)
+
+
+def cmd_oracle(args):
+    from .oracle import serve
+    return serve(args.chapter, _aspects(args.aspect), args.renderer)
 
 
 def cmd_scry(args):

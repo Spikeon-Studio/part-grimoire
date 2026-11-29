@@ -150,6 +150,33 @@ The explode distance is the unit distance in mm of the moves in an exploded view
 
 *The unveiling with three explode distances.*
 
+The `explode=` of an item in the incantation is its factor. The `items` key of a rite replaces the factor of each item with that name in the rite. All the items with one name move together, for example the four screws of a rite:
+
+```toml
+[rites.screws]
+explode = 12
+items = { "M3x10 screw" = 2.5, "cap" = 0.8 }
+```
+
+If the rubric and `visions.toml` give a factor for the same item name, the rubric wins. The unveiling uses the same factors.
+
+A rite table with `after` is a step of the rubric. The incantation does not have this rite. It shows all the items at their assembled positions. Its `items` factors start at 0, and `hide` drops items from it:
+
+```toml
+[rites.step-1]
+title = "Put the screws in the lid"
+after = "lid"
+hide = ["shell"]
+items = { "M3x10 screw" = 2 }
+```
+
+## Find the cameras by hand: the scrying glass
+
+`part-grimoire gaze` opens the scrying glass, a window to find the cameras and to set the exploded views by hand. You pull the picture to turn the camera, and you pull an item to move it along its line. The glass writes `visions.toml`, and `hide` and `after` in the rubric. [The scrying glass](glass.md) tells how to use it.
+
+![The Visions tab of the scrying glass.](assets/glass/visions.png)
+
+*The Visions tab of the scrying glass.*
 
 ## Style
 

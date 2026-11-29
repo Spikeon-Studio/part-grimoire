@@ -99,6 +99,8 @@ part-grimoire divine my-box
 
 This writes `my-box/visions.toml`. Each cast after that uses those cameras. See [Scrying and cameras](scrying.md).
 
+To find the cameras by hand, open the scrying glass with `part-grimoire gaze my-box`. See [The scrying glass](glass.md).
+
 ![divine finds a camera for each view and stores it in visions.toml.](https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/docs/assets/figures/term-divine.png)
 
 *divine finds a camera for each view and stores it in visions.toml.*

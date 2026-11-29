@@ -82,6 +82,10 @@ def make_ritual(mod, rubric, talismans, aspect):
     r = mod.ritual(talismans, **aspect) if callable(getattr(mod, 'ritual', None)) else default(talismans)
     if not isinstance(r, Ritual):
         raise CastError(f'{rubric.incantation}: ritual() must return a partgrimoire.Ritual')
+    known = {rite.key for rite in r.rites}
+    for key, words in rubric.rites.items():
+        if words.after is not None and key not in known:
+            r.add_free(key, words.title, words.text, words.after)
     for item in r.items:
         if item.tincture is None:
             if item.kind == 'talisman':
@@ -102,6 +106,16 @@ def explode_distance(rubric, ritual):
 def rite_explode(rubric, ritual, key):
     stored = rubric.stored_view(('rite', key)).explode
     return stored if stored is not None else explode_distance(rubric, ritual)
+
+
+def rite_hidden(rubric):
+    """The item names that the view of each rite does not show (the `hide` key)."""
+    return lambda key: set(rubric.rites[key].hide) if key in rubric.rites else set()
+
+
+def rite_factors(rubric):
+    """The stored explode factors of the items of each rite (the `items` key)."""
+    return lambda key: rubric.stored_view(('rite', key)).factors()
 
 
 def unveiling_explode(rubric, ritual):
@@ -283,7 +297,7 @@ def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, au
 
     if wants['rites']:
         p.stage('rites (exploded views)')
-        scenes = ritual.rite_scenes(lambda k: rite_explode(rubric, ritual, k))
+        scenes = ritual.rite_scenes(lambda k: rite_explode(rubric, ritual, k), rite_factors(rubric), rite_hidden(rubric))
         specs = {s.key: seer.spec(s, ('rite', s.key), rite_text(rubric, ritual, s.key)) for s in scenes}
         groups = {}
         for s in scenes:
@@ -298,7 +312,7 @@ def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, au
                 files['rites'][s.key] = str(png.relative_to(tmp))
                 note(png, f'exploded view of rite {n}')
         if scenes and rubric.wants('unveiling'):
-            unveiling = ritual.unveiling(unveiling_explode(rubric, ritual))
+            unveiling = ritual.unveiling(unveiling_explode(rubric, ritual), rite_factors(rubric))
             png = folder('illuminations') / 'unveiling.png'
             spec = seer.spec(unveiling, ('unveiling', None))
             seer.render(unveiling, png, seer.view([unveiling], spec, size))
@@ -388,10 +402,11 @@ def divine(path, use_jev=False, everything=False, aspect_filter=None, renderer=N
     scenes = [(('sigil', None), ritual.bound(), '')]
     scenes += [(('talisman', name), scrying.one(name, solid, rubric.tincture(name), None), '')
                for name, solid in talismans.items()]
-    rites = ritual.rite_scenes(lambda k: rite_explode(rubric, ritual, k))
+    rites = ritual.rite_scenes(lambda k: rite_explode(rubric, ritual, k), rite_factors(rubric), rite_hidden(rubric))
     scenes += [(('rite', s.key), s, rite_text(rubric, ritual, s.key)) for s in rites]
     if rites:
-        scenes.append((('unveiling', None), ritual.unveiling(unveiling_explode(rubric, ritual)), 'All the rites.'))
+        scenes.append((('unveiling', None), ritual.unveiling(unveiling_explode(rubric, ritual), rite_factors(rubric)),
+                       'All the rites.'))
     chosen = dict(rubric.visions)
     log(f'{rubric.title}{rubric.aspect_tag(aspect)}: divining with {mode}')
     for key, scene, text in scenes:

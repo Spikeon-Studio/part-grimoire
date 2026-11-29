@@ -22,6 +22,7 @@ TITLES = {
     'getting-started': 'Get Started',
     'incantation': 'The Incantation',
     'scrying': 'Scrying & Cameras',
+    'glass': 'The Scrying Glass',
     'reagents': 'Reagents',
     'fasteners': 'Fasteners',
     'familiar': 'The Familiar',
