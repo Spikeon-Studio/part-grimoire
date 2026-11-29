@@ -192,6 +192,9 @@ One table for each rite key. The key is the key that the incantation gives to `r
 | `zoom` | a number | — | The zoom factor. 1 fits the whole view in the picture; 2 shows half the width. |
 | `center` | `[x, y, z]` | — | The point at the center of the picture, `[x, y, z]` in mm. If you do not set it, the view is centered on its contents. |
 | `explode` | a number | — | The explode distance of this rite in mm. |
+| `after` | a string | — | Makes this rite a free rite of the rubric, after the rite with this key (`"start"`: before all rites). A free rite shows all the items at their assembled positions, and `items` moves them. Use it for a rite that the incantation does not define. The scrying glass writes it. |
+| `hide` | a list of strings | — | The item names that the exploded view of this rite does not show. |
+| `items` | a table of item name = number | — | The explode factor of each item of this rite, by item name: `{"M3x10 screw" = 1.8}`. It replaces the `explode=` of the item in the incantation. An item moves its factor times the explode distance along its line. The scrying glass writes it. |
 
 ## visions.toml
 

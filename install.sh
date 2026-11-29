@@ -5,6 +5,7 @@
 #   ./install.sh --familiar flatpak   use the Flathub Bambu Studio, not the Docker image
 #   ./install.sh --familiar skip      do not install Bambu Studio (no manifestation)
 #   ./install.sh --no-system     do not install system packages
+#   ./install.sh --no-glass      do not build the scrying glass (the camera window of part-grimoire gaze)
 #   ./install.sh --dev           editable install with the test tools
 #   ./install.sh --uninstall     remove the venv, the command link, and the settings
 set -euo pipefail
@@ -19,12 +20,14 @@ BAMBU_FLATPAK="com.bambulab.BambuStudio"
 
 familiar="auto"
 system=1
+glass=1
 dev=0
 uninstall=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --familiar) familiar="${2:?--familiar needs docker, flatpak, or skip}"; shift 2 ;;
     --no-system) system=0; shift ;;
+    --no-glass) glass=0; shift ;;
     --dev) dev=1; shift ;;
     --uninstall) uninstall=1; shift ;;
     -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -36,9 +39,9 @@ say() { printf '\n==> %s\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
 if [[ $uninstall -eq 1 ]]; then
-  say "Removing $VENV, $BIN_DIR/part-grimoire, and $SETTINGS_DIR"
+  say "Removing $VENV, $BIN_DIR/part-grimoire, $BIN_DIR/scrying-glass, and $SETTINGS_DIR"
   rm -rf "$VENV" "$SETTINGS_DIR"
-  rm -f "$BIN_DIR/part-grimoire"
+  rm -f "$BIN_DIR/part-grimoire" "$BIN_DIR/scrying-glass" "$PREFIX/bin/scrying-glass"
   echo "System packages, Docker images, and Flatpak apps stay installed. Remove them with your package manager."
   exit 0
 fi
@@ -72,10 +75,25 @@ system_packages() {
   esac
 }
 
+# The libraries that GPUI (the window toolkit of the scrying glass) links to.
+glass_packages() {
+  case "$(pkg_manager)" in
+    apt) echo libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev mesa-vulkan-drivers libfontconfig-dev libfreetype-dev libxcb1-dev ;;
+    dnf) echo libxkbcommon-devel libxkbcommon-x11-devel wayland-devel vulkan-loader-devel mesa-vulkan-drivers fontconfig-devel freetype-devel libxcb-devel ;;
+    pacman) echo libxkbcommon libxkbcommon-x11 wayland vulkan-icd-loader vulkan-mesa-layers fontconfig freetype2 libxcb ;;
+    zypper) echo libxkbcommon-devel libxkbcommon-x11-devel wayland-devel vulkan-devel libvulkan_lvp fontconfig-devel freetype2-devel libxcb-devel ;;
+  esac
+}
+
 if [[ $system -eq 1 ]]; then
   say "Installing the system packages: Python, git, OpenGL/EGL libraries, Xvfb, cairo"
   # shellcheck disable=SC2046
   install_packages $(system_packages)
+  if [[ $glass -eq 1 ]]; then
+    say "Installing the libraries of the scrying glass: xkbcommon, Wayland, Vulkan, fontconfig"
+    # shellcheck disable=SC2046
+    install_packages $(glass_packages)
+  fi
 fi
 
 PYTHON="${PYTHON:-python3}"
@@ -105,6 +123,16 @@ fi
 say "Linking the command to $BIN_DIR/part-grimoire"
 mkdir -p "$BIN_DIR"
 ln -sf "$VENV/bin/part-grimoire" "$BIN_DIR/part-grimoire"
+
+if [[ $glass -eq 1 ]]; then
+  if have cargo; then
+    say "Building the scrying glass (part-grimoire gaze). The first build takes some minutes."
+    cargo install --quiet --locked --path "$REPO/glass" --root "$PREFIX"
+    ln -sf "$PREFIX/bin/scrying-glass" "$BIN_DIR/scrying-glass"
+  else
+    say "No Rust (cargo): the scrying glass is not built. Install Rust from https://rustup.rs, then run ./install.sh again."
+  fi
+fi
 
 install_familiar_docker() {
   if ! have docker; then

@@ -3,3 +3,4 @@ __pycache__/
 pages/
 *.spell.zip
 .pytest_cache/
+glass/target/

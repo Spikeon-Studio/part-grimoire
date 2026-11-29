@@ -85,6 +85,7 @@ part-grimoire divine my-box
 | --- | --- |
 | `part-grimoire cast [chapter]` | Cast the spell: make the page and the spell of each aspect. |
 | `part-grimoire divine [chapter]` | Find the cameras of the views and store them in `visions.toml`. `--jev` lets Jev find. |
+| `part-grimoire gaze [chapter]` | Open the scrying glass: a window to find the camera and the explode distances of each view by hand. |
 | `part-grimoire scry [chapter]` | Read the chapter. Show the talismans, the rites, and the reagent cost. Write nothing. |
 | `part-grimoire inscribe <folder>` | Make a chapter with an example part. |
 | `part-grimoire augur` | Check that the computer has all the dependencies. |
@@ -148,7 +149,7 @@ The full example is in [`examples/cable-clip`](https://github.com/Spikeon-Studio
 
 ## Cameras
 
-Each picture can store its own camera (`camera`, `zoom`, `center`) in the rubric. `part-grimoire divine` finds cameras that show the items best, and stores them in `visions.toml`. With `--jev`, the Jev decision model finds from the best cameras. Jev is optional, and a stored camera always wins. See [Scrying and cameras](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/scrying.md).
+Each picture can store its own camera (`camera`, `zoom`, `center`) in the rubric. `part-grimoire divine` finds cameras that show the items best, and stores them in `visions.toml`. `part-grimoire gaze` opens the scrying glass, where you turn the camera and pull the items by hand. With `--jev`, the Jev decision model finds from the best cameras. Jev is optional, and a stored camera always wins. See [Scrying and cameras](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/scrying.md).
 
 ## Claude Code plugin
 

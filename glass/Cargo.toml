@@ -1,0 +1,25 @@
+[package]
+name = "scrying-glass"
+version = "0.1.0"
+edition = "2021"
+description = "The scrying glass of part-grimoire: a window to find the camera of each view of a chapter."
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "scrying-glass"
+path = "src/main.rs"
+
+[dependencies]
+gpui = "0.2.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+png = "0.17"
+unicode-segmentation = "1"
+
+[profile.release]
+opt-level = 3
+
+# xattr 0.2.3 (from gpui_http_client) does not build with libc 0.2.191. The patch uses ENODATA on Linux.
+[patch.crates-io]
+xattr = { path = "patches/xattr" }

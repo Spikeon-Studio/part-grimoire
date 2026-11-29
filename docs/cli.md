@@ -42,6 +42,34 @@ part-grimoire divine [-h] [--jev] [--all] [--aspect AXIS=VALUE] [--renderer {aut
 | `--aspect` `AXIS=VALUE` | the aspect to look at (default: the first aspect) |
 | `--renderer` (`auto` \| `gl` \| `soft`) |  |
 
+## part-grimoire gaze
+
+Open the scrying glass: a window to find the camera of each view by hand.
+
+```text
+part-grimoire gaze [-h] [--aspect AXIS=VALUE] [--renderer {auto,gl,soft}] [chapter]
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `chapter` |  |
+| `--aspect` `AXIS=VALUE` | the aspect to look at (default: the first aspect) |
+| `--renderer` (`auto` \| `gl` \| `soft`) |  |
+
+## part-grimoire oracle
+
+The render server of the scrying glass (the glass starts it).
+
+```text
+part-grimoire oracle [-h] [--aspect AXIS=VALUE] [--renderer {auto,gl,soft}] [chapter]
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `chapter` |  |
+| `--aspect` `AXIS=VALUE` |  |
+| `--renderer` (`auto` \| `gl` \| `soft`) |  |
+
 ## part-grimoire scry
 
 Read the chapter and show the talismans, rites, and reagent cost, with no files.

@@ -136,6 +136,13 @@ RITE_KEYS = {
     'text': Key('str', '', 'The instructions of the rite, below its exploded view.'),
     **VIEW_KEYS,
     'explode': Key('float', None, 'The explode distance of this rite in mm.'),
+    'after': Key('str', None, 'Makes this rite a free rite of the rubric, after the rite with this key (`"start"`: '
+                 'before all rites). A free rite shows all the items at their assembled positions, and `items` moves '
+                 'them. Use it for a rite that the incantation does not define. The scrying glass writes it.'),
+    'hide': Key('list[str]', None, 'The item names that the exploded view of this rite does not show.'),
+    'items': Key('factors', None, 'The explode factor of each item of this rite, by item name: '
+                 '`{"M3x10 screw" = 1.8}`. It replaces the `explode=` of the item in the incantation. An item moves '
+                 'its factor times the explode distance along its line. The scrying glass writes it.'),
 }
 
 SCRYING_VIEWS = {
@@ -166,11 +173,18 @@ class ViewSpec:
     zoom: float | None = None
     center: tuple | None = None
     explode: float | None = None
+    items: tuple | None = None
 
     def over(self, other):
+        items = None
+        if self.items is not None or other.items is not None:
+            items = tuple(sorted({**dict(other.items or ()), **dict(self.items or ())}.items()))
         return ViewSpec(*(a if a is not None else b for a, b in zip(
             (self.camera, self.zoom, self.center, self.explode),
-            (other.camera, other.zoom, other.center, other.explode))))
+            (other.camera, other.zoom, other.center, other.explode))), items)
+
+    def factors(self):
+        return dict(self.items or ())
 
     def is_empty(self):
         return self == ViewSpec()
@@ -180,6 +194,8 @@ class ViewSpec:
 class RiteText:
     title: str = ''
     text: str = ''
+    after: str | None = None
+    hide: tuple = ()
 
 
 @dataclass
@@ -316,7 +332,7 @@ def parse(raw, file):
         if not isinstance(row, dict):
             raise RubricError(f'{file}: [rites.{key}] must be a table')
         values = _fields(row, RITE_KEYS, file, f'[rites.{key}]')
-        rites[key] = RiteText(values['title'], values['text'])
+        rites[key] = RiteText(values['title'], values['text'], values['after'], tuple(values['hide'] or ()))
         views[('rite', key)] = _view(values)
 
     scrying_raw = dict(_table(raw, 'scrying', file))
@@ -356,7 +372,8 @@ def parse_views(raw, file):
     for name, sub in raw.items():
         if name == 'rites':
             for key, row in sub.items():
-                views[('rite', key)] = _view(_fields(row, {**VIEW_KEYS, 'explode': RITE_KEYS['explode']}, file,
+                views[('rite', key)] = _view(_fields(row, {**VIEW_KEYS, 'explode': RITE_KEYS['explode'],
+                                                           'items': RITE_KEYS['items']}, file,
                                                      f'[rites.{key}]'))
         elif name == 'talismans':
             for key, row in sub.items():
@@ -369,7 +386,9 @@ def parse_views(raw, file):
 
 
 def _view(values):
-    return ViewSpec(values.get('camera'), values.get('zoom'), values.get('center'), values.get('explode'))
+    items = values.get('items')
+    return ViewSpec(values.get('camera'), values.get('zoom'), values.get('center'), values.get('explode'),
+                    tuple(sorted(items.items())) if items else None)
 
 
 def _fields(table, keys, file, where, required=()):
@@ -418,6 +437,10 @@ def _convert(kind, value, file, where, choices=()):
             if not (isinstance(value, list) and len(value) == 3):
                 raise TypeError
             return tuple(_convert('float', v, file, where) for v in value)
+        if kind == 'list[str]':
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                raise TypeError
+            return list(value)
         if kind == 'list[float]':
             if not isinstance(value, list) or not value:
                 raise TypeError
@@ -437,6 +460,13 @@ def _convert(kind, value, file, where, choices=()):
             if not isinstance(value, dict):
                 raise TypeError
             return dict(value)
+        if kind == 'factors':
+            if not isinstance(value, dict):
+                raise TypeError
+            out = {str(k): _convert('float', v, file, f'{where}.{k}') for k, v in value.items()}
+            if any(v < 0 for v in out.values()):
+                raise RubricError(f'{file}: {where}: an explode factor must be 0 or more')
+            return out
     except RubricError:
         raise
     except (TypeError, ValueError):
@@ -447,8 +477,8 @@ def _convert(kind, value, file, where, choices=()):
 _KIND_TEXT = {
     'str': 'a string', 'path': 'a file path string', 'int': 'a whole number', 'float': 'a number',
     'bool': 'true or false', 'color': 'a colour "#rrggbb"', 'camera': '[azimuth, elevation]',
-    'vec3': '[x, y, z]', 'list[float]': 'a list of numbers', 'choice': 'one of the permitted values',
-    'list[choice]': 'a list', 'table': 'a table',
+    'vec3': '[x, y, z]', 'list[float]': 'a list of numbers', 'list[str]': 'a list of strings', 'choice': 'one of the permitted values',
+    'list[choice]': 'a list', 'table': 'a table', 'factors': 'a table of item name = number',
 }
 
 
@@ -485,6 +515,8 @@ def write_visions(path, views):
             lines.append('center = [' + ', '.join(f'{v:g}' for v in spec.center) + ']')
         if spec.explode is not None:
             lines.append(f'explode = {spec.explode:g}')
+        if spec.items:
+            lines.append('items = { ' + ', '.join(f'{json.dumps(k)} = {v:g}' for k, v in spec.items) + ' }')
         lines.append('')
 
     order = {'sigil': 0, 'talisman': 1, 'rite': 2, 'unveiling': 3}
