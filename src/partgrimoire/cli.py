@@ -181,7 +181,7 @@ def cmd_augur(args):
     for module, what, required in (('badcad', 'badcad (CSG)', True), ('manifold3d', 'manifold3d (meshes)', True),
                                    ('OCP', 'OCP (exact solids, STEP)', True), ('scipy', 'scipy (meshes of exact solids)', True),
                                    ('numpy', 'numpy', True), ('cairo', 'pycairo (text() in incantations)', False),
-                                   ('PIL', 'Pillow (illuminations)', True), ('moderngl', 'moderngl (fast scrying)', False)):
+                                   ('PIL', 'Pillow (illuminations)', True), ('ezdxf', 'ezdxf (glyphs)', True), ('moderngl', 'moderngl (fast scrying)', False)):
         try:
             importlib.import_module(module)
             row(True, what)

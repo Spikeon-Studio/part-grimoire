@@ -3,6 +3,7 @@
 part-grimoire is a grimoire for 3D-printable parts. You write a **chapter**: a **rubric** (the config file) and an **incantation** (the Python source). Then you **cast** it. The cast writes a **page** for each aspect of the part. It seals each page into a **spell** (a zip file):
 
 - an STL and a STEP file for each **talisman** (printed piece)
+- a **glyph** (a DXF outline) of each talisman
 - the **bound form** (the assembled part) as STL, 3MF, and STEP, with one named, coloured solid for each item
 - the **sigil** (thumbnail) and an **illumination** (picture) of each talisman
 - an exploded view of each **rite** (assembly step), and **the unveiling** (an exploded view of all the rites)
@@ -40,7 +41,7 @@ part-grimoire operates in the terminal, one stage after the other. It is a termi
 | Spell | The finished work | The zip file of a page |
 | Seal | The wax seal on a document | The digest of the inputs |
 | Colophon | The record at the end of a book: who made it, and how | `colophon.json` |
-| Circle | The magic circle on the floor | A 2D outline (DXF). part-grimoire has no DXF stage yet. |
+| Glyph | A drawn magic symbol | The DXF outline of a talisman: layer `SHADOW` (the outline from above) and layer `BED` (the first printed layer) |
 
 ## Install
 
@@ -53,7 +54,7 @@ Start the installer:
 The installer does these steps:
 
 1. It installs the system packages: Python, git, the OpenGL and EGL libraries, Xvfb, and the cairo headers. It uses `apt`, `dnf`, `pacman`, or `zypper`, and `sudo` prompts you for your password.
-2. It makes a Python environment in `~/.local/share/part-grimoire/venv` and installs part-grimoire with its Python packages: badcad, manifold3d, OCP, numpy, scipy, shapely, Pillow, moderngl, matplotlib, and pycairo.
+2. It makes a Python environment in `~/.local/share/part-grimoire/venv` and installs part-grimoire with its Python packages: badcad, manifold3d, OCP, numpy, scipy, shapely, Pillow, moderngl, matplotlib, ezdxf, and pycairo.
 3. It puts the `part-grimoire` command in `~/.local/bin`.
 4. It installs the familiar (Bambu Studio). If Docker is on the computer, it gets the image `ghcr.io/spikeon/bambu-studio-mcp:latest`. If not, it installs `com.bambulab.BambuStudio` from Flathub.
 5. It starts `part-grimoire augur`, which checks each dependency.
@@ -214,7 +215,7 @@ def ritual(talismans, cable):
     return r
 ```
 
-`talismans()` gives a dict of name to Solid, or one Solid. Each talisman gets an STL, a STEP file, an illumination, and a reagent line.
+`talismans()` gives a dict of name to Solid, or one Solid. Each talisman gets an STL, a STEP file, a glyph, an illumination, and a reagent line.
 
 The `Ritual` methods:
 
@@ -228,6 +229,17 @@ An item with no rite is there from the start. The exploded view of a rite shows 
 
 If the incantation has no `ritual()`, the ritual is all the talismans in their positions, with no rites.
 
+## The glyphs
+
+The glyph of a talisman is a DXF file in millimetres, in the x-y frame of the talisman. It has two layers of closed polylines:
+
+| Layer | Contents |
+| --- | --- |
+| `SHADOW` | The outline of the talisman seen from above (+z): all the material, at all heights |
+| `BED` | The cut 0.05 mm above the bottom of the talisman: the shape of the first printed layer |
+
+Use the glyphs for laser templates, drill templates, or a check of the bed contact area.
+
 ## The page
 
 ```
@@ -238,6 +250,7 @@ pages/
     ├── colophon.json                 the seal, warnings, slice data, file checksums
     ├── reagents.csv  reagents.json  reagents.md
     ├── talismans/       base.stl  base.step  latch.stl  latch.step
+    ├── glyphs/          base.dxf  latch.dxf
     ├── ritual/          cable-clip.stl  cable-clip.3mf  cable-clip.step
     ├── illuminations/   sigil.png  unveiling.png
     │   ├── talismans/   base.png  latch.png

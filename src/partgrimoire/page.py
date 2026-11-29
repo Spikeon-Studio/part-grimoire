@@ -42,7 +42,7 @@ def text(rubric, aspect, ritual, reagents, files, seal, slice_info=None):
     for name, entry in files['talismans'].items():
         line = by_name.get(name)
         grams = f'{line.grams:.1f} g' if line and line.grams is not None else ''
-        links = ' · '.join(f'[{fmt.upper()}]({path})' for fmt, path in entry.items() if fmt in ('stl', 'step'))
+        links = ' · '.join(f'[{fmt.upper()}]({path})' for fmt, path in entry.items() if fmt in ('stl', 'step', 'dxf'))
         picture = f'![{name}]({entry["png"]})' if 'png' in entry else ''
         out.append(f'| {name} | {picture} | {entry["size"]} | {grams} | {links} |')
     out.append('')

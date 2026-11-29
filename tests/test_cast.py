@@ -11,6 +11,7 @@ def quiet(*args, **kwargs):
 
 
 EXPECTED = {'talismans/shell.stl', 'talismans/shell.step', 'talismans/lid.stl', 'talismans/lid.step',
+            'glyphs/shell.dxf', 'glyphs/lid.dxf',
             'ritual/test-box.stl', 'ritual/test-box.3mf', 'ritual/test-box.step',
             'illuminations/sigil.png', 'illuminations/talismans/shell.png', 'illuminations/talismans/lid.png',
             'illuminations/rites/01-lid.png', 'illuminations/unveiling.png',

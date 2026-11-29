@@ -8,7 +8,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import __version__, exports, familiar, page, reagents, scrying
+from . import __version__, glyphs, exports, familiar, page, reagents, scrying
 from . import rubric as rubric_mod
 from .ritual import Ritual, default
 
@@ -119,10 +119,10 @@ def cast(path, out=None, force=False, renderer='auto', allow_mesh=False, aspect_
 
 def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, log):
     do_manifest = manifest and rubric.manifest
-    p = Progress(10 if do_manifest else 9, log)
+    p = Progress(11 if do_manifest else 10, log)
     tmp = dest.with_name(f'.{dest.name}.partial')
     shutil.rmtree(tmp, ignore_errors=True)
-    for sub in ('talismans', 'ritual', 'illuminations/talismans', 'illuminations/rites'):
+    for sub in ('talismans', 'glyphs', 'ritual', 'illuminations/talismans', 'illuminations/rites'):
         (tmp / sub).mkdir(parents=True)
     files = {'talismans': {}, 'rites': {}, 'list': []}
     warnings = []
@@ -156,6 +156,13 @@ def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, lo
             note(entry['step'], f'{name}: exact solid')
         except exports.NotExact as e:
             no_step(e)
+    p.done()
+
+    p.stage('glyphs (DXF outlines)')
+    for name, solid in talismans.items():
+        path, counts = glyphs.draw(solid, tmp / 'glyphs' / f'{slug(name)}.dxf')
+        files['talismans'][name]['dxf'] = str(path.relative_to(tmp))
+        note(path, f'{name}: glyph (DXF): SHADOW outline from above, BED first-layer outline')
     p.done()
 
     p.stage('the bound form')
