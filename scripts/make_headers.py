@@ -10,11 +10,9 @@ SCROLL = ASSETS / 'scroll.png'
 FONT = ASSETS / 'fonts' / 'UncialAntiqua-Regular.ttf'
 OUT = ASSETS / 'headers'
 WIDTH = 1600
-GOLD = ((238, 196, 104), (186, 128, 46), (98, 60, 20))
-STEEL = ((196, 198, 198), (118, 120, 124), (56, 58, 62))
+STEEL = ((214, 216, 216), (146, 148, 152), (92, 94, 98))
 RIM = (170, 116, 40)
 OUTLINE = (30, 19, 10)
-SHADOW = (30, 18, 6, 120)
 TEXT_BOX = (0.065, 0.80)
 TEXT_HEIGHT = 0.36
 
@@ -71,17 +69,10 @@ def header(title):
         font = ImageFont.truetype(str(FONT), size)
     x0, y0, x1, y1 = font.getbbox(title)
     x, y = left - x0, h / 2 - (y0 + y1) / 2
-    first, _, rest = title.partition(' ')
-    words = [(first, (x, y), GOLD)]
-    if rest:
-        words.append((rest, (x + font.getlength(first + ' '), y), STEEL))
+    words = [(title, (x, y), STEEL)]
 
     outline_w, rim_w = max(2, round(size * 0.055)), max(1, round(size * 0.03))
     outer = _mask(scroll.size, (x, y), title, font, outline_w)
-    shadow = Image.new('RGBA', scroll.size, SHADOW[:3] + (0,))
-    shadow.putalpha(ImageChops.offset(outer, round(size * 0.04), round(size * 0.06))
-                    .filter(ImageFilter.GaussianBlur(size * 0.05)).point(lambda v: v * SHADOW[3] // 255))
-    scroll.alpha_composite(shadow)
     dark = Image.new('RGBA', scroll.size, OUTLINE + (0,))
     dark.putalpha(outer)
     scroll.alpha_composite(dark)
@@ -97,7 +88,7 @@ def header(title):
     noise = np.random.default_rng(7).normal(0, 6, face.shape[:2])[..., None]
     color = face + rim[..., None] * (np.array(RIM, float) - face) * 0.85
     color = color + np.where(light[..., None] > 0, (255 - color) * light[..., None] * 0.35,
-                             color * light[..., None] * 0.6) + noise * cover[..., None]
+                             color * light[..., None] * 0.28) + noise * cover[..., None]
     metal = np.dstack([np.clip(color, 0, 255), cover * 255]).astype(np.uint8)
     scroll.alpha_composite(Image.fromarray(metal, 'RGBA'))
     return scroll
