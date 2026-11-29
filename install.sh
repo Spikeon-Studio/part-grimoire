@@ -88,10 +88,10 @@ say "Making the Python environment in $VENV"
 mkdir -p "$PREFIX"
 "$PYTHON" -m venv "$VENV"
 "$VENV/bin/python" -m pip install --quiet --upgrade pip
-extras="text"
+extras="text,mcp"
 # pycairo (text() in badcad sources) builds from source and needs the cairo headers
 if ! pkg-config --exists cairo 2>/dev/null; then
-  extras=""
+  extras="mcp"
   echo "No cairo headers: text() in sources will not work. Run without --no-system to add them."
 fi
 [[ $dev -eq 1 ]] && extras="${extras:+$extras,}test"

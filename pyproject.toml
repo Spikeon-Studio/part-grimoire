@@ -33,6 +33,7 @@ dependencies = [
 
 [project.optional-dependencies]
 text = ["badcad-occt[text]>=0.2,<0.3"]
+mcp = ["mcp>=2.3,<3"]
 test = ["pytest>=8"]
 
 [project.urls]

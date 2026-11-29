@@ -1,0 +1,178 @@
+"""The functions that the CLI and the MCP server share. Each function returns data and prints nothing."""
+import importlib
+import shutil
+import sys
+from pathlib import Path
+
+from . import __version__
+
+
+class InscribeError(ValueError):
+    """The folder for a new chapter is not empty."""
+
+
+RUBRIC = '''[chapter]
+name = "{name}"
+title = "{title}"
+version = "1.0"
+description = "Describe the part here."
+incantation = "{name}.py"
+
+[tinctures]
+default = "#8f9296"
+cap = "#3d7ab8"
+
+[reagents."M3x10 screw"]
+kind = "screw"
+d = 3
+length = 10
+price = 6.99
+pack = 100
+
+[rites.screws]
+title = "Attach the cap"
+text = "Put the cap on the base. Install the four screws."
+
+[manifestation]
+printer = "Bambu Lab P1S 0.4 nozzle"
+process = "0.20mm Standard @BBL X1C"
+filament = "Bambu PLA Basic @BBL X1C"
+'''
+
+INCANTATION = '''from badcad import cube, cylinder, square
+
+from partgrimoire import Ritual
+
+HOLES = [(x, y) for x in (-15, 15) for y in (-15, 15)]
+
+
+def rounded(x, y, h, r):
+    return square(x - 2 * r, y - 2 * r, center=True).offset(r, join_type="round").extrude(h)
+
+
+def block():
+    body = rounded(40, 40, 15, 4)
+    return body.fillet(1.5, body.edges(kind="convex"))
+
+
+def base():
+    body = block() & cube(50, 50, 12, center=True).move(z=6)
+    body -= rounded(22, 22, 10, 3).move(z=3)
+    for x, y in HOLES:
+        body -= cylinder(h=12, d=2.6).move(x, y, 2)
+    return body
+
+
+def cap():
+    plate = block() & cube(50, 50, 3, center=True).move(z=13.5)
+    for x, y in HOLES:
+        plate -= cylinder(h=4, d=3.4).move(x, y, 11.5)
+    return plate
+
+
+def talismans():
+    return {"base": base(), "cap": cap()}
+
+
+def ritual(talismans):
+    r = Ritual()
+    r.rite("screws", camera=(-40, 35))
+    r.talisman("base", talismans["base"])
+    r.talisman("cap", talismans["cap"], rite="screws", explode=1.4)
+    for x, y in HOLES:
+        r.reagent("M3x10 screw", at=(x, y, 15), axis=(0, 0, 1), rite="screws", explode=2.4)
+    return r
+'''
+
+
+def inscribe(folder, name=None):
+    """Write a new chapter with the example part. Return the paths of the rubric and the incantation."""
+    folder = Path(folder)
+    name = name or folder.resolve().name
+    if folder.exists() and any(folder.iterdir()):
+        raise InscribeError(f'{folder} is not empty')
+    folder.mkdir(parents=True, exist_ok=True)
+    rubric = folder / 'rubric.toml'
+    incantation = folder / f'{name}.py'
+    rubric.write_text(RUBRIC.format(name=name, title=name.replace('-', ' ').title()))
+    incantation.write_text(INCANTATION)
+    return rubric, incantation
+
+
+def scry(path):
+    """Read a chapter with no files: the talismans, the rites, and the reagent cost of each aspect."""
+    from . import reagents
+    from . import rubric as rubric_mod
+    from .cast import make_ritual, make_talismans, read_incantation
+    rubric = rubric_mod.load(path)
+    mod = read_incantation(rubric)
+    aspects = []
+    for aspect in rubric.each_aspect():
+        talismans = make_talismans(mod, rubric, aspect)
+        ritual = make_ritual(mod, rubric, talismans, aspect)
+        needed = reagents.gather(ritual, rubric)
+        aspects.append({
+            'aspect': dict(aspect),
+            'tag': rubric.aspect_tag(aspect),
+            'talismans': [{'name': name, 'exact': solid.is_exact(), 'volume_cm3': round(solid.volume() / 1000, 2)}
+                          for name, solid in talismans.items()],
+            'rites': [{'key': rite.key, 'items': sum(1 for i in ritual.items if i.rite == rite.key)}
+                      for rite in ritual.rites],
+            'reagent_cost': round(needed.total, 2),
+            'unpriced': list(needed.unpriced),
+        })
+    return {'title': rubric.title, 'version': rubric.version, 'engine': rubric.engine,
+            'incantation': rubric.incantation.name, 'aspects': aspects}
+
+
+MODULES = (('badcad', 'badcad (CSG)', True), ('manifold3d', 'manifold3d (meshes)', True),
+           ('OCP', 'OCP (exact solids, STEP)', True), ('scipy', 'scipy (meshes of exact solids)', True),
+           ('numpy', 'numpy', True), ('cairo', 'pycairo (text() in incantations)', False),
+           ('PIL', 'Pillow (illuminations)', True), ('ezdxf', 'ezdxf (glyphs)', True),
+           ('moderngl', 'moderngl (fast scrying)', False))
+
+
+def augur():
+    """Check the dependencies. Return the version, one row for each check, and the number of failed checks."""
+    rows = []
+
+    def row(ok, what, detail='', required=True):
+        rows.append({'ok': bool(ok), 'what': what, 'detail': detail, 'required': required})
+
+    row(sys.version_info >= (3, 11), 'Python 3.11 or later', sys.version.split()[0])
+    for module, what, required in MODULES:
+        try:
+            importlib.import_module(module)
+            row(True, what)
+        except Exception as e:  # noqa: BLE001 - any import failure is a missing dependency
+            row(False, what, str(e).splitlines()[0], required)
+    try:
+        import moderngl
+        ctx = moderngl.create_standalone_context(backend='egl')
+        row(True, 'headless OpenGL (EGL)', ctx.info['GL_RENDERER'])
+        ctx.release()
+    except Exception as e:  # noqa: BLE001
+        row(False, 'headless OpenGL (EGL)', f'{str(e).splitlines()[0]} — scrying uses the slow CPU renderer', False)
+
+    from . import familiar
+    backend = familiar.settings().get('backend') or familiar.detect()
+    row(backend != 'none', 'the familiar (Bambu Studio)', backend if backend != 'none' else 'not found: run ./install.sh')
+    if backend == 'flatpak':
+        row(bool(shutil.which('xvfb-run')), 'xvfb-run (headless Bambu Studio)', '' if shutil.which('xvfb-run') else
+            'install the xvfb package')
+    if backend != 'none':
+        try:
+            presets = familiar.Familiar(backend).profiles()
+            row(True, 'the lore of the familiar (Bambu Studio profiles)', f'{len(presets.names("machine"))} printers')
+        except familiar.FamiliarError as e:
+            row(False, 'the lore of the familiar (Bambu Studio profiles)', str(e))
+    failed = sum(1 for r in rows if not r['ok'] and r['required'])
+    return {'version': __version__, 'rows': rows, 'failed': failed}
+
+
+def lore(kind, printer=None):
+    """List the Bambu Studio profiles of one kind that the familiar knows."""
+    from . import familiar
+    presets = familiar.Familiar().profiles()
+    return [name for name in presets.names(kind)
+            if printer is None or kind == 'machine' or presets.compatible(kind, name, printer)]

@@ -1,10 +1,12 @@
 ---
 description: Show the pictures of a part-grimoire page - the sigil, the unveiling, a talisman, or a rite.
 argument-hint: "[page or chapter] [sigil | unveiling | talisman:<name> | rite:<key>]"
-allowed-tools: Read, Glob
+allowed-tools: Read, Glob, mcp__plugin_part-grimoire_part-grimoire__view, mcp__plugin_part-grimoire_part-grimoire__read_page
 ---
 
 Show the pictures of a part-grimoire page for these arguments: `$ARGUMENTS`
+
+If the part-grimoire MCP tools are there, use the `view` tool to get each picture, and `read_page` with `parts: ["files"]` to list the pictures. Then show the pictures as in step 4.
 
 1. Find the page folder from the first argument:
    - A folder with `colophon.json` is a page.
