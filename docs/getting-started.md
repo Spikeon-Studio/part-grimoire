@@ -5,7 +5,7 @@
 Clone the repository and start the installer:
 
 ```bash
-git clone https://github.com/spikeon/part-grimoire.git
+git clone https://github.com/Spikeon-Studio/part-grimoire.git
 ```
 
 ```bash

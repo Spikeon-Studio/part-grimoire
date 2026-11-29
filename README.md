@@ -2,7 +2,7 @@
 
 # part-grimoire
 
-[![Test](https://github.com/spikeon/part-grimoire/actions/workflows/test.yml/badge.svg)](https://github.com/spikeon/part-grimoire/actions/workflows/test.yml)
+[![Test](https://github.com/Spikeon-Studio/part-grimoire/actions/workflows/test.yml/badge.svg)](https://github.com/Spikeon-Studio/part-grimoire/actions/workflows/test.yml)
 
 part-grimoire turns a part, written as a config file and Python CAD code, into a folder with everything to make it. It operates in the terminal, on your own computer, one stage after the other.
 
@@ -22,7 +22,7 @@ The [glossary](docs/glossary.md) gives the plain meaning of each term. part-grim
 ## Install
 
 ```bash
-git clone https://github.com/spikeon/part-grimoire.git
+git clone https://github.com/Spikeon-Studio/part-grimoire.git
 ```
 
 ```bash
