@@ -15,7 +15,7 @@ RIM = (170, 116, 40)
 OUTLINE = (30, 19, 10)
 TEXT_BOX = (0.065, 0.80)
 TEXT_HEIGHT = 0.36
-TRACKING = 0.06
+TRACKING = 0.14
 
 TITLES = {
     'index': 'Part Grimoire',
