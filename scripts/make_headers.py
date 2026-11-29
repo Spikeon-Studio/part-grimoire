@@ -15,6 +15,7 @@ RIM = (170, 116, 40)
 OUTLINE = (30, 19, 10)
 TEXT_BOX = (0.065, 0.80)
 TEXT_HEIGHT = 0.36
+TRACKING = 0.06
 
 TITLES = {
     'index': 'Part Grimoire',
@@ -31,9 +32,18 @@ TITLES = {
 }
 
 
+def _width(text, font):
+    return font.getlength(text) + TRACKING * font.size * (len(text) - 1)
+
+
 def _mask(size, at, text, font, stroke=0):
     mask = Image.new('L', size, 0)
-    ImageDraw.Draw(mask).text(at, text, font=font, fill=255, stroke_width=stroke, stroke_fill=255)
+    draw = ImageDraw.Draw(mask)
+    track = TRACKING * font.size
+    for i, ch in enumerate(text):
+        # the advance of the prefix keeps the kerning pairs of the font
+        x = at[0] + font.getlength(text[:i]) + i * track
+        draw.text((x, at[1]), ch, font=font, fill=255, stroke_width=stroke, stroke_fill=255)
     return mask
 
 
@@ -64,7 +74,7 @@ def header(title):
     left, right = (round(f * w) for f in TEXT_BOX)
     size = round(h * TEXT_HEIGHT)
     font = ImageFont.truetype(str(FONT), size)
-    while font.getlength(title) + 0.5 * size > right - left and size > 10:
+    while _width(title, font) + 0.5 * size > right - left and size > 10:
         size -= 2
         font = ImageFont.truetype(str(FONT), size)
     x0, y0, x1, y1 = font.getbbox(title)
