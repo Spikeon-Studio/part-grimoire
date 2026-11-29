@@ -773,9 +773,15 @@ fn page_state(page: &PageData) -> AnyElement {
         .flex_col()
         .gap_1()
         .child(div().text_sm().text_color(rgb(colour)).child(text))
-        .child(div().text_xs().text_color(rgb(MUTED)).child(page.folder.clone()))
+        .child(div().text_xs().text_color(rgb(MUTED)).child(short_folder(&page.folder)))
         .children(page.warnings.iter().map(|w| div().text_xs().text_color(rgb(AMBER)).child(format!("WARNING: {w}"))))
         .into_any_element()
+}
+
+/// The pages folder and the page folder, for example `pages/my-box--size-10`.
+fn short_folder(folder: &str) -> String {
+    let parts: Vec<&str> = folder.trim_end_matches('/').rsplit('/').take(2).collect();
+    parts.into_iter().rev().collect::<Vec<_>>().join("/")
 }
 
 fn labelled(label: &'static str, field: AnyElement) -> impl IntoElement {

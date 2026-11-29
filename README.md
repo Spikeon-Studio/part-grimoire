@@ -149,7 +149,7 @@ The full example is in [`examples/cable-clip`](https://github.com/Spikeon-Studio
 
 ## Cameras
 
-Each picture can store its own camera (`camera`, `zoom`, `center`) in the rubric. `part-grimoire divine` finds cameras that show the items best, and stores them in `visions.toml`. `part-grimoire gaze` opens the scrying glass, where you turn the camera and pull the items by hand. With `--jev`, the Jev decision model finds from the best cameras. Jev is optional, and a stored camera always wins. See [Scrying and cameras](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/scrying.md).
+Each picture can store its own camera (`camera`, `zoom`, `center`) in the rubric. `part-grimoire divine` finds cameras that show the items best, and stores them in `visions.toml`. `part-grimoire gaze` opens the scrying glass, where you turn the camera and pull the items by hand. See [The scrying glass](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/glass.md). With `--jev`, the Jev decision model finds from the best cameras. Jev is optional, and a stored camera always wins. See [Scrying and cameras](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/scrying.md).
 
 ## Claude Code plugin
 
@@ -201,6 +201,7 @@ The plugin is in [`claude/`](https://github.com/Spikeon-Studio/part-grimoire/tre
 | --- | --- |
 | [Get started](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/getting-started.md) | Install, inscribe, scry, cast, and divine |
 | [The incantation](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/incantation.md) | `talismans()`, `ritual()`, and the `Ritual` methods |
+| [The scrying glass](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/glass.md) | The window of `part-grimoire gaze`: cameras, exploded views, steps, words, pictures, and reagents |
 | [Scrying and cameras](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/scrying.md) | The pictures, the stored cameras, `divine`, and Jev |
 | [Reagents](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/reagents.md) | Hardware items, prices, and the reagent list |
 | [The familiar](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/familiar.md) | Bambu Studio: backends, profiles, and print settings |

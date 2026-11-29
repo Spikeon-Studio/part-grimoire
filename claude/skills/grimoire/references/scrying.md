@@ -162,7 +162,7 @@ items = { "M3x10 screw" = 2.5, "cap" = 0.8 }
 
 If the rubric and `visions.toml` give a factor for the same item name, the rubric wins. The unveiling uses the same factors.
 
-A rite table with `after` is a step of the rubric: the incantation does not define it. It shows all the items at their assembled positions. Its `items` factors start at 0, and `hide` drops items from it:
+A rite table with `after` is a step of the rubric. The incantation does not have this rite. It shows all the items at their assembled positions. Its `items` factors start at 0, and `hide` drops items from it:
 
 ```toml
 [rites.step-1]
@@ -172,58 +172,13 @@ hide = ["shell"]
 items = { "M3x10 screw" = 2 }
 ```
 
-## The scrying glass: a window for the whole chapter
+## Find the cameras by hand: the scrying glass
 
-`part-grimoire gaze` opens the scrying glass. In this window, you find the cameras, set the exploded views, edit the words and the prices, and cast:
+`part-grimoire gaze` opens the scrying glass, a window to find the cameras and to set the exploded views by hand. You pull the picture to turn the camera, and you pull an item to move it along its line. The glass writes `visions.toml`, and `hide` and `after` in the rubric. [The scrying glass](glass.md) tells how to use it.
 
-```bash
-part-grimoire gaze my-box
-```
+![The Visions tab of the scrying glass.](https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/docs/assets/glass/visions.png)
 
-The glass has four tabs:
-
-| Tab | What you do there |
-| --- | --- |
-| **Visions** | Find the camera and the explode distances of each view. Add and remove steps. Hide parts in a step. |
-| **Illuminations** | See all the pictures of the last cast. Click a picture to see it large. **Edit the camera** opens the view in Visions. |
-| **Page** | Edit the title, the version, the author, the license, the link, the description, and the title and text of each rite. The preview at the right shows the page text as the next cast writes it. |
-| **Reagents** | See the bill of materials with the quantities, the unit prices, and the total. Edit the pack price, the pack, the link, and the notes of each reagent, and the filament. |
-
-**Cast** at the top casts the chapter: the current aspect, or all aspects with **All aspects**. **Bambu Studio** also makes the manifestation. The progress shows at the bottom right.
-
-### Find a camera
-
-1. In Visions, select a view in the list at the left.
-2. Pull the background of the picture to turn the camera. The arrow keys turn it 5°, and 1° with Shift.
-3. Use the mouse wheel, or + and −, to change the explode distance.
-4. Optional: click **Divine the best cameras**, then click a camera in the list to use it.
-5. Click **Save**, or push Ctrl+S.
-
-### Set an exploded view
-
-1. In the exploded view of a rite, pull an item. It moves only along its line. All the items with the same name move together.
-2. Right-click an item to hide it. All the items with the same name hide together.
-3. To show a hidden item again, click **Parts**, then click the item in the list.
-4. Click **Save**.
-
-### Add a step
-
-1. Click **+ Add a step**. The new step comes after the selected rite, or after the last rite.
-2. The new step shows all the parts at their assembled positions. Right-click each part that you do not want in the step.
-3. Pull each part that the step shows out along its line.
-4. Click **Save**. Give the step its title and text in the Page tab.
-
-To remove a step that you added, select it and click **Remove this step**.
-
-### Where the glass writes
-
-- **Save** in Visions writes the camera, the explode distance, and the item factors of the view to `visions.toml`. It writes the hidden items to `hide` of the rite in the rubric.
-- **+ Add a step** writes a rite table with `after` to the rubric.
-- **Save** in Page and in Reagents writes the rubric. The comments and the layout of `rubric.toml` stay. If the changed rubric is not correct, the glass shows the error. It also puts back the rubric from before the edit.
-
-If the rubric sets the same camera or explode distance as `visions.toml`, the rubric wins, and the glass shows a warning.
-
-The `scrying-glass` command (in Rust) makes the window. `./install.sh` builds it. The pictures come from the oracle (`part-grimoire oracle`), which uses the renderer of the cast. Thus the preview is the picture that the cast makes.
+*The Visions tab of the scrying glass.*
 
 ## Style
 
