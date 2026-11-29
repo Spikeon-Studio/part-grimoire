@@ -1,4 +1,4 @@
-# Glossary
+<h1><img src="assets/headers/glossary.png" alt="Glossary" width="100%"></h1>
 
 part-grimoire names its parts with grimoire terms. This table gives the plain meaning of each term.
 

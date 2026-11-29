@@ -1,6 +1,4 @@
-<p align="center"><img src="assets/logo.png" alt="part-grimoire logo" width="200"></p>
-
-# part-grimoire documentation
+<h1><img src="assets/headers/index.png" alt="part-grimoire documentation" width="100%"></h1>
 
 part-grimoire turns a part, written as a config file and Python CAD code, into a folder with everything to make it. It operates in the terminal, on your own computer, one stage after the other.
 

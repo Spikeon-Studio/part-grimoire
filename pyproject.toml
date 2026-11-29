@@ -1,30 +1,44 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "part-grimoire"
 version = "0.3.0"
-description = "A grimoire for 3D-printable parts: cast a chapter (a rubric and an incantation) into a page of STL, STEP, sigils, exploded rites, Bambu Studio print files, reagents, and docs."
+description = "Cast a 3D-printable part from a config file and Python CAD code into STL, STEP, assemblies, exploded views, DXF outlines, Bambu Studio print files, a BOM, and docs."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Spikeon Studio" }]
 requires-python = ">=3.11"
+keywords = ["cad", "3d-printing", "step", "stl", "bom", "exploded-view", "bambu-studio", "badcad"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Manufacturing",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Multimedia :: Graphics :: 3D Modeling",
+]
 dependencies = [
-    "badcad @ git+https://github.com/spikeon/badcad@a2252c922d437ca6fcdd8a932f459978cab8fa61",
-    "manifold3d>=3.5",
-    "cadquery-ocp-novtk>=8.0",
+    "badcad-occt[occt,svg]>=0.2,<0.3",
     "numpy>=2.0",
     "pillow>=11",
     "moderngl>=5.12",
-    "scipy>=1.14",
-    "shapely>=2.0",
-    "svgelements>=1.9",
     "matplotlib>=3.9",
     "ezdxf>=1.3",
-    "build123d>=0.13,<0.14",
 ]
 
 [project.optional-dependencies]
-text = ["pycairo>=1.26"]
+text = ["badcad-occt[text]>=0.2,<0.3"]
 test = ["pytest>=8"]
+
+[project.urls]
+Homepage = "https://github.com/Spikeon-Studio/part-grimoire"
+Documentation = "https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/index.md"
+Issues = "https://github.com/Spikeon-Studio/part-grimoire/issues"
 
 [project.scripts]
 part-grimoire = "partgrimoire.cli:main"

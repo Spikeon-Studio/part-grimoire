@@ -48,7 +48,7 @@ def _table(keys):
 
 
 def rubric_markdown():
-    out = [GENERATED, '', '# Rubric reference', '',
+    out = [GENERATED, '', '<h1><img src="assets/headers/rubric.png" alt="Rubric reference" width="100%"></h1>', '',
            'The rubric is `rubric.toml` (or `rubric.json`) in the chapter folder. This page lists each table and each '
            'key. If a table or a key is not on this page, part-grimoire stops with an error. It gives the nearest '
            'name.', '',
@@ -95,7 +95,7 @@ def rubric_markdown():
 def cli_markdown():
     from . import cli
     parser = cli.build_parser()
-    out = [GENERATED, '', '# Command reference', '',
+    out = [GENERATED, '', '<h1><img src="assets/headers/cli.png" alt="Command reference" width="100%"></h1>', '',
            'Each command reads the chapter in the current folder if you do not give a chapter.', '']
     sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
     helps = {a.dest: a.help for a in sub._choices_actions}

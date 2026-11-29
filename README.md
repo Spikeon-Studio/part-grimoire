@@ -1,8 +1,10 @@
-<p align="center"><img src="docs/assets/banner.png" alt="part-grimoire: a terminal tool to materialize CAD from code grimoires" width="100%"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/docs/assets/banner.png" alt="part-grimoire: a terminal tool to materialize CAD from code grimoires" width="100%"></p>
 
 # part-grimoire
 
 [![Test](https://github.com/Spikeon-Studio/part-grimoire/actions/workflows/test.yml/badge.svg)](https://github.com/Spikeon-Studio/part-grimoire/actions/workflows/test.yml)
+[![PyPI](https://img.shields.io/pypi/v/part-grimoire)](https://pypi.org/project/part-grimoire/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/Spikeon-Studio/part-grimoire/blob/main/LICENSE)
 
 part-grimoire turns a part, written as a config file and Python CAD code, into a folder with everything to make it. It operates in the terminal, on your own computer, one stage after the other.
 
@@ -17,9 +19,21 @@ You write a **chapter**: a **rubric** (`rubric.toml`) and an **incantation** (a 
 - the **reagents** (the bill of materials) as CSV, JSON, and Markdown
 - the page text (a README) and the **colophon** (the build record)
 
-The [glossary](docs/glossary.md) gives the plain meaning of each term. part-grimoire is a terminal version of the model build pipeline of ExoWorks.
+The [glossary](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/glossary.md) gives the plain meaning of each term. part-grimoire is a terminal version of the model build pipeline of ExoWorks.
 
 ## Install
+
+### With pip
+
+```bash
+pip install part-grimoire
+```
+
+pip installs part-grimoire and its Python packages. It does not install the system libraries or the familiar (Bambu Studio). Without the familiar, use `cast --no-manifest`. `part-grimoire augur` shows what is missing.
+
+### With the installer
+
+The installer installs everything, the familiar included:
 
 ```bash
 git clone https://github.com/Spikeon-Studio/part-grimoire.git
@@ -74,7 +88,7 @@ part-grimoire divine my-box
 | `part-grimoire augur` | Check that the computer has all the dependencies. |
 | `part-grimoire lore <machine\|process\|filament>` | List the Bambu Studio profiles. |
 
-The [command reference](docs/cli.md) gives all the options.
+The [command reference](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/cli.md) gives all the options.
 
 ## A chapter
 
@@ -128,26 +142,26 @@ def ritual(talismans, cable):
     return r
 ```
 
-The full example is in [`examples/cable-clip`](examples/cable-clip).
+The full example is in [`examples/cable-clip`](https://github.com/Spikeon-Studio/part-grimoire/tree/main/examples/cable-clip).
 
 ## Cameras
 
-Each picture can store its own camera (`camera`, `zoom`, `center`) in the rubric. `part-grimoire divine` finds cameras that show the items best, and stores them in `visions.toml`. With `--jev`, the Jev decision model finds from the best cameras. Jev is optional, and a stored camera always wins. See [Scrying and cameras](docs/scrying.md).
+Each picture can store its own camera (`camera`, `zoom`, `center`) in the rubric. `part-grimoire divine` finds cameras that show the items best, and stores them in `visions.toml`. With `--jev`, the Jev decision model finds from the best cameras. Jev is optional, and a stored camera always wins. See [Scrying and cameras](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/scrying.md).
 
 ## Documentation
 
 | Page | Contents |
 | --- | --- |
-| [Get started](docs/getting-started.md) | Install, inscribe, scry, cast, and divine |
-| [The incantation](docs/incantation.md) | `talismans()`, `ritual()`, and the `Ritual` methods |
-| [Scrying and cameras](docs/scrying.md) | The pictures, the stored cameras, `divine`, and Jev |
-| [Reagents](docs/reagents.md) | Hardware items, prices, and the reagent list |
-| [The familiar](docs/familiar.md) | Bambu Studio: backends, profiles, and print settings |
-| [The page](docs/page.md) | The outputs, the glyphs, the colophon, and the seal |
-| [Rubric reference](docs/rubric.md) | Each table and key, with its type and default |
-| [Command reference](docs/cli.md) | All commands and options |
-| [Glossary](docs/glossary.md) | The grimoire terms |
-| [Troubleshooting](docs/troubleshooting.md) | Errors and their causes |
+| [Get started](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/getting-started.md) | Install, inscribe, scry, cast, and divine |
+| [The incantation](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/incantation.md) | `talismans()`, `ritual()`, and the `Ritual` methods |
+| [Scrying and cameras](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/scrying.md) | The pictures, the stored cameras, `divine`, and Jev |
+| [Reagents](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/reagents.md) | Hardware items, prices, and the reagent list |
+| [The familiar](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/familiar.md) | Bambu Studio: backends, profiles, and print settings |
+| [The page](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/page.md) | The outputs, the glyphs, the colophon, and the seal |
+| [Rubric reference](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/rubric.md) | Each table and key, with its type and default |
+| [Command reference](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/cli.md) | All commands and options |
+| [Glossary](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/glossary.md) | The grimoire terms |
+| [Troubleshooting](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/troubleshooting.md) | Errors and their causes |
 
 ## Tests
 

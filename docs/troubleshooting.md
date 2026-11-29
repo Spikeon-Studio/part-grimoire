@@ -1,4 +1,4 @@
-# Troubleshooting
+<h1><img src="assets/headers/troubleshooting.png" alt="Troubleshooting" width="100%"></h1>
 
 Start with `part-grimoire augur`. It checks each dependency and names the missing ones.
 

@@ -1,4 +1,4 @@
-# Scrying and cameras
+<h1><img src="assets/headers/scrying.png" alt="Scrying and cameras" width="100%"></h1>
 
 Scrying makes the pictures of a page:
 

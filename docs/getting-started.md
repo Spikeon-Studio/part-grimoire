@@ -1,4 +1,4 @@
-# Get started
+<h1><img src="assets/headers/getting-started.png" alt="Get started" width="100%"></h1>
 
 ## 1. Install
 

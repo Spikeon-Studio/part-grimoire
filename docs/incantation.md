@@ -1,4 +1,4 @@
-# The incantation
+<h1><img src="assets/headers/incantation.png" alt="The incantation" width="100%"></h1>
 
 The incantation is the Python file that makes the solids of a part. The `incantation` key of `[chapter]` names it. It is a [badcad](https://github.com/spikeon/badcad) script.
 

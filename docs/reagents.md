@@ -1,4 +1,4 @@
-# Reagents
+<h1><img src="assets/headers/reagents.png" alt="Reagents" width="100%"></h1>
 
 A reagent is a hardware item that the ritual uses: a screw, a nut, a magnet, an insert. The reagent list is the bill of materials (BOM) of the page. It has a line for each talisman and each reagent.
 

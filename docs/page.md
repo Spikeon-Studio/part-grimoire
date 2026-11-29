@@ -1,4 +1,4 @@
-# The page
+<h1><img src="assets/headers/page.png" alt="The page" width="100%"></h1>
 
 A cast writes one page for each aspect. A page is a folder in `<chapter>/pages/` (`[page] folder` changes the name, and `--out` changes the location). The name of a page is the name of the chapter and the tag of the aspect, for example `cable-clip--cable-8`.
 

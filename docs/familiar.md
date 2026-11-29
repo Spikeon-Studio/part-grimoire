@@ -1,4 +1,4 @@
-# The familiar
+<h1><img src="assets/headers/familiar.png" alt="The familiar" width="100%"></h1>
 
 The familiar is Bambu Studio. The cast calls it to make the manifestation. The manifestation is a print project with all the talismans on the plates, and a sliced plate.
 
