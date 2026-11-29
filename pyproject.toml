@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "part-grimoire"
-version = "0.3.0"
+version = "0.3.1"
 description = "Cast a 3D-printable part from a config file and Python CAD code into STL, STEP, assemblies, exploded views, DXF outlines, Bambu Studio print files, a BOM, and docs."
 readme = "README.md"
 license = "MIT"
