@@ -1,0 +1,19 @@
+# Cameras that `part-grimoire divine` chose. The rubric overrides them.
+
+[sigil]
+camera = [-35, 15]
+
+[talismans."base"]
+camera = [-35, 30]
+
+[talismans."latch"]
+camera = [-35, 30]
+
+[rites."latch"]
+camera = [-35, 15]
+
+[rites."magnet"]
+camera = [-35, -20]
+
+[unveiling]
+camera = [-35, 30]

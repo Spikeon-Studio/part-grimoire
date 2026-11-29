@@ -82,14 +82,18 @@ def test_incantation_errors(chapter):
 
 def test_the_manifestation_calls_the_familiar(chapter, monkeypatch):
     rubric = chapter / 'rubric.toml'
-    rubric.write_text(rubric.read_text().replace('enabled = false', 'printer = "P"\nprocess = "Q"\nfilament = "F"'))
+    rubric.write_text(rubric.read_text().replace('enabled = false', 'printer = "P"\nprocess = "Q"\nfilament = "F"\n'
+                                                  'timeout = 60\nsettings = { wall_loops = 3 }'))
     calls = []
 
     class FakeFamiliar:
         backend = 'fake'
 
-    def fake_manifest(helper, stls, out_3mf, out_gcode, printer, process, filament, tincture):
-        calls.append(([s.name for s in stls], printer, process, filament))
+        def __init__(self, timeout):
+            calls.append(('timeout', timeout))
+
+    def fake_manifest(helper, stls, out_3mf, out_gcode, cfg):
+        calls.append(([s.name for s in stls], cfg['printer'], cfg['process'], cfg['filament'], cfg['settings']))
         out_3mf.write_bytes(b'3mf')
         out_gcode.write_bytes(b'gcode')
         return {'seconds': 3720, 'time': '1 h 2 min', 'grams': 7.5, 'plates': 1}
@@ -97,9 +101,63 @@ def test_the_manifestation_calls_the_familiar(chapter, monkeypatch):
     monkeypatch.setattr(familiar, 'Familiar', FakeFamiliar)
     monkeypatch.setattr(familiar, 'manifest', fake_manifest)
     page = cast.cast(chapter, renderer='soft', log=quiet, aspect_filter={'size': '20'})[0]
-    assert calls == [(['shell.stl', 'lid.stl'], 'P', 'Q', 'F')]
+    assert calls == [('timeout', 60), (['shell.stl', 'lid.stl'], 'P', 'Q', 'F', {'wall_loops': 3})]
     assert (page / 'manifestation' / 'test-box.3mf').is_file()
     assert (page / 'manifestation' / 'test-box.gcode.3mf').is_file()
     assert '| Print time (P) | 1 h 2 min |' in (page / 'README.md').read_text()
     plain = cast.cast(chapter, renderer='soft', log=quiet, aspect_filter={'size': '10'}, manifest=False)[0]
     assert not (plain / 'manifestation').exists()
+
+
+def test_page_outputs_select_what_the_cast_makes(chapter):
+    rubric = chapter / 'rubric.toml'
+    rubric.write_text(rubric.read_text() + '\n[page]\noutputs = ["stl", "reagents", "text"]\nfolder = "leaves"\n')
+    page = cast.cast(chapter, renderer='soft', log=quiet, aspect_filter={'size': '10'})[0]
+    assert page.parent == chapter / 'leaves'
+    made = {str(p.relative_to(page)) for p in page.rglob('*') if p.is_file()}
+    assert made == {'talismans/shell.stl', 'talismans/lid.stl', 'reagents.csv', 'reagents.json', 'reagents.md',
+                    'README.md', 'colophon.json'}
+    assert not cast.spell_path(page).exists()
+
+
+def test_cameras_come_from_the_rubric_then_visions_then_the_default(chapter):
+    rubric = chapter / 'rubric.toml'
+    rubric.write_text(rubric.read_text().replace('[rites.lid]', '[rites.lid]\ncamera = [-90, 45]') +
+                      '\n[scrying.sigil]\ncamera = [10, 20]\nzoom = 1.5\n')
+    (chapter / 'visions.toml').write_text('[sigil]\ncamera = [99, 9]\n[talismans."lid"]\ncamera = [30, 60]\n')
+    page = cast.cast(chapter, renderer='soft', log=quiet, aspect_filter={'size': '10'})[0]
+    cams = json.loads((page / 'colophon.json').read_text())['cameras']
+    assert cams['sigil'] == {'camera': [10.0, 20.0], 'zoom': 1.5}
+    assert cams['talisman:lid']['camera'] == [30.0, 60.0]
+    assert cams['talisman:shell']['camera'] == [-50.0, 30.0]
+    assert cams['rite:lid']['camera'] == [-90.0, 45.0]
+
+
+def test_a_changed_visions_file_breaks_the_seal(chapter):
+    lines = []
+    cast.cast(chapter, renderer='soft', log=quiet, aspect_filter={'size': '10'})
+    (chapter / 'visions.toml').write_text('[sigil]\ncamera = [0, 10]\n')
+    cast.cast(chapter, renderer='soft', log=lambda *a, **k: lines.append(a[0]), aspect_filter={'size': '10'})
+    assert not any('already cast' in line for line in lines)
+
+
+def test_divine_writes_visions_and_keeps_stored_cameras(chapter, few_cameras):
+    rubric = chapter / 'rubric.toml'
+    rubric.write_text(rubric.read_text().replace('[rites.lid]', '[rites.lid]\ncamera = [-90, 45]'))
+    lines = []
+    out = cast.divine(chapter, renderer='soft', log=lambda *a, **k: lines.append(a[0]))
+    text = out.read_text()
+    assert out == chapter / 'visions.toml'
+    assert '[sigil]' in text and '[talismans."shell"]' in text and '[unveiling]' in text
+    assert '[rites."lid"]' not in text
+    assert any('rite:lid: stored camera [-90, 45] stays' in line for line in lines)
+    cast.divine(chapter, everything=True, renderer='soft', log=quiet)
+    assert '[rites."lid"]' in out.read_text()
+
+
+def test_auto_fit_at_cast_time(chapter, few_cameras):
+    rubric = chapter / 'rubric.toml'
+    rubric.write_text(rubric.read_text() + '\n[page]\noutputs = ["rites", "text"]\n')
+    page = cast.cast(chapter, renderer='soft', log=quiet, aspect_filter={'size': '10'}, auto='fit')[0]
+    colophon = json.loads((page / 'colophon.json').read_text())
+    assert colophon['auto'] == 'fit' and 'rite:lid' in colophon['cameras']

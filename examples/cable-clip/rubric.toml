@@ -4,6 +4,8 @@ title = "Cable Clip"
 version = "2.1"
 description = "A clip that holds one cable under a desk. It attaches with one screw and has a magnet in the base."
 incantation = "clip.py"
+author = "part-grimoire examples"
+license = "CC0-1.0"
 
 [aspects]
 cable = [4, 6, 8]
@@ -35,10 +37,25 @@ text = "Push the magnet into the pocket in the bottom of the base. Use a drop of
 title = "Attach the latch"
 text = "Put the latch on the base. Install the screw through the latch into the base."
 
+[materia]
+name = "PETG"
+density = 1.27
+price_per_kg = 22.0
+
 [scrying]
 camera = [-35, 28]
+size = 1000
+
+[scrying.sigil]
+zoom = 1.05
 
 [manifestation]
 printer = "Bambu Lab P1S 0.4 nozzle"
 process = "0.20mm Standard @BBL X1C"
-filament = "Bambu PLA Basic @BBL X1C"
+filament = "Bambu PETG Basic @BBL X1C"
+tincture = "#d2691e"
+bed_type = "Textured PEI Plate"
+
+[manifestation.settings]
+sparse_infill_density = "20%"
+wall_loops = 3

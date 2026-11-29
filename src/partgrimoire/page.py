@@ -16,9 +16,14 @@ def _bounds(solids):
 def text(rubric, aspect, ritual, reagents, files, seal, slice_info=None):
     tag = rubric.aspect_tag(aspect)
     title = f'{rubric.title} {tag.strip("-").replace("--", ", ")}'.strip()
-    out = [f'# {title}', '', f'Version {rubric.version}', '']
-    if rubric.description:
-        out += [rubric.description, '']
+    c = rubric.chapter
+    byline = [f'Version {rubric.version}'] + ([f'by {c["author"]}'] if c['author'] else []) + (
+        [f'license {c["license"]}'] if c['license'] else [])
+    out = [f'# {title}', '', ' · '.join(byline), '']
+    if c['url']:
+        out += [f'<{c["url"]}>', '']
+    if c['description']:
+        out += [c['description'], '']
     if 'sigil' in files:
         out += [f'![{rubric.title}]({files["sigil"]})', '']
 
@@ -26,12 +31,12 @@ def text(rubric, aspect, ritual, reagents, files, seal, slice_info=None):
             '| Property | Value |', '| --- | --- |',
             f'| Overall size | {size(_bounds([i.solid for i in ritual.items]))} |',
             f'| Talismans (printed pieces) | {sum(line.qty for line in reagents.lines if line.kind == "talisman")} |',
-            f'| Filament (solid volume, 100 % infill) | {reagents.talisman_grams:.1f} g |',
+            f'| Filament ({rubric.materia["name"]}, solid volume, 100 % infill) | {reagents.talisman_grams:.1f} g |',
             f'| Cost of the reagents | ${reagents.total:.2f} |']
     if aspect:
         out += [f'| {axis} | {value} |' for axis, value in aspect.items()]
     if slice_info:
-        out += [f'| Print time ({rubric.printer}) | {slice_info["time"]} |',
+        out += [f'| Print time ({rubric.manifestation["printer"]}) | {slice_info["time"]} |',
                 f'| Filament from the familiar | {slice_info["grams"]:.1f} g |']
     out.append('')
     if reagents.unpriced:

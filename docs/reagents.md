@@ -1,0 +1,76 @@
+# Reagents
+
+A reagent is a hardware item that the ritual uses: a screw, a nut, a magnet, an insert. The reagent list is the bill of materials (BOM) of the page. It has a line for each talisman and each reagent.
+
+## Describe a reagent
+
+Give the shape of a reagent in the rubric, with its kind and its dimensions in mm:
+
+```toml
+[reagents."M3x12 screw"]
+kind = "screw"
+d = 3
+length = 12
+```
+
+Then use it in the ritual by its name:
+
+```python
+r.reagent("M3x12 screw", at=(-9, 0, 20), axis=(0, 0, 1), rite="latch")
+```
+
+The [rubric reference](rubric.md#reagent-kinds) lists each kind with its dimensions. Each kind has its seat at the origin and its axis along +z. The axis points out of the part. A screw has its head above the seat and its shank below. A magnet, an insert, a nut, a washer, and a rod are below the seat.
+
+For a shape that is not a kind, give the solid in the incantation. Build it with its seat at the origin and its axis along +z:
+
+```python
+r.reagent("Bracket", at=(0, 0, 5), axis=(1, 0, 0), solid=bracket())
+```
+
+## Prices
+
+Give the price of a pack, and the number of items in the pack:
+
+```toml
+[reagents."M3x12 screw"]
+kind = "screw"
+d = 3
+length = 12
+price = 7.49
+pack = 100
+url = "https://example.com/m3-screws"
+```
+
+The reagent list gives each line:
+
+| Column | Meaning |
+| --- | --- |
+| `qty` | The number of items in the ritual. |
+| `used_in` | The rites that use the item. `start` means that the item is there from the start. |
+| `unit_price` | `price / pack`. |
+| `cost` | `qty × unit_price`. |
+| `packs` | The number of packs to buy. |
+| `grams` | The filament weight of a talisman: its volume × `[materia] density`. |
+
+A talisman with no price costs its filament: `grams / 1000 × [materia] price_per_kg`. To set the price of a talisman, add a table with only a price:
+
+```toml
+[reagents.latch]
+price = 0.35
+```
+
+A reagent with no price has no cost. The page text, `scry`, and the cast log name each reagent that has no price.
+
+## Phantoms
+
+A phantom is an item that shows in the pictures but is not a part of the product. An example is a rail that the part attaches to. Give `phantom=True` to `talisman()` or `reagent()`. A phantom is not in the reagent list.
+
+## The reagent files
+
+| File | Contents |
+| --- | --- |
+| `reagents.csv` | One row for each line. |
+| `reagents.json` | The lines, the total, the filament weight, and the names with no price. |
+| `reagents.md` | The table in Markdown. The page text has the same table. |
+
+All money is in dollars.

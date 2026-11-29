@@ -29,8 +29,9 @@ def settings():
 
 
 class Familiar:
-    def __init__(self, backend=None, command=None, profiles=None, image=None):
+    def __init__(self, backend=None, command=None, profiles=None, image=None, timeout=TIMEOUT):
         s = settings()
+        self.timeout = timeout
         self.backend = backend or s.get('backend') or detect()
         self.image = image or s.get('image', DOCKER_IMAGE)
         self.command = command or s.get('command')
@@ -51,9 +52,9 @@ class Familiar:
         else:
             cmd = _xvfb() + self.command.split() + args
         try:
-            return subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT, cwd=workdir)
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout, cwd=workdir)
         except subprocess.TimeoutExpired as e:
-            raise FamiliarError(f'Bambu Studio did not stop in {TIMEOUT} s') from e
+            raise FamiliarError(f'Bambu Studio did not stop in {self.timeout} s') from e
         except FileNotFoundError as e:
             raise FamiliarError(f'can not start Bambu Studio: {e}') from e
 
@@ -141,12 +142,13 @@ class Presets:
         raise FamiliarError(f'no {kind} profile like {wanted!r} fits the printer {printer!r}')
 
 
-def write_settings(presets, printer, process, filament, color, workdir):
+def write_settings(presets, printer, process, filament, color, workdir, overrides=None):
     process = presets.pick('process', process, printer)
     filament = presets.pick('filament', filament, printer)
     machine = presets.flat('machine', printer)
     machine['from'] = 'system'
     proc = presets.flat('process', process)
+    proc.update({k: v if isinstance(v, list) else str(v) for k, v in (overrides or {}).items()})
     proc.update({'from': 'User', 'compatible_printers': [printer], 'compatible_printers_condition': ''})
     fil = presets.flat('filament', filament)
     fil.update({'from': 'system', 'compatible_printers': [printer], 'compatible_printers_condition': '',
@@ -158,15 +160,19 @@ def write_settings(presets, printer, process, filament, color, workdir):
     return ['--load-settings', f'{files["machine"]};{files["process"]}', '--load-filaments', str(files['filament'])]
 
 
-def manifest(familiar, stls, out_3mf, out_gcode, printer, process, filament, color):
+def manifest(familiar, stls, out_3mf, out_gcode, cfg):
     work = Path(tempfile.mkdtemp(prefix='part-grimoire-bambu-'))
     try:
         local = []
         for stl in stls:
             local.append(work / Path(stl).name)
             shutil.copyfile(stl, local[-1])
-        args = write_settings(familiar.profiles(), printer, process, filament, color, work)
-        common = args + ['--arrange', '1', '--orient', '1']
+        args = write_settings(familiar.profiles(), cfg['printer'], cfg['process'], cfg['filament'], cfg['tincture'],
+                              work, cfg.get('settings'))
+        common = args + ['--arrange', '1' if cfg.get('arrange', True) else '0',
+                         '--orient', '1' if cfg.get('orient', True) else '0']
+        if cfg.get('bed_type'):
+            common.append(f'--curr-bed-type={cfg["bed_type"]}')
         project = work / 'project.3mf'
         r = familiar.run(common + ['--export-3mf', str(project)] + [str(p) for p in local], work)
         if not project.is_file():

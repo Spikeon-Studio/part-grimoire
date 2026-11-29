@@ -15,6 +15,13 @@ def manifold_engine():
 
 
 @pytest.fixture
+def few_cameras(monkeypatch):
+    from partgrimoire import visions
+    monkeypatch.setattr(visions, 'AZ_STEPS', (0, 90, 180))
+    monkeypatch.setattr(visions, 'ELEVATIONS', (30, -40))
+
+
+@pytest.fixture
 def chapter(tmp_path):
     dest = tmp_path / 'box'
     shutil.copytree(FIXTURES / 'box-chapter', dest)

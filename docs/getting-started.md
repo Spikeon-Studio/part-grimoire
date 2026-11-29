@@ -1,0 +1,75 @@
+# Get started
+
+## 1. Install
+
+Clone the repository and start the installer:
+
+```bash
+git clone https://github.com/spikeon/part-grimoire.git
+```
+
+```bash
+cd part-grimoire && ./install.sh
+```
+
+The installer installs the system packages, a Python environment, the `part-grimoire` command, and the familiar (Bambu Studio). At the end it starts `part-grimoire augur`, which checks each dependency. The [README](../README.md#install) lists the installer options.
+
+If `~/.local/bin` is not in your `PATH`, add it. Then make sure that the command works:
+
+```bash
+part-grimoire augur
+```
+
+Each line must say `ok` or `warn`. A `FAIL` line names a dependency that is missing.
+
+## 2. Inscribe a chapter
+
+A chapter is a folder with a rubric (`rubric.toml`) and an incantation (a Python file). Make one with the example part:
+
+```bash
+part-grimoire inscribe my-box
+```
+
+This makes `my-box/rubric.toml` and `my-box/my-box.py`: a box with a cap and four screws.
+
+## 3. Scry the chapter
+
+Read the chapter. This writes no files:
+
+```bash
+part-grimoire scry my-box
+```
+
+`scry` shows each talisman (printed piece), each rite (assembly step), and the cost of the reagents. It shows the reagents that have no price.
+
+## 4. Cast the spell
+
+```bash
+part-grimoire cast my-box
+```
+
+The cast shows one line for each stage. When it stops, the page is in `my-box/pages/my-box/` and the spell is `my-box/pages/my-box.spell.zip`. Open `my-box/pages/my-box/README.md` to read the page text.
+
+If you cast again and nothing changed, the cast says that the spell is cast. Use `--force` to cast it again.
+
+## 5. Change the part
+
+1. Edit `my-box/my-box.py`. For example, change the dimensions in `base()` and `cap()`.
+2. Edit `my-box/rubric.toml`. For example, change the `[tinctures]` colour of `cap`, or add a `[rites.screws]` camera.
+3. Cast again.
+
+## 6. Find the cameras
+
+The default camera is the same for all pictures. To let part-grimoire find a camera for each picture and store it:
+
+```bash
+part-grimoire divine my-box
+```
+
+This writes `my-box/visions.toml`. Each cast after that uses those cameras. See [Scrying and cameras](scrying.md).
+
+## Next steps
+
+- [The incantation](incantation.md): write your own part.
+- [Rubric reference](rubric.md): all the settings.
+- [The familiar](familiar.md): set the printer and the print settings.

@@ -1,3 +1,4 @@
+import difflib
 import itertools
 import json
 import tomllib
@@ -5,16 +6,146 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 RUBRIC_NAMES = ('rubric.toml', 'rubric.json')
+VISIONS = 'visions.toml'
 DEFAULT_CAMERA = (-50.0, 30.0)
 DEFAULT_TINCTURE = '#8f9296'
-DEFAULT_PRINTER = 'Bambu Lab P1S 0.4 nozzle'
-DEFAULT_PROCESS = '0.20mm Standard @BBL X1C'
-DEFAULT_FILAMENT = 'Bambu PLA Basic @BBL X1C'
-PRICE_KEYS = ('price', 'pack', 'url', 'notes')
+OUTPUTS = ('stl', 'step', 'glyphs', 'bound', 'sigil', 'illuminations', 'rites', 'unveiling', 'manifestation',
+           'reagents', 'text', 'spell')
+AUTO = ('off', 'fit', 'jev')
+RENDERERS = ('auto', 'gl', 'soft')
 
 
 class RubricError(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class Key:
+    kind: str
+    default: object
+    doc: str
+    choices: tuple = ()
+
+
+VIEW_KEYS = {
+    'camera': Key('camera', None, 'The camera: `[azimuth, elevation]` in degrees. Azimuth 0 looks from the front '
+                  '(-y), and 90 looks from the right (+x). Elevation 90 looks down from above.'),
+    'zoom': Key('float', None, 'The zoom factor. 1 fits the whole view in the picture; 2 shows half the width.'),
+    'center': Key('vec3', None, 'The point at the center of the picture, `[x, y, z]` in mm. If you do not set it, '
+                  'the view is centered on its contents.'),
+}
+
+SCHEMA = {
+    'chapter': {
+        'name': Key('str', None, 'The name of the part. The page and the files use it. **Required.**'),
+        'version': Key('str', None, 'The version of the part, for example `"2.1"`. **Required.**'),
+        'incantation': Key('path', None, 'The Python file that has `talismans()`, relative to the rubric. '
+                           '**Required.**'),
+        'title': Key('str', '', 'The name in the page text. The default is `name`.'),
+        'description': Key('str', '', 'One paragraph about the part, at the top of the page text.'),
+        'author': Key('str', '', 'The author, in the page text and the colophon.'),
+        'license': Key('str', '', 'The license of the part, for example `"CC-BY-4.0"`.'),
+        'url': Key('str', '', 'A link to the part, in the page text.'),
+        'engine': Key('choice', 'occt', '`occt` makes exact solids and exact STEP files. `manifold` makes meshes '
+                      'only, and the cast writes no STEP files.', ('occt', 'manifold')),
+    },
+    'materia': {
+        'name': Key('str', 'PLA', 'The name of the filament, in the page text.'),
+        'density': Key('float', 1.24, 'The density of the filament in g/cm³, for the filament weight.'),
+        'price_per_kg': Key('float', 20.0, 'The filament price in dollars per kg, for a talisman that has no price '
+                            'in `[reagents]`.'),
+    },
+    'scrying': {
+        **VIEW_KEYS,
+        'camera': Key('camera', DEFAULT_CAMERA, 'The default camera of all views, `[azimuth, elevation]` in '
+                      'degrees. Azimuth 0 looks from the front (-y), and 90 looks from the right (+x).'),
+        'zoom': Key('float', 1.0, 'The default zoom of all views.'),
+        'auto': Key('choice', 'off', 'The camera search for a view that has no stored camera. `off` uses the '
+                    'default camera. `fit` finds the camera that shows the items best. `jev` does `fit`, then '
+                    'lets Jev find from the best cameras.', AUTO),
+        'jev': Key('str', '~/.claude/skills/jev/scripts/jev.py', 'The path of the Jev script, for `auto = "jev"` '
+                   'and `divine --jev`. The environment variable `PART_GRIMOIRE_JEV` overrides it.'),
+        'candidates': Key('int', 4, 'The number of best `fit` cameras that Jev finds from.'),
+        'renderer': Key('choice', 'auto', '`gl` uses headless OpenGL. `soft` uses only the CPU and is slow. `auto` '
+                        'uses `gl` if it can. The `--renderer` option overrides it.', RENDERERS),
+        'size': Key('int', 1200, 'The dimension in pixels of the long side of an exploded view.'),
+        'sigil_size': Key('int', 600, 'The dimension in pixels of the sigil and the illuminations (square pictures).'),
+        'margin': Key('float', 0.06, 'The empty border around the contents, as a fraction of the picture dimension.'),
+        'supersample': Key('int', 2, 'The scrying makes each picture this many times larger, then makes it '
+                           'smaller. A larger value gives smoother edges but takes more time.'),
+        'background': Key('str', 'transparent', '`transparent`, or a colour such as `"#ffffff"`.'),
+        'edge_color': Key('color', '#2b2b2b', 'The colour of the edge lines.'),
+        'crease_angle': Key('float', 35.0, 'Two faces that meet at more than this angle (degrees) get an edge '
+                            'line.'),
+        'lines': Key('bool', True, 'Draw the dash-dot lines from each reagent to its seat in the exploded views.'),
+        'line_color': Key('color', '#4a4a4a', 'The colour of the dash-dot lines.'),
+        'line_width': Key('float', 2.0, 'The width of the dash-dot lines, in pixels.'),
+        'dash': Key('list[float]', [14.0, 4.0, 2.0, 4.0], 'The dash-dot pattern in pixels: dash, gap, dot, gap.'),
+        'explode': Key('float', None, 'The explode distance in mm. If you do not set it, it is 35 % of the part '
+                       'dimension (minimum 10 mm).'),
+    },
+    'page': {
+        'outputs': Key('list[choice]', list(OUTPUTS), 'The outputs that the cast makes. Remove an output from the '
+                       'list to skip it. ' + ', '.join(f'`{o}`' for o in OUTPUTS) + '.', OUTPUTS),
+        'folder': Key('str', 'pages', 'The folder for the pages, relative to the chapter. The `--out` option '
+                      'overrides it.'),
+    },
+    'glyphs': {
+        'bed_lift': Key('float', 0.05, 'The height in mm above the bottom of a talisman of the cut for the `BED` '
+                        'layer.'),
+    },
+    'manifestation': {
+        'enabled': Key('bool', True, 'Call the familiar (Bambu Studio). `false` is the same as removing '
+                       '`manifestation` from `[page] outputs`.'),
+        'printer': Key('str', 'Bambu Lab P1S 0.4 nozzle', 'The machine profile. `part-grimoire lore machine` lists '
+                       'them.'),
+        'process': Key('str', '0.20mm Standard @BBL X1C', 'The process profile. If it does not fit the printer, the '
+                       'familiar uses the same profile for that printer.'),
+        'filament': Key('str', 'Bambu PLA Basic @BBL X1C', 'The filament profile. If it does not fit the printer, '
+                        'the familiar uses the same profile for that printer.'),
+        'tincture': Key('color', DEFAULT_TINCTURE, 'The filament colour in the print project.'),
+        'bed_type': Key('str', '', 'The bed plate, for example `"Textured PEI Plate"`. Empty uses the default of the '
+                        'printer.'),
+        'arrange': Key('bool', True, 'Let the familiar arrange the talismans on the plates.'),
+        'orient': Key('bool', True, 'Let the familiar turn each talisman to its best print orientation.'),
+        'slice': Key('bool', True, 'Also slice the plates into a G-code 3MF, with the print time and filament.'),
+        'timeout': Key('int', 900, 'The maximum time in seconds for one call of the familiar.'),
+        'settings': Key('table', {}, 'Process settings that replace the values of the process profile, with the '
+                        'names that Bambu Studio uses, for example `sparse_infill_density = "15%"`.'),
+    },
+}
+
+DYNAMIC = {
+    'aspects': 'One key for each axis. The value is the list of values of that axis.',
+    'tinctures': 'One key for each talisman name, and `default`. The value is a colour.',
+    'reagents': 'One table for each reagent or talisman name.',
+    'rites': 'One table for each rite key.',
+}
+
+REAGENT_KEYS = {
+    'kind': Key('choice', None, 'The shape of the reagent. See the reagent kinds.'),
+    'price': Key('float', None, 'The price in dollars of one pack.'),
+    'pack': Key('int', 1, 'The number of items in one pack.'),
+    'url': Key('str', '', 'A link to buy the item. The reagent list links it.'),
+    'notes': Key('str', '', 'A note for the reagent list.'),
+    'tincture': Key('color', None, 'The colour of the reagent in the pictures.'),
+}
+
+RITE_KEYS = {
+    'title': Key('str', '', 'The heading of the rite in the page text.'),
+    'text': Key('str', '', 'The instructions of the rite, below its exploded view.'),
+    **VIEW_KEYS,
+    'explode': Key('float', None, 'The explode distance of this rite in mm.'),
+}
+
+SCRYING_VIEWS = {
+    'sigil': ('The sigil: the thumbnail of the bound form.', VIEW_KEYS),
+    'unveiling': ('The unveiling: the exploded view of all rites.',
+                  {**VIEW_KEYS, 'explode': Key('float', None, 'The explode distance of the unveiling in mm.')}),
+    'talismans': ('One table for each talisman name: the camera of its illumination.', VIEW_KEYS),
+}
+
+PRICE_KEYS = ('price', 'pack', 'url', 'notes')
 
 
 @dataclass(frozen=True)
@@ -30,6 +161,22 @@ class Price:
 
 
 @dataclass(frozen=True)
+class ViewSpec:
+    camera: tuple | None = None
+    zoom: float | None = None
+    center: tuple | None = None
+    explode: float | None = None
+
+    def over(self, other):
+        return ViewSpec(*(a if a is not None else b for a, b in zip(
+            (self.camera, self.zoom, self.center, self.explode),
+            (other.camera, other.zoom, other.center, other.explode))))
+
+    def is_empty(self):
+        return self == ViewSpec()
+
+
+@dataclass(frozen=True)
 class RiteText:
     title: str = ''
     text: str = ''
@@ -38,34 +185,41 @@ class RiteText:
 @dataclass
 class Rubric:
     file: Path
-    name: str
-    title: str
-    version: str
-    description: str
+    chapter: dict
     incantation: Path
-    engine: str = 'occt'
     aspects: dict = field(default_factory=dict)
     tinctures: dict = field(default_factory=dict)
     reagent_kinds: dict = field(default_factory=dict)
+    reagent_tinctures: dict = field(default_factory=dict)
     prices: dict = field(default_factory=dict)
     rites: dict = field(default_factory=dict)
-    density: float = 1.24
-    filament_price_per_kg: float = 20.0
-    camera: tuple = DEFAULT_CAMERA
-    size: int = 1200
-    sigil_size: int = 600
-    explode: float | None = None
-    background: str = 'transparent'
-    manifest: bool = True
-    printer: str = DEFAULT_PRINTER
-    process: str = DEFAULT_PROCESS
-    filament: str = DEFAULT_FILAMENT
-    filament_tincture: str = DEFAULT_TINCTURE
-    slice: bool = True
+    views: dict = field(default_factory=dict)
+    visions: dict = field(default_factory=dict)
+    materia: dict = field(default_factory=dict)
+    scrying: dict = field(default_factory=dict)
+    page: dict = field(default_factory=dict)
+    glyphs: dict = field(default_factory=dict)
+    manifestation: dict = field(default_factory=dict)
 
     @property
-    def chapter(self):
+    def folder(self):
         return self.file.parent
+
+    @property
+    def name(self):
+        return self.chapter['name']
+
+    @property
+    def title(self):
+        return self.chapter['title'] or self.chapter['name']
+
+    @property
+    def version(self):
+        return self.chapter['version']
+
+    @property
+    def engine(self):
+        return self.chapter['engine']
 
     def each_aspect(self):
         if not self.aspects:
@@ -78,6 +232,18 @@ class Rubric:
 
     def tincture(self, talisman):
         return self.tinctures.get(talisman, self.tinctures.get('default', DEFAULT_TINCTURE))
+
+    def wants(self, output):
+        if output == 'manifestation' and not self.manifestation['enabled']:
+            return False
+        return output in self.page['outputs']
+
+    def default_view(self):
+        s = self.scrying
+        return ViewSpec(s['camera'], s['zoom'], s['center'], s['explode'])
+
+    def stored_view(self, key):
+        return self.views.get(key, ViewSpec()).over(self.visions.get(key, ViewSpec()))
 
 
 def find(path):
@@ -96,76 +262,203 @@ def load(path):
         raw = tomllib.loads(file.read_text()) if file.suffix == '.toml' else json.loads(file.read_text())
     except (tomllib.TOMLDecodeError, json.JSONDecodeError) as e:
         raise RubricError(f'{file}: {e}') from e
-    return parse(raw, file)
+    rubric = parse(raw, file)
+    visions = file.parent / VISIONS
+    if visions.is_file():
+        try:
+            rubric.visions = parse_views(tomllib.loads(visions.read_text()), visions)
+        except tomllib.TOMLDecodeError as e:
+            raise RubricError(f'{visions}: {e}') from e
+    return rubric
 
 
 def parse(raw, file):
-    chapter = _table(raw, 'chapter', file, required=True)
-    for key in ('name', 'version', 'incantation'):
-        if not chapter.get(key):
-            raise RubricError(f'{file}: [chapter] needs "{key}"')
+    known = set(SCHEMA) | set(DYNAMIC)
+    for key in raw:
+        if key not in known:
+            raise RubricError(f'{file}: unknown table [{key}]{_hint(key, known)}')
+    chapter = _fields(_table(raw, 'chapter', file, required=True), SCHEMA['chapter'], file, '[chapter]', required=(
+        'name', 'version', 'incantation'))
     incantation = (file.parent / chapter['incantation']).resolve()
     if not incantation.is_file():
         raise RubricError(f'{file}: the incantation {chapter["incantation"]} does not exist')
-    engine = chapter.get('engine', 'occt')
-    if engine not in ('occt', 'manifold'):
-        raise RubricError(f'{file}: engine must be "occt" or "manifold", not {engine!r}')
 
     aspects = _table(raw, 'aspects', file)
     for axis, values in aspects.items():
         if not isinstance(values, list) or not values:
             raise RubricError(f'{file}: [aspects] {axis} must be a list of one or more values')
 
-    prices, kinds = {}, {}
+    tinctures = {k: _convert('color', v, file, f'[tinctures] {k}') for k, v in _table(raw, 'tinctures', file).items()}
+
+    prices, kinds, reagent_tinctures = {}, {}, {}
     for name, row in _table(raw, 'reagents', file).items():
+        where = f'[reagents."{name}"]'
         if not isinstance(row, dict):
-            raise RubricError(f'{file}: [reagents."{name}"] must be a table')
+            raise RubricError(f'{file}: {where} must be a table')
         if 'pack' in row and 'price' not in row:
-            raise RubricError(f'{file}: [reagents."{name}"] has a pack but no "price"')
+            raise RubricError(f'{file}: {where} has a pack but no "price"')
         if 'price' in row:
-            pack = int(row.get('pack', 1))
+            pack = _convert('int', row.get('pack', 1), file, f'{where} pack')
             if pack < 1:
-                raise RubricError(f'{file}: [reagents."{name}"] pack must be 1 or more')
-            prices[name] = Price(float(row['price']), pack, row.get('url', ''), row.get('notes', ''))
-        spec = {k: v for k, v in row.items() if k not in PRICE_KEYS}
+                raise RubricError(f'{file}: {where} pack must be 1 or more')
+            prices[name] = Price(_convert('float', row['price'], file, f'{where} price'), pack,
+                                 str(row.get('url', '')), str(row.get('notes', '')))
+        if 'tincture' in row:
+            reagent_tinctures[name] = _convert('color', row['tincture'], file, f'{where} tincture')
+        spec = {k: v for k, v in row.items() if k not in PRICE_KEYS and k != 'tincture'}
         if spec:
+            if 'kind' not in spec:
+                raise RubricError(f'{file}: {where} has dimensions ({", ".join(spec)}) but no "kind"')
             kinds[name] = spec
 
-    rites = {key: RiteText(row.get('title', ''), row.get('text', '')) for key, row in _table(raw, 'rites', file).items()}
-    materia = _table(raw, 'materia', file)
-    scrying = _table(raw, 'scrying', file)
-    manifestation = _table(raw, 'manifestation', file)
-    camera = tuple(float(v) for v in scrying.get('camera', DEFAULT_CAMERA))
-    if len(camera) != 2:
-        raise RubricError(f'{file}: [scrying] camera must be [azimuth, elevation]')
+    rites, views = {}, {}
+    for key, row in _table(raw, 'rites', file).items():
+        if not isinstance(row, dict):
+            raise RubricError(f'{file}: [rites.{key}] must be a table')
+        values = _fields(row, RITE_KEYS, file, f'[rites.{key}]')
+        rites[key] = RiteText(values['title'], values['text'])
+        views[('rite', key)] = _view(values)
+
+    scrying_raw = dict(_table(raw, 'scrying', file))
+    for name, (_, keys) in SCRYING_VIEWS.items():
+        sub = scrying_raw.pop(name, None)
+        if sub is None:
+            continue
+        if not isinstance(sub, dict):
+            raise RubricError(f'{file}: [scrying.{name}] must be a table')
+        if name == 'talismans':
+            for talisman, row in sub.items():
+                views[('talisman', talisman)] = _view(_fields(row, keys, file, f'[scrying.talismans."{talisman}"]'))
+        else:
+            views[(name, None)] = _view(_fields(sub, keys, file, f'[scrying.{name}]'))
 
     return Rubric(
         file=file,
-        name=str(chapter['name']),
-        title=str(chapter.get('title', chapter['name'])),
-        version=str(chapter['version']),
-        description=str(chapter.get('description', '')),
+        chapter=chapter,
         incantation=incantation,
-        engine=engine,
         aspects=aspects,
-        tinctures=_table(raw, 'tinctures', file),
+        tinctures=tinctures,
         reagent_kinds=kinds,
+        reagent_tinctures=reagent_tinctures,
         prices=prices,
         rites=rites,
-        density=float(materia.get('density', 1.24)),
-        filament_price_per_kg=float(materia.get('price_per_kg', 20.0)),
-        camera=camera,
-        size=int(scrying.get('size', 1200)),
-        sigil_size=int(scrying.get('sigil_size', 600)),
-        explode=float(scrying['explode']) if 'explode' in scrying else None,
-        background=str(scrying.get('background', 'transparent')),
-        manifest=bool(manifestation.get('enabled', True)),
-        printer=str(manifestation.get('printer', DEFAULT_PRINTER)),
-        process=str(manifestation.get('process', DEFAULT_PROCESS)),
-        filament=str(manifestation.get('filament', DEFAULT_FILAMENT)),
-        filament_tincture=str(manifestation.get('tincture', DEFAULT_TINCTURE)),
-        slice=bool(manifestation.get('slice', True)),
+        views=views,
+        materia=_fields(_table(raw, 'materia', file), SCHEMA['materia'], file, '[materia]'),
+        scrying=_fields(scrying_raw, SCHEMA['scrying'], file, '[scrying]'),
+        page=_fields(_table(raw, 'page', file), SCHEMA['page'], file, '[page]'),
+        glyphs=_fields(_table(raw, 'glyphs', file), SCHEMA['glyphs'], file, '[glyphs]'),
+        manifestation=_fields(_table(raw, 'manifestation', file), SCHEMA['manifestation'], file, '[manifestation]'),
     )
+
+
+def parse_views(raw, file):
+    views = {}
+    for name, sub in raw.items():
+        if name == 'rites':
+            for key, row in sub.items():
+                views[('rite', key)] = _view(_fields(row, {**VIEW_KEYS, 'explode': RITE_KEYS['explode']}, file,
+                                                     f'[rites.{key}]'))
+        elif name == 'talismans':
+            for key, row in sub.items():
+                views[('talisman', key)] = _view(_fields(row, VIEW_KEYS, file, f'[talismans."{key}"]'))
+        elif name in ('sigil', 'unveiling'):
+            views[(name, None)] = _view(_fields(sub, SCRYING_VIEWS[name][1], file, f'[{name}]'))
+        else:
+            raise RubricError(f'{file}: unknown table [{name}]')
+    return views
+
+
+def _view(values):
+    return ViewSpec(values.get('camera'), values.get('zoom'), values.get('center'), values.get('explode'))
+
+
+def _fields(table, keys, file, where, required=()):
+    for key in table:
+        if key not in keys:
+            raise RubricError(f'{file}: {where} has an unknown key "{key}"{_hint(key, keys)}')
+    out = {}
+    for key, spec in keys.items():
+        if key in table:
+            out[key] = _convert(spec.kind, table[key], file, f'{where} {key}', spec.choices)
+        elif key in required:
+            raise RubricError(f'{file}: {where} needs "{key}"')
+        else:
+            out[key] = spec.default
+    return out
+
+
+def _convert(kind, value, file, where, choices=()):
+    try:
+        if kind in ('str', 'path'):
+            if not isinstance(value, str):
+                raise TypeError
+            return value
+        if kind == 'int':
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TypeError
+            return value
+        if kind == 'float':
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise TypeError
+            return float(value)
+        if kind == 'bool':
+            if not isinstance(value, bool):
+                raise TypeError
+            return value
+        if kind == 'color':
+            if not (isinstance(value, str) and value.startswith('#') and len(value) == 7):
+                raise TypeError
+            int(value[1:], 16)
+            return value.lower()
+        if kind == 'camera':
+            if not (isinstance(value, list) and len(value) == 2):
+                raise TypeError
+            return tuple(_convert('float', v, file, where) for v in value)
+        if kind == 'vec3':
+            if not (isinstance(value, list) and len(value) == 3):
+                raise TypeError
+            return tuple(_convert('float', v, file, where) for v in value)
+        if kind == 'list[float]':
+            if not isinstance(value, list) or not value:
+                raise TypeError
+            return [_convert('float', v, file, where) for v in value]
+        if kind == 'choice':
+            if value not in choices:
+                raise RubricError(f'{file}: {where} must be one of {", ".join(map(repr, choices))}, not {value!r}')
+            return value
+        if kind == 'list[choice]':
+            if not isinstance(value, list):
+                raise TypeError
+            for v in value:
+                if v not in choices:
+                    raise RubricError(f'{file}: {where} has {v!r}; use only {", ".join(choices)}')
+            return list(value)
+        if kind == 'table':
+            if not isinstance(value, dict):
+                raise TypeError
+            return dict(value)
+    except RubricError:
+        raise
+    except (TypeError, ValueError):
+        raise RubricError(f'{file}: {where} must be {_KIND_TEXT[kind]}, not {value!r}') from None
+    raise AssertionError(kind)
+
+
+_KIND_TEXT = {
+    'str': 'a string', 'path': 'a file path string', 'int': 'a whole number', 'float': 'a number',
+    'bool': 'true or false', 'color': 'a colour "#rrggbb"', 'camera': '[azimuth, elevation]',
+    'vec3': '[x, y, z]', 'list[float]': 'a list of numbers', 'choice': 'one of the permitted values',
+    'list[choice]': 'a list', 'table': 'a table',
+}
+
+
+def kind_text(kind):
+    return _KIND_TEXT[kind]
+
+
+def _hint(key, known):
+    near = difflib.get_close_matches(key, list(known), n=1)
+    return f' (did you mean "{near[0]}"?)' if near else ''
 
 
 def _table(raw, key, file, required=False):
@@ -177,3 +470,31 @@ def _table(raw, key, file, required=False):
     if not isinstance(value, dict):
         raise RubricError(f'{file}: [{key}] must be a table')
     return value
+
+
+def write_visions(path, views):
+    lines = ['# Cameras that `part-grimoire divine` found. The rubric overrides them.', '']
+
+    def block(header, spec):
+        lines.append(f'[{header}]')
+        if spec.camera is not None:
+            lines.append(f'camera = [{spec.camera[0]:g}, {spec.camera[1]:g}]')
+        if spec.zoom is not None:
+            lines.append(f'zoom = {spec.zoom:g}')
+        if spec.center is not None:
+            lines.append('center = [' + ', '.join(f'{v:g}' for v in spec.center) + ']')
+        if spec.explode is not None:
+            lines.append(f'explode = {spec.explode:g}')
+        lines.append('')
+
+    order = {'sigil': 0, 'talisman': 1, 'rite': 2, 'unveiling': 3}
+    for (kind, name), spec in sorted(views.items(), key=lambda kv: (order[kv[0][0]], str(kv[0][1]))):
+        if spec.is_empty():
+            continue
+        if kind == 'rite':
+            block(f'rites.{json.dumps(name)}', spec)
+        elif kind == 'talisman':
+            block(f'talismans.{json.dumps(name)}', spec)
+        else:
+            block(kind, spec)
+    Path(path).write_text('\n'.join(lines))

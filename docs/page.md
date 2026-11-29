@@ -1,0 +1,83 @@
+# The page
+
+A cast writes one page for each aspect. A page is a folder in `<chapter>/pages/` (`[page] folder` changes the name, and `--out` changes the location). The name of a page is the name of the chapter and the tag of the aspect, for example `cable-clip--cable-8`.
+
+## The contents
+
+```
+pages/
+├── cable-clip--cable-8.spell.zip     the spell: the page as one zip file
+└── cable-clip--cable-8/              the page
+    ├── README.md                     the page text
+    ├── colophon.json                 the seal, cameras, warnings, slice data, file checksums
+    ├── reagents.csv  reagents.json  reagents.md
+    ├── talismans/       base.stl  base.step  latch.stl  latch.step
+    ├── glyphs/          base.dxf  latch.dxf
+    ├── ritual/          cable-clip.stl  cable-clip.3mf  cable-clip.step
+    ├── illuminations/   sigil.png  unveiling.png
+    │   ├── talismans/   base.png  latch.png
+    │   └── rites/       01-magnet.png  02-latch.png
+    └── manifestation/   cable-clip.3mf  cable-clip.gcode.3mf
+```
+
+## The outputs
+
+`[page] outputs` selects the outputs. The default is all of them.
+
+| Output | Files |
+| --- | --- |
+| `stl` | `talismans/<name>.stl` |
+| `step` | `talismans/<name>.step` (exact solids only) |
+| `glyphs` | `glyphs/<name>.dxf` |
+| `bound` | `ritual/<name>.stl`, `.3mf`, `.step`: the bound form (assembled part) |
+| `sigil` | `illuminations/sigil.png` |
+| `illuminations` | `illuminations/talismans/<name>.png` |
+| `rites` | `illuminations/rites/NN-<key>.png` |
+| `unveiling` | `illuminations/unveiling.png` |
+| `manifestation` | `manifestation/<name>.3mf` and `.gcode.3mf` |
+| `reagents` | `reagents.csv`, `reagents.json`, `reagents.md` |
+| `text` | `README.md` |
+| `spell` | `<page>.spell.zip` next to the page |
+
+The page always has `colophon.json`. The manifestation uses the STL files. Thus the cast makes them for the familiar, also if `stl` is not in the list.
+
+## The glyphs
+
+The glyph of a talisman is a DXF file in millimetres, in the x-y frame of the talisman. It has two layers of closed polylines:
+
+| Layer | Contents |
+| --- | --- |
+| `SHADOW` | The outline of the talisman seen from above (+z): all the material, at all heights |
+| `BED` | The cut `[glyphs] bed_lift` mm (default 0.05) above the bottom of the talisman: the shape of the first printed layer |
+
+## The colophon
+
+`colophon.json` records how the cast made the page:
+
+| Key | Meaning |
+| --- | --- |
+| `name`, `version`, `aspect` | The part, its version, and the aspect values of this page. |
+| `author`, `license` | From `[chapter]`. |
+| `seal` | The digest of the inputs (see below). |
+| `part-grimoire` | The version of part-grimoire. |
+| `auto` | The `auto` mode of the cast. |
+| `cameras` | The camera, zoom, and center that each view used. |
+| `warnings` | The warnings of the cast, for example the talismans with no STEP file. |
+| `slice` | The print time, the filament weight, and the number of plates from the familiar. |
+| `files` | The MD5 checksum of each file of the page. |
+
+## The seal
+
+The seal is a digest of:
+
+- the version of part-grimoire,
+- the `auto` mode,
+- the rubric,
+- `visions.toml`,
+- each `.py` file in the chapter (not in the pages folder).
+
+If the seal of the inputs did not change, the cast does not cast the page again. Use `--force` to cast it again. For example, use it after a change of `~/.config/part-grimoire/settings.toml`, because the seal does not include that file.
+
+## A safe write
+
+The cast writes each page to a temporary folder next to the page (`.<page>.partial`). It replaces the page only after the last stage. Thus, if a cast stops with an error, the previous page stays.

@@ -70,7 +70,7 @@ def ritual(talismans):
 '''
 
 
-def main(argv=None):
+def build_parser():
     parser = argparse.ArgumentParser(
         prog='part-grimoire',
         description='Cast a chapter (a rubric and an incantation) into a page of STL, STEP, illuminations, '
@@ -83,27 +83,41 @@ def main(argv=None):
     c.add_argument('-o', '--out', help='the folder for the pages (default: <chapter>/pages)')
     c.add_argument('-f', '--force', action='store_true', help='cast again, also if the seal did not change')
     c.add_argument('--aspect', action='append', default=[], metavar='AXIS=VALUE', help='cast only these aspects')
-    c.add_argument('--renderer', choices=('auto', 'gl', 'soft'), default='auto',
-                   help='gl: headless OpenGL; soft: CPU only (slow); auto: gl, else soft')
+    c.add_argument('--renderer', choices=('auto', 'gl', 'soft'),
+                   help='gl: headless OpenGL; soft: CPU only (slow); auto: gl, else soft (default: [scrying] renderer)')
+    c.add_argument('--auto', choices=('off', 'fit', 'jev'),
+                   help='the camera search for views with no stored camera (default: [scrying] auto)')
     c.add_argument('--allow-mesh', action='store_true', help='skip STEP for solids that are not exact, with a warning')
     c.add_argument('--no-manifest', action='store_true', help='do not call the familiar (no Bambu Studio files)')
 
-    s = sub.add_parser('scry', help='read the chapter and show the talismans, rites, and reagent cost; write nothing')
+    d = sub.add_parser('divine', help='find the cameras of the views and store them in visions.toml')
+    d.add_argument('chapter', nargs='?', default='.')
+    d.add_argument('--jev', action='store_true', help='let Jev find from the best fit cameras')
+    d.add_argument('--all', action='store_true', help='also find the views that have a stored camera')
+    d.add_argument('--aspect', action='append', default=[], metavar='AXIS=VALUE',
+                   help='the aspect to look at (default: the first aspect)')
+    d.add_argument('--renderer', choices=('auto', 'gl', 'soft'))
+
+    s = sub.add_parser('scry', help='read the chapter and show the talismans, rites, and reagent cost, with no files')
     s.add_argument('chapter', nargs='?', default='.')
 
     i = sub.add_parser('inscribe', help='inscribe a new chapter with an example part')
     i.add_argument('folder')
     i.add_argument('--name', help='the part name (default: the folder name)')
 
-    sub.add_parser('augur', help='read the signs: check that all the dependencies are installed')
+    sub.add_parser('augur', help='read the signs: check that the computer has all the dependencies')
 
     lo = sub.add_parser('lore', help='list the Bambu Studio profiles that the familiar knows')
     lo.add_argument('kind', choices=('machine', 'process', 'filament'))
     lo.add_argument('--printer', help='show only the profiles that fit this printer')
 
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
     try:
-        return {'cast': cmd_cast, 'scry': cmd_scry, 'inscribe': cmd_inscribe, 'augur': cmd_augur,
+        return {'cast': cmd_cast, 'divine': cmd_divine, 'scry': cmd_scry, 'inscribe': cmd_inscribe, 'augur': cmd_augur,
                 'lore': cmd_lore}[args.command](args) or 0
     except Exception as e:  # noqa: BLE001 - the CLI shows one line, not a traceback, for a known failure
         from .cast import CastError
@@ -117,17 +131,27 @@ def main(argv=None):
         raise
 
 
-def cmd_cast(args):
-    from .cast import cast, spell_path
+def _aspects(items):
     aspect = {}
-    for item in args.aspect:
+    for item in items:
         if '=' not in item:
             raise SystemExit(f'--aspect {item!r}: use AXIS=VALUE')
         axis, value = item.split('=', 1)
         aspect[axis] = value
-    for dest in cast(args.chapter, args.out, args.force, args.renderer, args.allow_mesh, aspect,
-                     manifest=not args.no_manifest):
-        print(f'page: {dest}\nspell: {spell_path(dest)}')
+    return aspect
+
+
+def cmd_cast(args):
+    from .cast import cast, spell_path
+    for dest in cast(args.chapter, args.out, args.force, args.renderer, args.allow_mesh, _aspects(args.aspect),
+                     manifest=not args.no_manifest, auto=args.auto):
+        spell = spell_path(dest)
+        print(f'page: {dest}' + (f'\nspell: {spell}' if spell.exists() else ''))
+
+
+def cmd_divine(args):
+    from .cast import divine
+    divine(args.chapter, args.jev, args.all, _aspects(args.aspect), args.renderer)
 
 
 def cmd_scry(args):

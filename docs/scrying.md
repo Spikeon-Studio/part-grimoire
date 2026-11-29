@@ -1,0 +1,129 @@
+# Scrying and cameras
+
+Scrying makes the pictures of a page:
+
+| Picture | View key | File |
+| --- | --- | --- |
+| The sigil (thumbnail) of the bound form | `sigil` | `illuminations/sigil.png` |
+| The illumination of each talisman | `talisman:<name>` | `illuminations/talismans/<name>.png` |
+| The exploded view of each rite | `rite:<key>` | `illuminations/rites/NN-<key>.png` |
+| The unveiling: the exploded view of all rites | `unveiling` | `illuminations/unveiling.png` |
+
+## The camera
+
+The pictures use an orthographic camera. A camera has these values:
+
+| Value | Meaning |
+| --- | --- |
+| `camera = [azimuth, elevation]` | The direction of view, in degrees. Azimuth 0 looks from the front (-y). Azimuth 90 looks from the right (+x). Elevation 0 looks level, 90 looks down from above, and a negative elevation looks up from below. |
+| `zoom` | 1 fits the whole view in the picture. 2 shows half the width, around the center. |
+| `center = [x, y, z]` | The point at the center of the picture, in mm. If you do not set it, the view is centered on its contents. |
+
+## Where a camera comes from
+
+For each view, part-grimoire uses the first camera that it finds in this sequence:
+
+1. **The rubric.** `[scrying.sigil]`, `[scrying.unveiling]`, `[scrying.talismans."<name>"]`, or `[rites.<key>]`.
+2. **`visions.toml`.** The cameras that `part-grimoire divine` found and stored.
+3. **The incantation.** The `camera` argument of `rite()`.
+4. **The default.** `[scrying] camera`, unless `[scrying] auto` finds one (see below).
+
+Each value comes from its own source. For example, the rubric can set only `zoom` for a view, and `visions.toml` can set its `camera`.
+
+The colophon of each page (`colophon.json`) records the camera that each view used, in `cameras`.
+
+## Store cameras in the rubric
+
+```toml
+[scrying]
+camera = [-50, 30]            # the default of all views
+
+[scrying.sigil]
+camera = [-35, 20]
+zoom = 1.1
+
+[scrying.talismans."latch"]
+camera = [120, 35]
+
+[scrying.unveiling]
+camera = [-45, 25]
+explode = 30                  # the explode distance of the unveiling, in mm
+
+[rites.magnet]
+camera = [-35, -30]           # from below, into the pocket
+center = [0, 0, 0]
+explode = 12                  # the explode distance of this rite, in mm
+```
+
+## Let part-grimoire find the cameras
+
+### `part-grimoire divine`
+
+`divine` finds a camera for each view that has no stored camera, and writes the result to `visions.toml`:
+
+```bash
+part-grimoire divine my-part
+```
+
+- `--all` also finds the views that have a stored camera. At cast time, a camera in the rubric continues to override `visions.toml`.
+- `--jev` lets Jev find from the best cameras (see below).
+- `--aspect AXIS=VALUE` selects the aspect to look at. The default is the first aspect. All aspects use the same cameras.
+
+After `divine`, each cast uses the stored cameras. A cast does not find again, so the pictures stay the same. You can edit `visions.toml` by hand, and you can put it in version control.
+
+### The fit
+
+The fit tries 72 cameras: 12 azimuths around the default camera, at the elevations 30, 15, 45, 60, -20, and -40 degrees. For each camera, it makes a small picture of object numbers and calculates a score:
+
+- The part of each focus item that the camera can see. The fit compares it to the same item with nothing in front of it. The minimum of all focus items counts two times, and the mean counts one time.
+- How much of the picture the view fills.
+- A small penalty for the angle away from the default camera. Thus the default camera wins if the cameras are equal.
+
+The focus items of a rite are the items of that rite. The focus items of the sigil are the talismans. Reagents in the bound form do not count, because the bound form hides them. Only rites can use a camera from below.
+
+### Jev (optional)
+
+Jev is a decision model that reads images. With `--jev` or `auto = "jev"`, part-grimoire makes a picture with each of the best cameras of the fit. `[scrying] candidates` sets the number (default 4). Jev gets three questions about each picture of a rite or the unveiling:
+
+- Can you clearly see all the moved items?
+- Can you see the location where each item goes, from the side where the item goes in?
+- Does each dash-dot line go from its item to its location? Are the lines apart?
+
+Jev scores each picture, and part-grimoire uses the camera with the best score. The sigil and the illuminations use the fit only, because the questions are about assembly steps.
+
+part-grimoire finds the Jev script at `[scrying] jev` (default `~/.claude/skills/jev/scripts/jev.py`). The environment variable `PART_GRIMOIRE_JEV` overrides it. If the script is not there or does not answer, the best fit camera stays, and the log says so. Jev is not necessary: the fit works alone.
+
+### `[scrying] auto`
+
+`auto` controls the cast when a view has no stored camera:
+
+| Value | Effect |
+| --- | --- |
+| `"off"` (default) | The view uses `[scrying] camera`. |
+| `"fit"` | The cast does the fit for that view. |
+| `"jev"` | The cast does the fit, then sends the pictures to Jev. |
+
+The `--auto` option of `cast` overrides it. A cast with `auto` does not store the cameras. To store them, use `divine`.
+
+## Explode distances
+
+The explode distance is the unit distance in mm of the moves in an exploded view. Each item moves by its own `explode` multiple of it.
+
+1. `[rites.<key>] explode` or `[scrying.unveiling] explode` for one view.
+2. `visions.toml` for one view.
+3. `[scrying] explode` for all views.
+4. If none is set: 35 % of the largest dimension of the bound form, minimum 10 mm.
+
+## Style
+
+The `[scrying]` table also sets the picture dimensions, the margin, the supersampling, the background, the edge lines, and the dash-dot lines. See the [rubric reference](rubric.md#scrying).
+
+## Renderers
+
+| Renderer | Effect |
+| --- | --- |
+| `gl` | Headless OpenGL (EGL). Fast. Needs a GPU driver or Mesa. |
+| `soft` | Only the CPU. Slow for large meshes, but works on all computers. |
+| `auto` | `gl` if it can, else `soft`. |
+
+Set the renderer with `[scrying] renderer` or the `--renderer` option. `part-grimoire augur` shows if headless OpenGL works.

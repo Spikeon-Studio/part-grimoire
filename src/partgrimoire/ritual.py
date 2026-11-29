@@ -47,9 +47,10 @@ class SceneObject:
 class Scene:
     key: str
     title: str
-    camera: tuple
+    camera: tuple | None
     objects: list
     lines: list
+    focus: list = field(default_factory=list)
 
 
 class Ritual:
@@ -103,32 +104,37 @@ class Ritual:
             return -1
         return [r.key for r in self.rites].index(item.rite)
 
-    def bound(self, default_camera):
-        return Scene('bound', 'Bound', default_camera, [self._object(i, 0.0) for i in self.items], [])
+    def bound(self):
+        objects = [self._object(i, 0.0) for i in self.items]
+        focus = [k for k, i in enumerate(self.items) if i.kind == 'talisman' and not i.phantom]
+        return Scene('bound', 'Bound', None, objects, [], focus or list(range(len(objects))))
 
-    def rite_scenes(self, e, default_camera):
+    def rite_scenes(self, explode):
         scenes = []
         for k, rite in enumerate(self.rites):
-            objects, lines = [], []
+            e = explode(rite.key)
+            objects, lines, focus = [], [], []
             for item in self.items:
                 n = self.order(item)
                 if n > k:
                     continue
                 move = e * item.explode if n == k else 0.0
+                if n == k:
+                    focus.append(len(objects))
                 objects.append(self._object(item, move))
                 if move > 0 and item.seat is not None:
                     lines.append((item.seat, item.seat + item.direction * move))
-            scenes.append(Scene(rite.key, rite.title, rite.camera or default_camera, objects, lines))
+            scenes.append(Scene(rite.key, rite.title, rite.camera, objects, lines, focus))
         return scenes
 
-    def unveiling(self, e, default_camera):
+    def unveiling(self, e):
         objects, lines = [], []
         for item in self.items:
             move = (self.order(item) + 1) * e * item.explode
             objects.append(self._object(item, move))
             if move > 0 and item.seat is not None:
                 lines.append((item.seat, item.seat + item.direction * move))
-        return Scene('unveiling', 'The unveiling', default_camera, objects, lines)
+        return Scene('unveiling', 'The unveiling', None, objects, lines, list(range(len(objects))))
 
     def _object(self, item, move):
         solid = item.solid.move(*(item.direction * move)) if move else item.solid

@@ -80,9 +80,9 @@ def gather(ritual, rubric):
             if price is not None:
                 line.unit_price, line.pack, line.url = price.unit, price.pack, price.url
             if item.kind == 'talisman':
-                line.grams = item.solid.volume() / 1000 * rubric.density
+                line.grams = item.solid.volume() / 1000 * rubric.materia['density']
                 if price is None:
-                    line.unit_price = line.grams / 1000 * rubric.filament_price_per_kg
+                    line.unit_price = line.grams / 1000 * rubric.materia['price_per_kg']
         line.qty += 1
         rite = item.rite or 'start'
         if rite not in line.used_in:
