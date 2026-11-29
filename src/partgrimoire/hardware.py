@@ -1,0 +1,91 @@
+import math
+
+from badcad import cylinder, polygon
+
+STEEL = '#b8bcc2'
+BRASS = '#c9a54a'
+MAGNET = '#6f747c'
+BLACK = '#3a3d42'
+
+KINDS = {}
+
+
+class HardwareError(ValueError):
+    pass
+
+
+def kind(name, color):
+    def register(fn):
+        KINDS[name] = (fn, color)
+        return fn
+    return register
+
+
+def hexagon(across_flats, height):
+    r = across_flats / math.sqrt(3)
+    pts = [(r * math.cos(math.radians(30 + 60 * k)), r * math.sin(math.radians(30 + 60 * k))) for k in range(6)]
+    return polygon(pts).extrude(height)
+
+
+@kind('screw', STEEL)
+def screw(d, length, head_d=None, head_h=None):
+    head_d = head_d or 1.8 * d
+    head_h = head_h or d
+    head = cylinder(h=head_h, d=head_d) - hexagon(0.5 * head_d, 0.6 * head_h).move(z=0.4 * head_h + 0.01)
+    return head + cylinder(h=length, d=d).move(z=-length)
+
+
+@kind('bolt', STEEL)
+def bolt(d, length, s=None, head_h=None):
+    s = s or 1.6 * d
+    head_h = head_h or 0.7 * d
+    return hexagon(s, head_h) + cylinder(h=length, d=d).move(z=-length)
+
+
+@kind('nut', STEEL)
+def nut(d, s=None, h=None):
+    s = s or 1.6 * d + 0.5
+    h = h or 0.8 * d
+    return (hexagon(s, h) - cylinder(h=h + 1, d=d).move(z=-0.5)).move(z=-h)
+
+
+@kind('insert', BRASS)
+def insert(d, length, bore=None):
+    bore = bore or 0.65 * d
+    return (cylinder(h=length, d=d) - cylinder(h=length + 1, d=bore).move(z=-0.5)).move(z=-length)
+
+
+@kind('washer', STEEL)
+def washer(d, od=None, t=None):
+    od = od or 2.1 * d
+    t = t or 0.18 * d
+    return (cylinder(h=t, d=od) - cylinder(h=t + 1, d=d).move(z=-0.5)).move(z=-t)
+
+
+@kind('magnet', MAGNET)
+def magnet(d, h):
+    return cylinder(h=h, d=d).move(z=-h)
+
+
+@kind('rod', STEEL)
+def rod(d, length):
+    return cylinder(h=length, d=d).move(z=-length)
+
+
+@kind('pad', BLACK)
+def pad(d, t):
+    return cylinder(h=t, d=d)
+
+
+def model(name, spec):
+    if 'kind' not in spec:
+        raise HardwareError(f'hardware "{name}": the config needs kind = one of {", ".join(sorted(KINDS))}')
+    if spec['kind'] not in KINDS:
+        raise HardwareError(f'hardware "{name}": unknown kind {spec["kind"]!r}; use one of {", ".join(sorted(KINDS))}')
+    fn, color = KINDS[spec['kind']]
+    sizes = {k: float(v) for k, v in spec.items() if k not in ('kind', 'color')}
+    try:
+        solid = fn(**sizes)
+    except TypeError as e:
+        raise HardwareError(f'hardware "{name}": {e}') from e
+    return solid, spec.get('color', color)

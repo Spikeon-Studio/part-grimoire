@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+# Installs part-grimoire and all its dependencies, Bambu Studio included.
+#
+#   ./install.sh                 install everything (asks for sudo for the system packages)
+#   ./install.sh --bambu flatpak use the Flathub Bambu Studio, not the Docker image
+#   ./install.sh --bambu skip    do not install Bambu Studio (no print files)
+#   ./install.sh --no-system     do not install system packages
+#   ./install.sh --dev           editable install with the test tools
+#   ./install.sh --uninstall     remove the venv, the command link, and the settings
+set -euo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PREFIX="${PART_GRIMOIRE_HOME:-$HOME/.local/share/part-grimoire}"
+VENV="$PREFIX/venv"
+BIN_DIR="${PART_GRIMOIRE_BIN:-$HOME/.local/bin}"
+SETTINGS_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/part-grimoire"
+BAMBU_IMAGE="ghcr.io/spikeon/bambu-studio-mcp:latest"
+BAMBU_FLATPAK="com.bambulab.BambuStudio"
+
+bambu="auto"
+system=1
+dev=0
+uninstall=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --bambu) bambu="${2:?--bambu needs docker, flatpak, or skip}"; shift 2 ;;
+    --no-system) system=0; shift ;;
+    --dev) dev=1; shift ;;
+    --uninstall) uninstall=1; shift ;;
+    -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+done
+
+say() { printf '\n==> %s\n' "$*"; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+if [[ $uninstall -eq 1 ]]; then
+  say "Removing $VENV, $BIN_DIR/part-grimoire, and $SETTINGS_DIR"
+  rm -rf "$VENV" "$SETTINGS_DIR"
+  rm -f "$BIN_DIR/part-grimoire"
+  echo "System packages, Docker images, and Flatpak apps stay installed. Remove them with your package manager."
+  exit 0
+fi
+
+pkg_manager() {
+  if have apt-get; then echo apt
+  elif have dnf; then echo dnf
+  elif have pacman; then echo pacman
+  elif have zypper; then echo zypper
+  else echo none
+  fi
+}
+
+install_packages() {
+  local pm; pm="$(pkg_manager)"
+  case "$pm" in
+    apt) sudo apt-get update -qq && sudo apt-get install -y "$@" ;;
+    dnf) sudo dnf install -y "$@" ;;
+    pacman) sudo pacman -S --needed --noconfirm "$@" ;;
+    zypper) sudo zypper --non-interactive install "$@" ;;
+    *) echo "No known package manager. Install these packages yourself: $*" >&2; return 1 ;;
+  esac
+}
+
+system_packages() {
+  case "$(pkg_manager)" in
+    apt) echo python3 python3-venv python3-dev git libegl1 libgl1 libglu1-mesa libxrender1 xvfb libcairo2-dev pkg-config ;;
+    dnf) echo python3 python3-devel git mesa-libEGL mesa-libGL mesa-libGLU libXrender xorg-x11-server-Xvfb cairo-devel pkgconf ;;
+    pacman) echo python git libglvnd mesa glu libxrender xorg-server-xvfb cairo pkgconf ;;
+    zypper) echo python3 python3-devel git Mesa-libEGL1 Mesa-libGL1 libGLU1 libXrender1 xvfb-run cairo-devel pkg-config ;;
+  esac
+}
+
+if [[ $system -eq 1 ]]; then
+  say "Installing the system packages: Python, git, OpenGL/EGL libraries, Xvfb, cairo"
+  # shellcheck disable=SC2046
+  install_packages $(system_packages)
+fi
+
+PYTHON="${PYTHON:-python3}"
+"$PYTHON" - <<'EOF' || { echo "part-grimoire needs Python 3.11 or later" >&2; exit 1; }
+import sys
+sys.exit(0 if sys.version_info >= (3, 11) else 1)
+EOF
+
+say "Making the Python environment in $VENV"
+mkdir -p "$PREFIX"
+"$PYTHON" -m venv "$VENV"
+"$VENV/bin/python" -m pip install --quiet --upgrade pip
+extras="text"
+# pycairo (text() in badcad sources) builds from source and needs the cairo headers
+if ! pkg-config --exists cairo 2>/dev/null; then
+  extras=""
+  echo "No cairo headers: text() in sources will not work. Run without --no-system to add them."
+fi
+[[ $dev -eq 1 ]] && extras="${extras:+$extras,}test"
+spec="$REPO${extras:+[$extras]}"
+if [[ $dev -eq 1 ]]; then
+  "$VENV/bin/python" -m pip install --editable "$spec"
+else
+  "$VENV/bin/python" -m pip install "$spec"
+fi
+
+say "Linking the command to $BIN_DIR/part-grimoire"
+mkdir -p "$BIN_DIR"
+ln -sf "$VENV/bin/part-grimoire" "$BIN_DIR/part-grimoire"
+
+install_bambu_docker() {
+  if ! have docker; then
+    say "Installing Docker"
+    case "$(pkg_manager)" in
+      apt) install_packages docker.io ;;
+      dnf) install_packages moby-engine ;;
+      pacman) install_packages docker ;;
+      zypper) install_packages docker ;;
+      *) return 1 ;;
+    esac
+    sudo systemctl enable --now docker
+    sudo usermod -aG docker "$USER"
+    echo "You are now in the docker group. Log out and log in again before you use part-grimoire."
+    DOCKER=(sudo docker)
+  else
+    DOCKER=(docker)
+  fi
+  say "Getting the Bambu Studio image $BAMBU_IMAGE"
+  "${DOCKER[@]}" pull "$BAMBU_IMAGE"
+  write_settings docker
+}
+
+install_bambu_flatpak() {
+  if ! have flatpak; then
+    say "Installing Flatpak"
+    install_packages flatpak
+  fi
+  flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+  say "Installing Bambu Studio from Flathub"
+  flatpak install --user -y --noninteractive flathub "$BAMBU_FLATPAK"
+  write_settings flatpak
+}
+
+write_settings() {
+  mkdir -p "$SETTINGS_DIR"
+  {
+    echo "[bambu]"
+    echo "backend = \"$1\""
+    [[ "$1" == docker ]] && echo "image = \"$BAMBU_IMAGE\""
+  } > "$SETTINGS_DIR/settings.toml"
+  echo "Saved the Bambu Studio backend \"$1\" in $SETTINGS_DIR/settings.toml"
+}
+
+case "$bambu" in
+  docker) install_bambu_docker ;;
+  flatpak) install_bambu_flatpak ;;
+  skip) say "Bambu Studio is not installed. Set [print] enabled = false in each part, or use --no-print." ;;
+  auto)
+    if have docker; then install_bambu_docker
+    elif have flatpak; then install_bambu_flatpak
+    elif [[ $system -eq 1 ]]; then install_bambu_flatpak
+    else say "Install Docker or Flatpak, then run ./install.sh --bambu docker (or flatpak)."
+    fi ;;
+  *) echo "--bambu must be docker, flatpak, or skip" >&2; exit 2 ;;
+esac
+
+say "Checking the installation"
+"$VENV/bin/part-grimoire" doctor || true
+case ":$PATH:" in
+  *":$BIN_DIR:"*) ;;
+  *) echo; echo "Add $BIN_DIR to your PATH to run part-grimoire from any folder." ;;
+esac
+echo
+echo "Next: part-grimoire new my-part && part-grimoire build my-part"

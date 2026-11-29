@@ -1,0 +1,98 @@
+import csv
+import json
+import math
+from dataclasses import asdict, dataclass, field
+
+
+@dataclass
+class Line:
+    name: str
+    kind: str
+    qty: int = 0
+    used_in: list = field(default_factory=list)
+    unit_price: float | None = None
+    pack: int = 1
+    url: str = ''
+    grams: float | None = None
+
+    @property
+    def cost(self):
+        return None if self.unit_price is None else self.qty * self.unit_price
+
+    @property
+    def packs(self):
+        return math.ceil(self.qty / self.pack)
+
+
+@dataclass
+class Bom:
+    lines: list
+
+    @property
+    def total(self):
+        return sum(line.cost for line in self.lines if line.cost is not None)
+
+    @property
+    def unpriced(self):
+        return [line.name for line in self.lines if line.cost is None]
+
+    @property
+    def printed_grams(self):
+        return sum(line.grams * line.qty for line in self.lines if line.grams is not None)
+
+    def rows(self):
+        return [dict(asdict(line), cost=line.cost, packs=line.packs) for line in self.lines]
+
+    def write_json(self, path):
+        path.write_text(json.dumps({'lines': self.rows(), 'total': round(self.total, 2),
+                                    'printed_grams': round(self.printed_grams, 1), 'unpriced': self.unpriced},
+                                   indent=2) + '\n')
+
+    def write_csv(self, path):
+        with path.open('w', newline='') as f:
+            w = csv.writer(f)
+            w.writerow(['name', 'kind', 'qty', 'used_in', 'unit_price', 'cost', 'pack', 'packs', 'grams', 'url'])
+            for line in self.lines:
+                w.writerow([line.name, line.kind, line.qty, ' '.join(line.used_in), _money(line.unit_price),
+                            _money(line.cost), line.pack, line.packs,
+                            '' if line.grams is None else round(line.grams, 1), line.url])
+
+    def markdown(self):
+        out = ['| Item | Type | Qty | Used in | Unit | Cost |', '| --- | --- | --: | --- | --: | --: |']
+        for line in self.lines:
+            name = f'[{line.name}]({line.url})' if line.url else line.name
+            kind = f'printed, {line.grams:.1f} g' if line.grams is not None else line.kind
+            out.append(f'| {name} | {kind} | {line.qty} | {", ".join(line.used_in) or "start"} | '
+                       f'{_dollars(line.unit_price)} | {_dollars(line.cost)} |')
+        out.append(f'| **Total** | | | | | **{_dollars(self.total)}** |')
+        return '\n'.join(out) + '\n'
+
+
+def build(assembly, config):
+    lines = {}
+    for item in assembly.items:
+        if not item.in_bom:
+            continue
+        line = lines.get(item.name)
+        if line is None:
+            line = lines[item.name] = Line(item.name, 'printed' if item.kind == 'piece' else 'hardware')
+            price = config.prices.get(item.name)
+            if price is not None:
+                line.unit_price, line.pack, line.url = price.unit, price.pack, price.url
+            if item.kind == 'piece':
+                line.grams = item.solid.volume() / 1000 * config.density
+                if price is None:
+                    line.unit_price = line.grams / 1000 * config.filament_price_per_kg
+        line.qty += 1
+        step = item.step or 'start'
+        if step not in line.used_in:
+            line.used_in.append(step)
+    return Bom(sorted(lines.values(), key=lambda line: (line.kind != 'printed', line.name)))
+
+
+def _money(value):
+    return '' if value is None else f'{value:.2f}'
+
+
+def _dollars(value):
+    return '—' if value is None else f'${value:.2f}'

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Runs part-grimoire from this checkout without an install, for work on part-grimoire itself.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+python="${PART_GRIMOIRE_PYTHON:-${PART_GRIMOIRE_HOME:-$HOME/.local/share/part-grimoire}/venv/bin/python}"
+[[ -x "$python" ]] || python=python3
+PYTHONPATH="$here/src${PYTHONPATH:+:$PYTHONPATH}" exec "$python" -m partgrimoire "$@"
