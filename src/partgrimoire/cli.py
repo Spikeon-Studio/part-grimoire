@@ -1,83 +1,7 @@
 import argparse
-import importlib
-import shutil
 import sys
-from pathlib import Path
 
 from . import __version__
-
-RUBRIC = '''[chapter]
-name = "{name}"
-title = "{title}"
-version = "1.0"
-description = "Describe the part here."
-incantation = "{name}.py"
-
-[tinctures]
-default = "#8f9296"
-cap = "#3d7ab8"
-
-[reagents."M3x10 screw"]
-kind = "screw"
-d = 3
-length = 10
-price = 6.99
-pack = 100
-
-[rites.screws]
-title = "Attach the cap"
-text = "Put the cap on the base. Install the four screws."
-
-[manifestation]
-printer = "Bambu Lab P1S 0.4 nozzle"
-process = "0.20mm Standard @BBL X1C"
-filament = "Bambu PLA Basic @BBL X1C"
-'''
-
-INCANTATION = '''from badcad import cube, cylinder, square
-
-from partgrimoire import Ritual
-
-HOLES = [(x, y) for x in (-15, 15) for y in (-15, 15)]
-
-
-def rounded(x, y, h, r):
-    return square(x - 2 * r, y - 2 * r, center=True).offset(r, join_type="round").extrude(h)
-
-
-def block():
-    body = rounded(40, 40, 15, 4)
-    return body.fillet(1.5, body.edges(kind="convex"))
-
-
-def base():
-    body = block() & cube(50, 50, 12, center=True).move(z=6)
-    body -= rounded(22, 22, 10, 3).move(z=3)
-    for x, y in HOLES:
-        body -= cylinder(h=12, d=2.6).move(x, y, 2)
-    return body
-
-
-def cap():
-    plate = block() & cube(50, 50, 3, center=True).move(z=13.5)
-    for x, y in HOLES:
-        plate -= cylinder(h=4, d=3.4).move(x, y, 11.5)
-    return plate
-
-
-def talismans():
-    return {"base": base(), "cap": cap()}
-
-
-def ritual(talismans):
-    r = Ritual()
-    r.rite("screws", camera=(-40, 35))
-    r.talisman("base", talismans["base"])
-    r.talisman("cap", talismans["cap"], rite="screws", explode=1.4)
-    for x, y in HOLES:
-        r.reagent("M3x10 screw", at=(x, y, 15), axis=(0, 0, 1), rite="screws", explode=2.4)
-    return r
-'''
 
 
 def build_parser():
@@ -121,6 +45,8 @@ def build_parser():
     lo.add_argument('kind', choices=('machine', 'process', 'filament'))
     lo.add_argument('--printer', help='show only the profiles that fit this printer')
 
+    sub.add_parser('mcp', help='start the MCP server for Claude (stdio)')
+
     return parser
 
 
@@ -128,7 +54,7 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
         return {'cast': cmd_cast, 'divine': cmd_divine, 'scry': cmd_scry, 'inscribe': cmd_inscribe, 'augur': cmd_augur,
-                'lore': cmd_lore}[args.command](args) or 0
+                'lore': cmd_lore, 'mcp': cmd_mcp}[args.command](args) or 0
     except Exception as e:  # noqa: BLE001 - the CLI shows one line, not a traceback, for a known failure
         from .cast import CastError
         from .familiar import FamiliarError
@@ -165,90 +91,53 @@ def cmd_divine(args):
 
 
 def cmd_scry(args):
-    from . import reagents
-    from . import rubric as rubric_mod
-    from .cast import make_ritual, make_talismans, read_incantation
-    rubric = rubric_mod.load(args.chapter)
-    mod = read_incantation(rubric)
-    print(f'{rubric.title} v{rubric.version} ({rubric.engine} engine), incantation {rubric.incantation.name}')
+    from .api import scry
+    seen = scry(args.chapter)
+    print(f'{seen["title"]} v{seen["version"]} ({seen["engine"]} engine), incantation {seen["incantation"]}')
     problems = 0
-    for aspect in rubric.each_aspect():
-        talismans = make_talismans(mod, rubric, aspect)
-        ritual = make_ritual(mod, rubric, talismans, aspect)
-        needed = reagents.gather(ritual, rubric)
-        print(f'\naspect {rubric.aspect_tag(aspect) or "(default)"}')
-        for name, solid in talismans.items():
-            print(f'  talisman {name}: {"exact" if solid.is_exact() else "mesh"}, {solid.volume() / 1000:.1f} cm³')
-        for rite in ritual.rites:
-            count = sum(1 for i in ritual.items if i.rite == rite.key)
-            print(f'  rite {rite.key}: {count} items')
-        print(f'  reagent cost ${needed.total:.2f}')
-        if needed.unpriced:
+    for aspect in seen['aspects']:
+        print(f'\naspect {aspect["tag"] or "(default)"}')
+        for t in aspect['talismans']:
+            print(f'  talisman {t["name"]}: {"exact" if t["exact"] else "mesh"}, {t["volume_cm3"]:.1f} cm³')
+        for rite in aspect['rites']:
+            print(f'  rite {rite["key"]}: {rite["items"]} items')
+        print(f'  reagent cost ${aspect["reagent_cost"]:.2f}')
+        if aspect['unpriced']:
             problems += 1
-            print(f'  no price in [reagents]: {", ".join(needed.unpriced)}')
+            print(f'  no price in [reagents]: {", ".join(aspect["unpriced"])}')
     return 1 if problems else 0
 
 
 def cmd_inscribe(args):
-    folder = Path(args.folder)
-    name = args.name or folder.resolve().name
-    if folder.exists() and any(folder.iterdir()):
-        raise SystemExit(f'{folder} is not empty')
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / 'rubric.toml').write_text(RUBRIC.format(name=name, title=name.replace('-', ' ').title()))
-    (folder / f'{name}.py').write_text(INCANTATION)
-    print(f'inscribed {folder}/rubric.toml and {folder}/{name}.py\nnext: part-grimoire cast {folder}')
+    from .api import InscribeError, inscribe
+    try:
+        rubric, incantation = inscribe(args.folder, args.name)
+    except InscribeError as e:
+        raise SystemExit(str(e)) from None
+    print(f'inscribed {rubric} and {incantation}\nnext: part-grimoire cast {args.folder}')
 
 
 def cmd_augur(args):
-    failed = 0
-
-    def row(ok, what, detail='', required=True):
-        nonlocal failed
-        if not ok and required:
-            failed += 1
-        mark = 'ok  ' if ok else ('FAIL' if required else 'warn')
-        print(f'  [{mark}] {what}{": " + detail if detail else ""}')
-
-    print('part-grimoire', __version__)
-    row(sys.version_info >= (3, 11), 'Python 3.11 or later', sys.version.split()[0])
-    for module, what, required in (('badcad', 'badcad (CSG)', True), ('manifold3d', 'manifold3d (meshes)', True),
-                                   ('OCP', 'OCP (exact solids, STEP)', True), ('scipy', 'scipy (meshes of exact solids)', True),
-                                   ('numpy', 'numpy', True), ('cairo', 'pycairo (text() in incantations)', False),
-                                   ('PIL', 'Pillow (illuminations)', True), ('ezdxf', 'ezdxf (glyphs)', True), ('moderngl', 'moderngl (fast scrying)', False)):
-        try:
-            importlib.import_module(module)
-            row(True, what)
-        except Exception as e:  # noqa: BLE001 - any import failure is a missing dependency
-            row(False, what, str(e).splitlines()[0], required)
-    try:
-        import moderngl
-        ctx = moderngl.create_standalone_context(backend='egl')
-        row(True, 'headless OpenGL (EGL)', ctx.info['GL_RENDERER'])
-        ctx.release()
-    except Exception as e:  # noqa: BLE001
-        row(False, 'headless OpenGL (EGL)', f'{str(e).splitlines()[0]} — scrying uses the slow CPU renderer', False)
-
-    from . import familiar
-    backend = familiar.settings().get('backend') or familiar.detect()
-    row(backend != 'none', 'the familiar (Bambu Studio)', backend if backend != 'none' else 'not found: run ./install.sh')
-    if backend == 'flatpak':
-        row(bool(shutil.which('xvfb-run')), 'xvfb-run (headless Bambu Studio)', '' if shutil.which('xvfb-run') else
-            'install the xvfb package')
-    if backend != 'none':
-        try:
-            presets = familiar.Familiar(backend).profiles()
-            row(True, 'the lore of the familiar (Bambu Studio profiles)', f'{len(presets.names("machine"))} printers')
-        except familiar.FamiliarError as e:
-            row(False, 'the lore of the familiar (Bambu Studio profiles)', str(e))
-    print('the signs are good: all required dependencies are installed' if not failed
-          else f'{failed} required dependencies are missing')
-    return 1 if failed else 0
+    from .api import augur
+    signs = augur()
+    print('part-grimoire', signs['version'])
+    for row in signs['rows']:
+        mark = 'ok  ' if row['ok'] else ('FAIL' if row['required'] else 'warn')
+        print(f'  [{mark}] {row["what"]}{": " + row["detail"] if row["detail"] else ""}')
+    print('the signs are good: all required dependencies are installed' if not signs['failed']
+          else f'{signs["failed"]} required dependencies are missing')
+    return 1 if signs['failed'] else 0
 
 
 def cmd_lore(args):
-    from . import familiar
-    presets = familiar.Familiar().profiles()
-    for name in presets.names(args.kind):
-        if args.printer is None or args.kind == 'machine' or presets.compatible(args.kind, name, args.printer):
-            print(name)
+    from .api import lore
+    for name in lore(args.kind, args.printer):
+        print(name)
+
+
+def cmd_mcp(args):
+    try:
+        from .mcp import serve
+    except ImportError as e:
+        raise SystemExit(f'the MCP server needs the mcp extra: pip install "part-grimoire[mcp]" ({e})') from None
+    serve()

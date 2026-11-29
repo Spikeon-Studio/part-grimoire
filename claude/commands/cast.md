@@ -1,14 +1,14 @@
 ---
 description: Scry and cast a part-grimoire chapter, then show the sigil, the unveiling, the cost, and the warnings.
 argument-hint: "[chapter] [cast options]"
-allowed-tools: Bash(part-grimoire scry:*), Bash(part-grimoire cast:*), Read
+allowed-tools: Bash(part-grimoire scry:*), Bash(part-grimoire cast:*), Read, mcp__plugin_part-grimoire_part-grimoire__scry, mcp__plugin_part-grimoire_part-grimoire__cast, mcp__plugin_part-grimoire_part-grimoire__read_page, mcp__plugin_part-grimoire_part-grimoire__view
 ---
 
 Cast the part-grimoire chapter for these arguments: `$ARGUMENTS`
 
 The first argument is the chapter folder. If there is no argument, use the current folder. Give the other arguments to `part-grimoire cast` unchanged (for example `--force`, `--aspect AXIS=VALUE`, or `--no-manifest`).
 
-Use the `grimoire` skill for the terms and the page layout.
+Use the `grimoire` skill for the terms and the page layout. If the part-grimoire MCP tools are there, use the `scry`, `cast`, `read_page`, and `view` tools in place of the shell commands and the file reader.
 
 1. Run `part-grimoire scry <chapter>`. If it fails, show the `ERROR:` line, give the fix from the troubleshooting reference of the skill, and stop. If a reagent has no price, tell the user and continue.
 2. Run `part-grimoire cast <chapter> <other arguments>`. Find each page on a line `page: <path>`. If the cast says that the spell is already cast, the inputs did not change. Tell the user that `--force` casts again.

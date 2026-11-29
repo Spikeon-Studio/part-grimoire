@@ -1,6 +1,6 @@
 # Plan: a Claude integration for part-grimoire
 
-Status: research only. This plan builds nothing yet.
+Status: phase 1 is in `claude/`, and phase 2 is in `src/partgrimoire/mcp.py`. Phase 3 is not started.
 
 ## The recommendation
 
@@ -59,12 +59,12 @@ How it uses the Python API:
 | --- | --- |
 | `cast` | `partgrimoire.cast.cast(path, out, force, renderer, allow_mesh, aspect_filter, manifest, auto, log=...)`. The `log` argument collects the progress lines and sends them as MCP progress or log messages. |
 | `divine` | `partgrimoire.cast.divine(path, use_jev, everything, aspect_filter, renderer, log=...)`. It returns the path of `visions.toml`. |
-| `scry` | The body of `cmd_scry` in `cli.py`. Move it to a function that returns data, for example `partgrimoire.cast.scry(path)`. Then the CLI prints that data. |
-| `augur` | The body of `cmd_augur`. Move it to a function that returns rows `(ok, what, detail, required)`. |
-| `lore` | `familiar.Familiar().profiles().names(kind)` and `compatible(...)`. |
-| `inscribe` | The body of `cmd_inscribe`. Move it to a function. |
+| `scry` | `partgrimoire.api.scry(path)`: the old body of `cmd_scry`, which now returns data. The CLI prints that data. |
+| `augur` | `partgrimoire.api.augur()`: it returns rows `{ok, what, detail, required}`. |
+| `lore` | `partgrimoire.api.lore(kind, printer)`. |
+| `inscribe` | `partgrimoire.api.inscribe(folder, name)`. |
 
-A cast is slow: it renders pictures and can start Bambu Studio. Run it in a worker thread so that the server stays responsive. Use the seal: a second `cast` with no change returns at once.
+A cast is slow: it renders pictures and can start Bambu Studio. The SDK runs each tool in a worker thread, so the server stays responsive. Use the seal: a second `cast` with no change returns at once.
 
 Limits:
 
@@ -155,7 +155,13 @@ All tools take paths on the local computer. The names start with the server name
 | `augur` | none | The dependency rows and the result. |
 | `lore` | `kind`, `printer?` | The names of the Bambu Studio profiles. |
 
-Resources: `grimoire://docs/<topic>` for the same reference text as the skill. Claude Desktop users get the rules this way.
+The server has no resources. The wheel does not include `docs/`. In place of resources, the server gives a short text in its `instructions`: the steps and the terms. Claude Desktop users get the rules this way.
+
+Notes from the build:
+
+- The server uses the `mcp` SDK 2.x (`MCPServer`). The SDK 2.x sends other output on stdout to stderr while it serves. Thus a `print` or a subprocess can not break the protocol.
+- The SDK hides the text of an unexpected error. The server sends the error text, because Claude needs it to fix a rubric or an incantation.
+- `cast` returns a summary of each page, the last 40 log lines, and a sigil of 384 px.
 
 The tool list follows the CLI one to one, and adds `read_page` and `view`. Thus the CLI, the Python API, and the MCP server use the same words.
 

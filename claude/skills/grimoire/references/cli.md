@@ -87,3 +87,11 @@ part-grimoire lore [-h] [--printer PRINTER] {machine,process,filament}
 | --- | --- |
 | `kind` (`machine` \| `process` \| `filament`) |  |
 | `--printer` | show only the profiles that fit this printer |
+
+## part-grimoire mcp
+
+Start the mcp server for claude (stdio).
+
+```text
+part-grimoire mcp [-h]
+```

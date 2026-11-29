@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "part-grimoire": {
+      "command": "part-grimoire",
+      "args": ["mcp"]
+    }
+  }
+}

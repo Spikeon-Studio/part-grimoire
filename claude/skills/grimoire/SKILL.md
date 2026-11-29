@@ -9,6 +9,23 @@ part-grimoire is a command (`part-grimoire`) that casts a chapter into a page. A
 
 Use the grimoire terms of the user. [references/glossary.md](references/glossary.md) gives the plain meaning of each term. For example, a talisman is a printed piece and a reagent is a hardware item. A rite is an assembly step, and the familiar is Bambu Studio.
 
+## The MCP tools
+
+The plugin starts the part-grimoire MCP server (`part-grimoire mcp`). If its tools are there, use them in place of the shell commands. They return JSON and small pictures:
+
+| Tool | Does the same as |
+| --- | --- |
+| `augur` | `part-grimoire augur` |
+| `inscribe` | `part-grimoire inscribe` |
+| `scry` | `part-grimoire scry` |
+| `cast` | `part-grimoire cast`. It also returns a summary of each page and a small sigil. |
+| `divine` | `part-grimoire divine` |
+| `lore` | `part-grimoire lore` |
+| `read_page` | Reads `colophon.json`, `reagents.json`, `README.md`, and the file list of a page. |
+| `view` | Returns one picture of a page: `sigil`, `unveiling`, `talisman:<name>`, or `rite:<key>`. |
+
+If the tools are not there, the MCP server did not start. The usual cause is an install without the `mcp` extra. Use the shell commands. If the user wants the tools, tell them to install `part-grimoire[mcp]`.
+
 ## The steps
 
 Do the steps in this sequence. Each command reads the chapter in the current folder if you do not give a chapter.
