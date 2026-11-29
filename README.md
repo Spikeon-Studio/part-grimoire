@@ -148,6 +148,34 @@ The full example is in [`examples/cable-clip`](https://github.com/Spikeon-Studio
 
 Each picture can store its own camera (`camera`, `zoom`, `center`) in the rubric. `part-grimoire divine` finds cameras that show the items best, and stores them in `visions.toml`. With `--jev`, the Jev decision model finds from the best cameras. Jev is optional, and a stored camera always wins. See [Scrying and cameras](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/scrying.md).
 
+## Claude Code plugin
+
+The `part-grimoire` plugin lets Claude Code inscribe, scry, cast, and read a chapter, and show you its pictures. Install part-grimoire first. Then type this line in Claude Code:
+
+```text
+/plugin install part-grimoire --marketplace Spikeon-Studio/part-grimoire
+```
+
+Type `y` to add the marketplace, then select a scope. On Claude Code before 2.1.275, use two lines:
+
+```text
+/plugin marketplace add Spikeon-Studio/part-grimoire
+```
+
+```text
+/plugin install part-grimoire@spikeon-studio
+```
+
+The plugin has:
+
+| Part | Use |
+| --- | --- |
+| The `grimoire` skill | Claude uses it when you talk about a chapter, a rubric, an incantation, or a cast. It knows the commands, the page layout, and the grimoire terms. |
+| `/part-grimoire:cast [chapter] [options]` | Scry and cast the chapter. Then show the sigil, the unveiling, the reagent cost, the print time, and the warnings. |
+| `/part-grimoire:show [page] [picture]` | Show a picture of a page: `sigil`, `unveiling`, `talisman:<name>`, or `rite:<key>`. |
+
+The plugin is in [`claude/`](https://github.com/Spikeon-Studio/part-grimoire/tree/main/claude). Its references are copies of `docs/`. After a change in `docs/`, run `python claude/sync_references.py`.
+
 ## Documentation
 
 | Page | Contents |
