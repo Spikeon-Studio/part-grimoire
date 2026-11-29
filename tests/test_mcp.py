@@ -1,10 +1,10 @@
 import json
 
-import anyio
 import pytest
 
 pytest.importorskip('mcp')
 
+import anyio  # noqa: E402 - anyio comes with the mcp extra
 from mcp import Client  # noqa: E402
 
 from partgrimoire import cli  # noqa: E402
