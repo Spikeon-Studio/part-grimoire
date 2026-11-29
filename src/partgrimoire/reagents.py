@@ -25,7 +25,7 @@ class Line:
 
 
 @dataclass
-class Bom:
+class ReagentList:
     lines: list
 
     @property
@@ -37,7 +37,7 @@ class Bom:
         return [line.name for line in self.lines if line.cost is None]
 
     @property
-    def printed_grams(self):
+    def talisman_grams(self):
         return sum(line.grams * line.qty for line in self.lines if line.grams is not None)
 
     def rows(self):
@@ -45,7 +45,7 @@ class Bom:
 
     def write_json(self, path):
         path.write_text(json.dumps({'lines': self.rows(), 'total': round(self.total, 2),
-                                    'printed_grams': round(self.printed_grams, 1), 'unpriced': self.unpriced},
+                                    'talisman_grams': round(self.talisman_grams, 1), 'unpriced': self.unpriced},
                                    indent=2) + '\n')
 
     def write_csv(self, path):
@@ -61,33 +61,33 @@ class Bom:
         out = ['| Item | Type | Qty | Used in | Unit | Cost |', '| --- | --- | --: | --- | --: | --: |']
         for line in self.lines:
             name = f'[{line.name}]({line.url})' if line.url else line.name
-            kind = f'printed, {line.grams:.1f} g' if line.grams is not None else line.kind
+            kind = f'talisman, {line.grams:.1f} g' if line.grams is not None else line.kind
             out.append(f'| {name} | {kind} | {line.qty} | {", ".join(line.used_in) or "start"} | '
                        f'{_dollars(line.unit_price)} | {_dollars(line.cost)} |')
         out.append(f'| **Total** | | | | | **{_dollars(self.total)}** |')
         return '\n'.join(out) + '\n'
 
 
-def build(assembly, config):
+def gather(ritual, rubric):
     lines = {}
-    for item in assembly.items:
-        if not item.in_bom:
+    for item in ritual.items:
+        if not item.in_reagent_list:
             continue
         line = lines.get(item.name)
         if line is None:
-            line = lines[item.name] = Line(item.name, 'printed' if item.kind == 'piece' else 'hardware')
-            price = config.prices.get(item.name)
+            line = lines[item.name] = Line(item.name, item.kind)
+            price = rubric.prices.get(item.name)
             if price is not None:
                 line.unit_price, line.pack, line.url = price.unit, price.pack, price.url
-            if item.kind == 'piece':
-                line.grams = item.solid.volume() / 1000 * config.density
+            if item.kind == 'talisman':
+                line.grams = item.solid.volume() / 1000 * rubric.density
                 if price is None:
-                    line.unit_price = line.grams / 1000 * config.filament_price_per_kg
+                    line.unit_price = line.grams / 1000 * rubric.filament_price_per_kg
         line.qty += 1
-        step = item.step or 'start'
-        if step not in line.used_in:
-            line.used_in.append(step)
-    return Bom(sorted(lines.values(), key=lambda line: (line.kind != 'printed', line.name)))
+        rite = item.rite or 'start'
+        if rite not in line.used_in:
+            line.used_in.append(rite)
+    return ReagentList(sorted(lines.values(), key=lambda line: (line.kind != 'talisman', line.name)))
 
 
 def _money(value):

@@ -23,11 +23,11 @@ def test_screw_seat_is_under_the_head():
 
 
 def test_color_override():
-    assert hw.model('x', {'kind': 'pad', 'd': 5, 't': 1, 'color': '#000000'})[1] == '#000000'
+    assert hw.model('x', {'kind': 'pad', 'd': 5, 't': 1, 'tincture': '#000000'})[1] == '#000000'
 
 
 @pytest.mark.parametrize('spec, message', [({}, 'needs kind'), ({'kind': 'rivet'}, 'unknown kind'),
                                            ({'kind': 'magnet', 'd': 3}, 'magnet')])
 def test_bad_specs(spec, message):
-    with pytest.raises(hw.HardwareError, match=message):
+    with pytest.raises(hw.ReagentError, match=message):
         hw.model('x', spec)

@@ -1,44 +1,42 @@
-[part]
+[chapter]
 name = "test-box"
 title = "Test Box"
 version = "0.3"
-description = "A fixture part for the tests."
-source = "box.py"
+description = "A fixture chapter for the tests."
+incantation = "box.py"
 
-[variants]
+[aspects]
 size = [10, 20]
 
-[colors]
+[tinctures]
 lid = "#336699"
 
-[hardware."M2 screw"]
+[reagents."M2 screw"]
 kind = "screw"
 d = 2
 length = 6
-
-[hardware."washer A"]
-kind = "washer"
-d = 2
-
-[bom."M2 screw"]
 price = 5.0
 pack = 50
 
-[bom.lid]
+[reagents."washer A"]
+kind = "washer"
+d = 2
+
+[reagents.lid]
 price = 1.25
 
-[steps.lid]
+[rites.lid]
 title = "Close the box"
 text = "Put the lid on."
 
-[material]
+[materia]
 density = 1.0
 price_per_kg = 10.0
 
-[views]
+[scrying]
 size = 160
-thumb_size = 96
+sigil_size = 96
 explode = 5
 
-[print]
+[manifestation]
 enabled = false

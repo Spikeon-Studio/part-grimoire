@@ -1,6 +1,6 @@
 from badcad import cylinder
 
-from partgrimoire import Assembly
+from partgrimoire import Ritual
 from profiles import BASE_H, WALL, channel, rounded_block
 
 LENGTH = 14.0
@@ -24,17 +24,17 @@ def latch(cable):
     return body
 
 
-def pieces(cable):
+def talismans(cable):
     return {"base": base(), "latch": latch(cable)}
 
 
-def assembly(pieces, cable):
+def ritual(talismans, cable):
     top = BASE_H + cable + 2 * WALL
-    a = Assembly()
-    a.step("magnet", camera=(-35, -30))
-    a.step("latch")
-    a.piece("base", pieces["base"])
-    a.hardware("6x3 magnet", at=(0, 0, 0), axis=(0, 0, -1), step="magnet", explode=2.5)
-    a.piece("latch", pieces["latch"], step="latch", explode=0.8)
-    a.hardware("M3x12 screw", at=(SCREW_X, 0, top), axis=(0, 0, 1), step="latch", explode=2.0)
-    return a
+    r = Ritual()
+    r.rite("magnet", camera=(-35, -30))
+    r.rite("latch")
+    r.talisman("base", talismans["base"])
+    r.reagent("6x3 magnet", at=(0, 0, 0), axis=(0, 0, -1), rite="magnet", explode=2.5)
+    r.talisman("latch", talismans["latch"], rite="latch", explode=0.8)
+    r.reagent("M3x12 screw", at=(SCREW_X, 0, top), axis=(0, 0, 1), rite="latch", explode=2.0)
+    return r

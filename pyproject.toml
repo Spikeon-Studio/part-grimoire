@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "part-grimoire"
-version = "0.1.0"
-description = "Build a 3D-printable part from a config file and Python sources: STL, STEP, assemblies, pictures, exploded views, BOM, and documentation."
+version = "0.2.0"
+description = "A grimoire for 3D-printable parts: cast a chapter (a rubric and an incantation) into a page of STL, STEP, sigils, exploded rites, Bambu Studio print files, reagents, and docs."
 requires-python = ">=3.11"
 dependencies = [
     "badcad @ git+https://github.com/spikeon/badcad@a2252c922d437ca6fcdd8a932f459978cab8fa61",

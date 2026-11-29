@@ -34,7 +34,7 @@ def stl(solid, path):
 
 
 def threemf(objects, path):
-    save_3mf(str(path), [(o.label, o.solid, o.color) for o in objects])
+    save_3mf(str(path), [(o.label, o.solid, o.tincture) for o in objects])
     return Path(path)
 
 
@@ -72,7 +72,7 @@ def assembly_step(objects, path, name):
     for o in objects:
         label = shapes.AddShape(o.solid.occ, False)
         TDataStd_Name.Set_s(label, TCollection_ExtendedString(o.label))
-        r, g, b = (int(o.color.lstrip('#')[i:i + 2], 16) / 255 for i in (0, 2, 4))
+        r, g, b = (int(o.tincture.lstrip('#')[i:i + 2], 16) / 255 for i in (0, 2, 4))
         colours.SetColor(label, Quantity_Color(r, g, b, Quantity_TypeOfColor.Quantity_TOC_sRGB),
                          XCAFDoc_ColorType.XCAFDoc_ColorSurf)
         comp = shapes.AddComponent(top, label, TopLoc_Location())

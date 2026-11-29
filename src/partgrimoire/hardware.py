@@ -10,7 +10,7 @@ BLACK = '#3a3d42'
 KINDS = {}
 
 
-class HardwareError(ValueError):
+class ReagentError(ValueError):
     pass
 
 
@@ -79,13 +79,13 @@ def pad(d, t):
 
 def model(name, spec):
     if 'kind' not in spec:
-        raise HardwareError(f'hardware "{name}": the config needs kind = one of {", ".join(sorted(KINDS))}')
+        raise ReagentError(f'reagent "{name}": the rubric needs kind = one of {", ".join(sorted(KINDS))}')
     if spec['kind'] not in KINDS:
-        raise HardwareError(f'hardware "{name}": unknown kind {spec["kind"]!r}; use one of {", ".join(sorted(KINDS))}')
+        raise ReagentError(f'reagent "{name}": unknown kind {spec["kind"]!r}; use one of {", ".join(sorted(KINDS))}')
     fn, color = KINDS[spec['kind']]
-    sizes = {k: float(v) for k, v in spec.items() if k not in ('kind', 'color')}
+    sizes = {k: float(v) for k, v in spec.items() if k not in ('kind', 'tincture')}
     try:
         solid = fn(**sizes)
     except TypeError as e:
-        raise HardwareError(f'hardware "{name}": {e}') from e
-    return solid, spec.get('color', color)
+        raise ReagentError(f'reagent "{name}": {e}') from e
+    return solid, spec.get('tincture', color)

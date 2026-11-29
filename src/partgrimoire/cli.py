@@ -6,39 +6,37 @@ from pathlib import Path
 
 from . import __version__
 
-SCAFFOLD_TOML = '''[part]
+RUBRIC = '''[chapter]
 name = "{name}"
 title = "{title}"
 version = "1.0"
 description = "Describe the part here."
-source = "{name}.py"
+incantation = "{name}.py"
 
-[colors]
+[tinctures]
 default = "#8f9296"
 cap = "#3d7ab8"
 
-[hardware."M3x10 screw"]
+[reagents."M3x10 screw"]
 kind = "screw"
 d = 3
 length = 10
-
-[bom."M3x10 screw"]
 price = 6.99
 pack = 100
 
-[steps.screws]
+[rites.screws]
 title = "Attach the cap"
 text = "Put the cap on the base. Install the four screws."
 
-[print]
+[manifestation]
 printer = "Bambu Lab P1S 0.4 nozzle"
 process = "0.20mm Standard @BBL X1C"
 filament = "Bambu PLA Basic @BBL X1C"
 '''
 
-SCAFFOLD_PY = '''from badcad import cube, cylinder
+INCANTATION = '''from badcad import cube, cylinder
 
-from partgrimoire import Assembly
+from partgrimoire import Ritual
 
 HOLES = [(x, y) for x in (-15, 15) for y in (-15, 15)]
 
@@ -57,116 +55,118 @@ def cap():
     return plate
 
 
-def pieces():
+def talismans():
     return {"base": base(), "cap": cap()}
 
 
-def assembly(pieces):
-    a = Assembly()
-    a.step("screws", camera=(-40, 35))
-    a.piece("base", pieces["base"])
-    a.piece("cap", pieces["cap"], step="screws", explode=0.6)
+def ritual(talismans):
+    r = Ritual()
+    r.rite("screws", camera=(-40, 35))
+    r.talisman("base", talismans["base"])
+    r.talisman("cap", talismans["cap"], rite="screws", explode=0.6)
     for x, y in HOLES:
-        a.hardware("M3x10 screw", at=(x, y, 15), axis=(0, 0, 1), step="screws", explode=1.8)
-    return a
+        r.reagent("M3x10 screw", at=(x, y, 15), axis=(0, 0, 1), rite="screws", explode=1.8)
+    return r
 '''
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog='part-grimoire', description='Build a printable part from a config file and '
-                                     'Python sources into a folder of STL, STEP, pictures, BOM, and documentation.')
+    parser = argparse.ArgumentParser(
+        prog='part-grimoire',
+        description='Cast a chapter (a rubric and an incantation) into a page of STL, STEP, illuminations, '
+                    'reagents, and documentation.')
     parser.add_argument('--version', action='version', version=f'part-grimoire {__version__}')
     sub = parser.add_subparsers(dest='command', required=True)
 
-    b = sub.add_parser('build', help='build all the files of a part')
-    b.add_argument('project', nargs='?', default='.', help='the project folder or its part.toml / part.json')
-    b.add_argument('-o', '--out', help='the output folder (default: <project>/build)')
-    b.add_argument('-f', '--force', action='store_true', help='build again, also if the inputs did not change')
-    b.add_argument('--variant', action='append', default=[], metavar='AXIS=VALUE', help='build only these variants')
-    b.add_argument('--renderer', choices=('auto', 'gl', 'soft'), default='auto',
+    c = sub.add_parser('cast', help='cast the spell: make all the files of each aspect of a chapter')
+    c.add_argument('chapter', nargs='?', default='.', help='the chapter folder, or its rubric.toml / rubric.json')
+    c.add_argument('-o', '--out', help='the folder for the pages (default: <chapter>/pages)')
+    c.add_argument('-f', '--force', action='store_true', help='cast again, also if the seal did not change')
+    c.add_argument('--aspect', action='append', default=[], metavar='AXIS=VALUE', help='cast only these aspects')
+    c.add_argument('--renderer', choices=('auto', 'gl', 'soft'), default='auto',
                    help='gl: headless OpenGL; soft: CPU only (slow); auto: gl, else soft')
-    b.add_argument('--allow-mesh', action='store_true', help='skip STEP for solids that are not exact, with a warning')
-    b.add_argument('--no-print', action='store_true', help='do not make the Bambu Studio print files')
+    c.add_argument('--allow-mesh', action='store_true', help='skip STEP for solids that are not exact, with a warning')
+    c.add_argument('--no-manifest', action='store_true', help='do not call the familiar (no Bambu Studio files)')
 
-    c = sub.add_parser('check', help='load the config and the source, and show the pieces, steps, and BOM')
-    c.add_argument('project', nargs='?', default='.')
+    s = sub.add_parser('scry', help='read the chapter and show the talismans, rites, and reagent cost; write nothing')
+    s.add_argument('chapter', nargs='?', default='.')
 
-    n = sub.add_parser('new', help='make a new project folder with an example part')
-    n.add_argument('folder')
-    n.add_argument('--name', help='the part name (default: the folder name)')
+    i = sub.add_parser('inscribe', help='inscribe a new chapter with an example part')
+    i.add_argument('folder')
+    i.add_argument('--name', help='the part name (default: the folder name)')
 
-    sub.add_parser('doctor', help='check that all the dependencies are installed')
+    sub.add_parser('augur', help='read the signs: check that all the dependencies are installed')
 
-    pr = sub.add_parser('profiles', help='list the Bambu Studio profiles')
-    pr.add_argument('kind', choices=('machine', 'process', 'filament'))
-    pr.add_argument('--printer', help='show only the profiles that fit this printer')
+    lo = sub.add_parser('lore', help='list the Bambu Studio profiles that the familiar knows')
+    lo.add_argument('kind', choices=('machine', 'process', 'filament'))
+    lo.add_argument('--printer', help='show only the profiles that fit this printer')
 
     args = parser.parse_args(argv)
     try:
-        return {'build': cmd_build, 'check': cmd_check, 'new': cmd_new, 'doctor': cmd_doctor,
-                'profiles': cmd_profiles}[args.command](args) or 0
+        return {'cast': cmd_cast, 'scry': cmd_scry, 'inscribe': cmd_inscribe, 'augur': cmd_augur,
+                'lore': cmd_lore}[args.command](args) or 0
     except Exception as e:  # noqa: BLE001 - the CLI shows one line, not a traceback, for a known failure
-        from .assembly import AssemblyError
-        from .bambu import BambuError
-        from .build import BuildError
-        from .config import ConfigError
-        from .hardware import HardwareError
-        if isinstance(e, (AssemblyError, BambuError, BuildError, ConfigError, HardwareError)):
+        from .cast import CastError
+        from .familiar import FamiliarError
+        from .hardware import ReagentError
+        from .ritual import RitualError
+        from .rubric import RubricError
+        if isinstance(e, (CastError, FamiliarError, ReagentError, RitualError, RubricError)):
             print(f'\nERROR: {e}', file=sys.stderr)
             sys.exit(1)
         raise
 
 
-def cmd_build(args):
-    from .build import build
-    variant = {}
-    for item in args.variant:
+def cmd_cast(args):
+    from .cast import cast, spell_path
+    aspect = {}
+    for item in args.aspect:
         if '=' not in item:
-            raise SystemExit(f'--variant {item!r}: use AXIS=VALUE')
+            raise SystemExit(f'--aspect {item!r}: use AXIS=VALUE')
         axis, value = item.split('=', 1)
-        variant[axis] = value
-    for dest in build(args.project, args.out, args.force, args.renderer, args.allow_mesh, variant,
-                      printing=not args.no_print):
-        print(f'done: {dest}')
+        aspect[axis] = value
+    for dest in cast(args.chapter, args.out, args.force, args.renderer, args.allow_mesh, aspect,
+                     manifest=not args.no_manifest):
+        print(f'page: {dest}\nspell: {spell_path(dest)}')
 
 
-def cmd_check(args):
-    from . import bom as bom_mod
-    from . import config as cfg
-    from .build import load_source, make_assembly, make_pieces
-    config = cfg.load(args.project)
-    mod = load_source(config)
-    print(f'{config.title} v{config.version} ({config.engine} engine), source {config.source.name}')
+def cmd_scry(args):
+    from . import reagents
+    from . import rubric as rubric_mod
+    from .cast import make_ritual, make_talismans, read_incantation
+    rubric = rubric_mod.load(args.chapter)
+    mod = read_incantation(rubric)
+    print(f'{rubric.title} v{rubric.version} ({rubric.engine} engine), incantation {rubric.incantation.name}')
     problems = 0
-    for variant in config.variants():
-        pieces = make_pieces(mod, config, variant)
-        assembly = make_assembly(mod, config, pieces, variant)
-        bom = bom_mod.build(assembly, config)
-        print(f'\nvariant {config.variant_tag(variant) or "(default)"}')
-        for name, solid in pieces.items():
-            print(f'  piece {name}: {"exact" if solid.is_exact() else "mesh"}, {solid.volume() / 1000:.1f} cm³')
-        for step in assembly.steps:
-            count = sum(1 for i in assembly.items if i.step == step.key)
-            print(f'  step {step.key}: {count} items')
-        print(f'  BOM total ${bom.total:.2f}')
-        if bom.unpriced:
+    for aspect in rubric.each_aspect():
+        talismans = make_talismans(mod, rubric, aspect)
+        ritual = make_ritual(mod, rubric, talismans, aspect)
+        needed = reagents.gather(ritual, rubric)
+        print(f'\naspect {rubric.aspect_tag(aspect) or "(default)"}')
+        for name, solid in talismans.items():
+            print(f'  talisman {name}: {"exact" if solid.is_exact() else "mesh"}, {solid.volume() / 1000:.1f} cm³')
+        for rite in ritual.rites:
+            count = sum(1 for i in ritual.items if i.rite == rite.key)
+            print(f'  rite {rite.key}: {count} items')
+        print(f'  reagent cost ${needed.total:.2f}')
+        if needed.unpriced:
             problems += 1
-            print(f'  no price in [bom]: {", ".join(bom.unpriced)}')
+            print(f'  no price in [reagents]: {", ".join(needed.unpriced)}')
     return 1 if problems else 0
 
 
-def cmd_new(args):
+def cmd_inscribe(args):
     folder = Path(args.folder)
     name = args.name or folder.resolve().name
     if folder.exists() and any(folder.iterdir()):
         raise SystemExit(f'{folder} is not empty')
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / 'part.toml').write_text(SCAFFOLD_TOML.format(name=name, title=name.replace('-', ' ').title()))
-    (folder / f'{name}.py').write_text(SCAFFOLD_PY)
-    print(f'made {folder}/part.toml and {folder}/{name}.py\nnext: part-grimoire build {folder}')
+    (folder / 'rubric.toml').write_text(RUBRIC.format(name=name, title=name.replace('-', ' ').title()))
+    (folder / f'{name}.py').write_text(INCANTATION)
+    print(f'inscribed {folder}/rubric.toml and {folder}/{name}.py\nnext: part-grimoire cast {folder}')
 
 
-def cmd_doctor(args):
+def cmd_augur(args):
     failed = 0
 
     def row(ok, what, detail='', required=True):
@@ -180,8 +180,8 @@ def cmd_doctor(args):
     row(sys.version_info >= (3, 11), 'Python 3.11 or later', sys.version.split()[0])
     for module, what, required in (('badcad', 'badcad (CSG)', True), ('manifold3d', 'manifold3d (meshes)', True),
                                    ('OCP', 'OCP (exact solids, STEP)', True), ('scipy', 'scipy (meshes of exact solids)', True),
-                                   ('numpy', 'numpy', True), ('cairo', 'pycairo (text() in sources)', False),
-                                   ('PIL', 'Pillow (images)', True), ('moderngl', 'moderngl (fast pictures)', False)):
+                                   ('numpy', 'numpy', True), ('cairo', 'pycairo (text() in incantations)', False),
+                                   ('PIL', 'Pillow (illuminations)', True), ('moderngl', 'moderngl (fast scrying)', False)):
         try:
             importlib.import_module(module)
             row(True, what)
@@ -193,27 +193,28 @@ def cmd_doctor(args):
         row(True, 'headless OpenGL (EGL)', ctx.info['GL_RENDERER'])
         ctx.release()
     except Exception as e:  # noqa: BLE001
-        row(False, 'headless OpenGL (EGL)', f'{str(e).splitlines()[0]} — pictures use the slow CPU renderer', False)
+        row(False, 'headless OpenGL (EGL)', f'{str(e).splitlines()[0]} — scrying uses the slow CPU renderer', False)
 
-    from . import bambu
-    backend = bambu.settings().get('backend') or bambu.detect()
-    row(backend != 'none', 'Bambu Studio', backend if backend != 'none' else 'not found: run ./install.sh')
+    from . import familiar
+    backend = familiar.settings().get('backend') or familiar.detect()
+    row(backend != 'none', 'the familiar (Bambu Studio)', backend if backend != 'none' else 'not found: run ./install.sh')
     if backend == 'flatpak':
         row(bool(shutil.which('xvfb-run')), 'xvfb-run (headless Bambu Studio)', '' if shutil.which('xvfb-run') else
             'install the xvfb package')
     if backend != 'none':
         try:
-            presets = bambu.Slicer(backend).profiles()
-            row(True, 'Bambu Studio profiles', f'{len(presets.names("machine"))} printers')
-        except bambu.BambuError as e:
-            row(False, 'Bambu Studio profiles', str(e))
-    print('all required dependencies are installed' if not failed else f'{failed} required dependencies are missing')
+            presets = familiar.Familiar(backend).profiles()
+            row(True, 'the lore of the familiar (Bambu Studio profiles)', f'{len(presets.names("machine"))} printers')
+        except familiar.FamiliarError as e:
+            row(False, 'the lore of the familiar (Bambu Studio profiles)', str(e))
+    print('the signs are good: all required dependencies are installed' if not failed
+          else f'{failed} required dependencies are missing')
     return 1 if failed else 0
 
 
-def cmd_profiles(args):
-    from . import bambu
-    presets = bambu.Slicer().profiles()
+def cmd_lore(args):
+    from . import familiar
+    presets = familiar.Familiar().profiles()
     for name in presets.names(args.kind):
         if args.printer is None or args.kind == 'machine' or presets.compatible(args.kind, name, args.printer):
             print(name)

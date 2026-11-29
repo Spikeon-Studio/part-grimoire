@@ -85,7 +85,7 @@ def triangles(objects):
         keep = length[:, 0] > 1e-12
         pos.append(tri[keep])
         nrm.append(n[keep] / length[keep])
-        col.append(np.tile(hex_rgb(obj.color), (keep.sum(), 1)))
+        col.append(np.tile(hex_rgb(obj.tincture), (keep.sum(), 1)))
         oid.append(np.full(keep.sum(), k, float))
     if not pos:
         raise RenderError('the scene has no geometry')
@@ -250,6 +250,6 @@ def _draw_lines(img, lines, view):
             k += 1
 
 
-def SceneOfOne(name, solid, color, camera):
-    from .assembly import Scene, SceneObject
-    return Scene(name, name, camera, [SceneObject(name, solid, color)], [])
+def one(name, solid, tincture, camera):
+    from .ritual import Scene, SceneObject
+    return Scene(name, name, camera, [SceneObject(name, solid, tincture)], [])

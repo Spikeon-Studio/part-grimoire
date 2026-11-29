@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Installs part-grimoire and all its dependencies, Bambu Studio included.
+# Consecrates part-grimoire: installs it and all its dependencies, the familiar (Bambu Studio) included.
 #
 #   ./install.sh                 install everything (asks for sudo for the system packages)
-#   ./install.sh --bambu flatpak use the Flathub Bambu Studio, not the Docker image
-#   ./install.sh --bambu skip    do not install Bambu Studio (no print files)
+#   ./install.sh --familiar flatpak   use the Flathub Bambu Studio, not the Docker image
+#   ./install.sh --familiar skip      do not install Bambu Studio (no manifestation)
 #   ./install.sh --no-system     do not install system packages
 #   ./install.sh --dev           editable install with the test tools
 #   ./install.sh --uninstall     remove the venv, the command link, and the settings
@@ -17,13 +17,13 @@ SETTINGS_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/part-grimoire"
 BAMBU_IMAGE="ghcr.io/spikeon/bambu-studio-mcp:latest"
 BAMBU_FLATPAK="com.bambulab.BambuStudio"
 
-bambu="auto"
+familiar="auto"
 system=1
 dev=0
 uninstall=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --bambu) bambu="${2:?--bambu needs docker, flatpak, or skip}"; shift 2 ;;
+    --familiar) familiar="${2:?--familiar needs docker, flatpak, or skip}"; shift 2 ;;
     --no-system) system=0; shift ;;
     --dev) dev=1; shift ;;
     --uninstall) uninstall=1; shift ;;
@@ -106,7 +106,7 @@ say "Linking the command to $BIN_DIR/part-grimoire"
 mkdir -p "$BIN_DIR"
 ln -sf "$VENV/bin/part-grimoire" "$BIN_DIR/part-grimoire"
 
-install_bambu_docker() {
+install_familiar_docker() {
   if ! have docker; then
     say "Installing Docker"
     case "$(pkg_manager)" in
@@ -128,7 +128,7 @@ install_bambu_docker() {
   write_settings docker
 }
 
-install_bambu_flatpak() {
+install_familiar_flatpak() {
   if ! have flatpak; then
     say "Installing Flatpak"
     install_packages flatpak
@@ -142,31 +142,31 @@ install_bambu_flatpak() {
 write_settings() {
   mkdir -p "$SETTINGS_DIR"
   {
-    echo "[bambu]"
+    echo "[familiar]"
     echo "backend = \"$1\""
     [[ "$1" == docker ]] && echo "image = \"$BAMBU_IMAGE\""
   } > "$SETTINGS_DIR/settings.toml"
-  echo "Saved the Bambu Studio backend \"$1\" in $SETTINGS_DIR/settings.toml"
+  echo "Saved the familiar backend \"$1\" in $SETTINGS_DIR/settings.toml"
 }
 
-case "$bambu" in
-  docker) install_bambu_docker ;;
-  flatpak) install_bambu_flatpak ;;
-  skip) say "Bambu Studio is not installed. Set [print] enabled = false in each part, or use --no-print." ;;
+case "$familiar" in
+  docker) install_familiar_docker ;;
+  flatpak) install_familiar_flatpak ;;
+  skip) say "The familiar is not installed. Set [manifestation] enabled = false in each rubric, or use --no-manifest." ;;
   auto)
-    if have docker; then install_bambu_docker
-    elif have flatpak; then install_bambu_flatpak
-    elif [[ $system -eq 1 ]]; then install_bambu_flatpak
-    else say "Install Docker or Flatpak, then run ./install.sh --bambu docker (or flatpak)."
+    if have docker; then install_familiar_docker
+    elif have flatpak; then install_familiar_flatpak
+    elif [[ $system -eq 1 ]]; then install_familiar_flatpak
+    else say "Install Docker or Flatpak, then run ./install.sh --familiar docker (or flatpak)."
     fi ;;
-  *) echo "--bambu must be docker, flatpak, or skip" >&2; exit 2 ;;
+  *) echo "--familiar must be docker, flatpak, or skip" >&2; exit 2 ;;
 esac
 
 say "Checking the installation"
-"$VENV/bin/part-grimoire" doctor || true
+"$VENV/bin/part-grimoire" augur || true
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) echo; echo "Add $BIN_DIR to your PATH to run part-grimoire from any folder." ;;
 esac
 echo
-echo "Next: part-grimoire new my-part && part-grimoire build my-part"
+echo "Next: part-grimoire inscribe my-part && part-grimoire cast my-part"

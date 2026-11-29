@@ -1,48 +1,44 @@
-[part]
+[chapter]
 name = "cable-clip"
 title = "Cable Clip"
 version = "2.1"
 description = "A clip that holds one cable under a desk. It attaches with one screw and has a magnet in the base."
-source = "clip.py"
+incantation = "clip.py"
 
-[variants]
+[aspects]
 cable = [4, 6, 8]
 
-[colors]
+[tinctures]
 default = "#8f9296"
 latch = "#d2691e"
 
-[hardware."M3x12 screw"]
+[reagents."M3x12 screw"]
 kind = "screw"
 d = 3
 length = 12
-
-[hardware."6x3 magnet"]
-kind = "magnet"
-d = 6
-h = 3
-
-[bom."M3x12 screw"]
 price = 7.49
 pack = 100
 url = "https://example.com/m3-screws"
 
-[bom."6x3 magnet"]
+[reagents."6x3 magnet"]
+kind = "magnet"
+d = 6
+h = 3
 price = 9.99
 pack = 50
 
-[steps.magnet]
+[rites.magnet]
 title = "Install the magnet"
 text = "Push the magnet into the pocket in the bottom of the base. Use a drop of glue."
 
-[steps.latch]
+[rites.latch]
 title = "Attach the latch"
 text = "Put the latch on the base. Install the screw through the latch into the base."
 
-[views]
+[scrying]
 camera = [-35, 28]
 
-[print]
+[manifestation]
 printer = "Bambu Lab P1S 0.4 nozzle"
 process = "0.20mm Standard @BBL X1C"
 filament = "Bambu PLA Basic @BBL X1C"

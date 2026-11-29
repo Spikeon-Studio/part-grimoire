@@ -1,5 +1,5 @@
-__version__ = '0.1.0'
+__version__ = '0.2.0'
 
-from .assembly import Assembly  # noqa: E402
+from .ritual import Ritual  # noqa: E402
 
-__all__ = ['Assembly', '__version__']
+__all__ = ['Ritual', '__version__']

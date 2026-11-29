@@ -15,7 +15,7 @@ def manifold_engine():
 
 
 @pytest.fixture
-def box_project(tmp_path):
+def chapter(tmp_path):
     dest = tmp_path / 'box'
-    shutil.copytree(FIXTURES / 'box', dest)
+    shutil.copytree(FIXTURES / 'box-chapter', dest)
     return dest
