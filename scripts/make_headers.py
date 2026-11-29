@@ -24,6 +24,7 @@ TITLES = {
     'scrying': 'Scrying & Cameras',
     'glass': 'The Scrying Glass',
     'reagents': 'Reagents',
+    'fasteners': 'Fasteners',
     'familiar': 'The Familiar',
     'page': 'The Page',
     'glossary': 'Glossary',

@@ -102,6 +102,7 @@ Rules:
 - Add a rite with `r.rite(key)` before the items that name it.
 - Give each talisman in `ritual()` the same name as in `talismans()`.
 - A reagent needs a `[reagents."<name>"]` table with a `kind` in the rubric, or a `solid=` argument. [references/reagents.md](references/reagents.md) lists the kinds and the prices.
+- For screws, nuts, washers, and inserts, use `install()` from `partgrimoire.fasteners`. It makes the holes and the reagents. [references/fasteners.md](references/fasteners.md) gives the arguments.
 - On the `occt` engine, `hull()`, `warp()`, and `smooth()` give a mesh. A mesh stops the cast unless you use `--allow-mesh`.
 - The incantation can import other `.py` files from the chapter folder.
 

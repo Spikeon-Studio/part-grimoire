@@ -460,6 +460,93 @@ def kinds():
 
 
 @figure
+def fastener_kinds():
+    specs = {'machine_screw': {'size': '"M3"', 'length': 12}, 'hex_nut': {'size': '"M3"'},
+             'square_nut': {'size': '"M3"'}, 'flat_washer': {'size': '"M3"'}, 'heat_set_insert': {'size': '"M3"'}}
+    cells = []
+    for name, spec in specs.items():
+        solid, color = hardware.model(name, {'kind': name, **{k: str(v).strip('"') if k == 'size' else v
+                                                               for k, v in spec.items()}})
+        dims = ', '.join(f'{k} = {v}' for k, v in spec.items())
+        cells.append((shot(S.one(name, solid, color, None), (-35, 25), 360, square=True),
+                      f'kind = "{name}"\n{dims}'))
+    panels('fastener-kinds', cells, cols=5, label_size=12)
+
+
+def _screw_cells(options, camera=(-35, 25), size=300):
+    from partgrimoire import fasteners as fx
+    solids = [fx.screw('M5', 16, **kw) for kw, _ in options]
+    frame = [S.one('f', s, hardware.STEEL, None) for s in solids]
+    return [(shot(S.one('s', s, hardware.STEEL, None), camera, size, frame=frame), label)
+            for s, (_, label) in zip(solids, options)]
+
+
+@figure
+def screw_heads():
+    panels('screw-heads', _screw_cells([({'head': h}, f'head="{h}"') for h in
+                                        ('socket', 'short_socket', 'button', 'countersunk', 'grub')]),
+           cols=5, label_size=12)
+
+
+@figure
+def screw_bits():
+    from badcad import cube
+    from partgrimoire import fasteners as fx
+    cells = []
+    for bit in fx.BITS:
+        top = fx.screw('M5', 10, head='button', bit=bit) & cube(30, 30, 30, center=True).move(z=15)
+        cells.append((shot(S.one('s', top, hardware.STEEL, None), (0, 89), 300, square=True), f'bit="{bit}"'))
+    panels('screw-bits', cells, cols=5, label_size=12)
+
+
+@figure
+def screw_shanks():
+    panels('screw-shanks', _screw_cells([
+        ({}, 'tip="flat"\nthread="coarse"'), ({'tip': 'self_tapping'}, 'tip="self_tapping"\n '),
+        ({'thread': 'fine'}, 'thread="fine"\n '), ({'thread_length': 8}, 'thread_length=8\n ')], camera=(-35, 5)),
+        cols=4, label_size=12)
+
+
+def fastener_section(fastener, pieces):
+    """The pieces cut by the fastener and cut in half at y = 0, with the reagents of the fastener."""
+    from badcad import cube
+    from partgrimoire import Ritual
+    half = cube(100, 50, 100, center=True).move(y=25)
+    objects = [SceneObject(f'piece{k}', (solid - fastener.cut()) & half, color)
+               for k, (solid, color) in enumerate(pieces)]
+    r = Ritual()
+    r.fastener(fastener)
+    objects += [SceneObject(i.name, i.solid, i.tincture) for i in r.resolve({}).items]
+    return Scene('section', '', None, objects, [], list(range(len(objects))))
+
+
+@figure
+def fastener_ends():
+    from badcad import cube
+    from partgrimoire import fasteners as fx
+    top_c, low_c = '#3d7ab8', '#8f9296'
+
+    def plates(top, low):
+        return [(cube(16, 16, top, center=True).move(z=15 - top / 2), top_c),
+                (cube(16, 16, low, center=True).move(z=15 - top - low / 2), low_c)]
+    cases = [
+        (fx.install(3, (0, 0, 15), (0, 0, -1), 12, fx.Threaded(grip=4), recess=2), plates(6, 10),
+         'Threaded(grip=4)\nrecess=2'),
+        (fx.install(3, (0, 0, 15), (0, 0, -1), 10, fx.HeatSetInsert(grip=3), washer=True), plates(3, 10),
+         'HeatSetInsert(grip=3)\nwasher=True'),
+        (fx.install(3, (0, 0, 15), (0, 0, -1), 12, fx.HeatSetInsert('back', recess=0)), plates(4, 8),
+         'HeatSetInsert("back")\n '),
+        (fx.install(3, (0, 0, 15), (0, 0, -1), 12, fx.HexNut(recess=2), head='countersunk'), plates(4, 10),
+         'HexNut(recess=2)\nhead="countersunk"'),
+        (fx.install(3, (0, 0, 15), (0, 0, -1), 12, fx.SquareNut(recess=1), head='button'), plates(4, 9),
+         'SquareNut(recess=1)\nhead="button"'),
+    ]
+    scenes = [fastener_section(f, pieces) for f, pieces, _ in cases]
+    cells = [(shot(scene, (-15, 12), 420, frame=scenes), label) for scene, (_, _, label) in zip(scenes, cases)]
+    panels('fastener-ends', cells, cols=5, label_size=12)
+
+
+@figure
 def screw_length():
     cells = []
     frame = None
@@ -615,9 +702,9 @@ def getting_started():
     terminal('term-recast', run('cast', 'my-box'), 'part-grimoire cast')
     page = box_cast()
     ill = page / 'illuminations'
-    cells = [(Image.open(ill / 'sigil.png'), 'illuminations/sigil.png')]
-    cells += [(Image.open(f), f'illuminations/rites/{f.name}') for f in sorted((ill / 'rites').glob('*.png'))]
-    cells += [(Image.open(ill / 'unveiling.png'), 'illuminations/unveiling.png')]
+    cells = [(Image.open(ill / 'sigil.png'), 'sigil.png')]
+    cells += [(Image.open(f), f'rites/{f.name}') for f in sorted((ill / 'rites').glob('*.png'))]
+    cells += [(Image.open(ill / 'unveiling.png'), 'unveiling.png')]
     panels('my-box-pictures', cells, cell_h=300, label_size=13)
     terminal('term-divine', run('divine', 'my-box') + '$ cat my-box/visions.toml\n' +
              (BOX / 'visions.toml').read_text(), 'part-grimoire divine')

@@ -15,8 +15,8 @@ DOCS = ROOT / 'docs'
 REFERENCES = ROOT / 'claude' / 'skills' / 'grimoire' / 'references'
 REPO = 'https://github.com/Spikeon-Studio/part-grimoire/blob/main'
 RAW = 'https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/docs'
-PAGES = ('getting-started', 'glossary', 'cli', 'rubric', 'incantation', 'reagents', 'scrying', 'glass', 'page',
-         'familiar', 'troubleshooting')
+PAGES = ('getting-started', 'glossary', 'cli', 'rubric', 'incantation', 'reagents', 'fasteners', 'scrying', 'glass',
+         'page', 'familiar', 'troubleshooting')
 
 HEADER = re.compile(r'^<h1><img [^>]*alt="([^"]+)"[^>]*></h1>$', re.M)
 MADE_BY = re.compile(r'^<!-- Made by .*-->\n\n?', re.M)
