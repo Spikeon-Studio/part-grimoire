@@ -64,11 +64,11 @@ def header(title):
     left, right = (round(f * w) for f in TEXT_BOX)
     size = round(h * TEXT_HEIGHT)
     font = ImageFont.truetype(str(FONT), size)
-    while font.getlength(title) + size > right - left and size > 10:
+    while font.getlength(title) + 0.5 * size > right - left and size > 10:
         size -= 2
         font = ImageFont.truetype(str(FONT), size)
     x0, y0, x1, y1 = font.getbbox(title)
-    x, y = left - x0 + size, h / 2 - (y0 + y1) / 2 + 0.2 * size
+    x, y = left - x0 + 0.5 * size, h / 2 - (y0 + y1) / 2 + 0.1 * size
     words = [(title, (x, y), STEEL)]
 
     outline_w, rim_w = max(2, round(size * 0.055)), max(1, round(size * 0.03))
