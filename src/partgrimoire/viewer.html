@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>part-grimoire page</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: var(--color-background-primary, #fbf8f1);
+    --bg2: var(--color-background-secondary, #f1ebdd);
+    --fg: var(--color-text-primary, #2a241c);
+    --fg2: var(--color-text-secondary, #6b6255);
+    --line: var(--color-border-primary, #d9cfbb);
+    --accent: var(--color-text-info, #8a5a14);
+    --warn-bg: var(--color-background-warning, #fbecc8);
+    --warn-fg: var(--color-text-warning, #7a4b00);
+    --radius: var(--border-radius-md, 8px);
+    --sans: var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
+    --mono: var(--font-mono, ui-monospace, "SFMono-Regular", Menlo, monospace);
+  }
+  :root[data-theme="dark"] {
+    --bg: var(--color-background-primary, #1d1a16);
+    --bg2: var(--color-background-secondary, #2a2620);
+    --fg: var(--color-text-primary, #efe8da);
+    --fg2: var(--color-text-secondary, #b3a993);
+    --line: var(--color-border-primary, #433c31);
+    --accent: var(--color-text-info, #e0b05a);
+    --warn-bg: var(--color-background-warning, #4a3a14);
+    --warn-fg: var(--color-text-warning, #f6d58a);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 var(--sans); }
+  body { padding: 12px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 10px; }
+  h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .facts { color: var(--fg2); font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  .facts b { color: var(--fg); font-weight: 600; }
+  select, button { font: inherit; color: inherit; background: var(--bg2); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 4px 10px; cursor: pointer; }
+  button:hover, select:hover { border-color: var(--accent); }
+  button[aria-selected="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .spacer { flex: 1; }
+  .warnings { background: var(--warn-bg); color: var(--warn-fg); border-radius: var(--radius); padding: 6px 10px;
+    margin-bottom: 10px; font-size: 13px; }
+  .warnings p { margin: 2px 0; }
+  nav.tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+  .stage { position: relative; background: var(--bg2); border: 1px solid var(--line); border-radius: var(--radius);
+    min-height: 320px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  .stage img { max-width: 100%; max-height: 62vh; display: block; }
+  .caption { margin: 6px 2px 10px; color: var(--fg2); font-size: 13px; }
+  .strip { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+  .strip button { padding: 4px; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 84px; }
+  .strip img { width: 72px; height: 72px; object-fit: contain; }
+  .strip span { font-size: 11px; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  canvas { width: 100%; height: 62vh; max-height: 560px; display: block; cursor: grab; touch-action: none; }
+  canvas:active { cursor: grabbing; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 6px 2px; font-size: 12px; color: var(--fg2); }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px;
+    vertical-align: -1px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+  th { color: var(--fg2); font-weight: 600; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tfoot td { font-weight: 600; border-bottom: none; }
+  .muted { color: var(--fg2); }
+  .path { font-family: var(--mono); font-size: 12px; color: var(--fg2); word-break: break-all; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="app"><p class="muted" id="status">Waiting for the page…</p></div>
+<script>
+'use strict';
+// A minimal MCP Apps client: JSON-RPC 2.0 over postMessage with the host (SEP-1865, protocol 2026-01-26).
+let nextId = 1;
+const pending = new Map();
+const handlers = {};
+window.addEventListener('message', (event) => {
+  if (event.source !== window.parent) return;
+  const msg = event.data;
+  if (!msg || msg.jsonrpc !== '2.0') return;
+  if (msg.id !== undefined && pending.has(msg.id) && !msg.method) {
+    const { resolve, reject } = pending.get(msg.id);
+    pending.delete(msg.id);
+    if (msg.error) reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+    else resolve(msg.result);
+  } else if (msg.method && handlers[msg.method]) {
+    handlers[msg.method](msg.params || {});
+  } else if (msg.method === 'ping' && msg.id !== undefined) {
+    window.parent.postMessage({ jsonrpc: '2.0', id: msg.id, result: {} }, '*');
+  }
+});
+function request(method, params) {
+  const id = nextId++;
+  window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
+  return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+}
+function notify(method, params) {
+  window.parent.postMessage({ jsonrpc: '2.0', method, params }, '*');
+}
+async function callTool(name, args) {
+  const result = await request('tools/call', { name, arguments: args });
+  if (result.isError) throw new Error((result.content || []).map(c => c.text).join(' ') || `${name} failed`);
+  return result.structuredContent || {};
+}
+
+// The host context: the theme and the CSS variables.
+function applyContext(ctx) {
+  if (!ctx) return;
+  if (ctx.theme) document.documentElement.dataset.theme = ctx.theme;
+  const vars = ctx.styles && ctx.styles.variables;
+  if (vars) for (const [k, v] of Object.entries(vars)) if (v) document.documentElement.style.setProperty(k, v);
+  if (ctx.styles && ctx.styles.css && ctx.styles.css.fonts) {
+    const style = document.createElement('style');
+    style.textContent = ctx.styles.css.fonts;
+    document.head.appendChild(style);
+  }
+  if (ctx.displayMode) state.displayMode = ctx.displayMode;
+}
+
+// The state of the viewer.
+const state = { pages: [], page: 0, tab: 'pictures', picture: null, cache: new Map(), displayMode: 'inline',
+  canFullscreen: false, mesh: null };
+
+const el = (tag, attrs = {}, ...children) => {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'on') for (const [ev, fn] of Object.entries(v)) node.addEventListener(ev, fn);
+    else if (v !== undefined && v !== null && v !== false) node.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false && c !== '') node.append(c);
+  return node;
+};
+const money = (x) => (x === null || x === undefined) ? '—' : `$${Number(x).toFixed(2)}`;
+
+function picture(page, key) {
+  const id = `${page.page}\n${key}`;
+  if (!state.cache.has(id)) {
+    state.cache.set(id, callTool('page_picture', { page: page.page, picture: key })
+      .then(r => `data:image/png;base64,${r.png}`));
+  }
+  return state.cache.get(id);
+}
+
+function render() {
+  const app = document.getElementById('app');
+  const page = state.pages[state.page];
+  if (!page) { app.replaceChildren(el('p', { class: 'muted' }, 'This page has no data.')); return; }
+  const aspect = page.aspect && Object.keys(page.aspect).length
+    ? Object.entries(page.aspect).map(([k, v]) => `${k} ${v}`).join(', ') : null;
+  const slice = page.slice || {};
+  const facts = el('div', { class: 'facts' },
+    aspect && el('span', {}, 'Aspect ', el('b', {}, aspect)),
+    el('span', {}, 'Reagents ', el('b', {}, money(page.reagent_total))),
+    slice.time && el('span', {}, 'Print ', el('b', {}, String(slice.time))),
+    slice.weight && el('span', {}, 'Filament ', el('b', {}, `${slice.weight} g`)),
+    slice.plates && el('span', {}, 'Plates ', el('b', {}, String(slice.plates))));
+  const chooser = state.pages.length > 1 && el('select', { 'aria-label': 'Page', on: { change: (e) => {
+    state.page = Number(e.target.value); state.picture = null; state.mesh = null; render();
+  } } }, state.pages.map((p, i) => el('option', { value: i, selected: i === state.page }, p.name)));
+  const full = state.canFullscreen && el('button', { on: { click: toggleFullscreen } },
+    state.displayMode === 'fullscreen' ? 'Exit full screen' : 'Full screen');
+  const header = el('header', {}, el('h1', {}, page.name), facts, el('span', { class: 'spacer' }), chooser, full);
+
+  const warnings = page.warnings && page.warnings.length
+    ? el('div', { class: 'warnings', role: 'status' }, page.warnings.map(w => el('p', {}, `Warning: ${w}`))) : null;
+
+  const tabs = [['pictures', 'Pictures'], ['form', '3D form'], ['reagents', 'Reagents']]
+    .filter(([key]) => key !== 'form' || page.mesh);
+  if (!tabs.some(([key]) => key === state.tab)) state.tab = 'pictures';
+  const nav = el('nav', { class: 'tabs', role: 'tablist' }, tabs.map(([key, name]) =>
+    el('button', { role: 'tab', 'aria-selected': String(state.tab === key),
+      on: { click: () => { state.tab = key; render(); } } }, name)));
+
+  let body;
+  if (state.tab === 'pictures') body = picturesView(page);
+  else if (state.tab === 'form') body = formView(page);
+  else body = reagentsView(page);
+  app.replaceChildren(...[header, warnings, nav, body, el('p', { class: 'path' }, page.page)].filter(Boolean));
+}
+
+function picturesView(page) {
+  if (!page.pictures.length) return el('p', { class: 'muted' }, 'This page has no pictures.');
+  if (!state.picture || !page.pictures.some(p => p.key === state.picture)) {
+    state.picture = (page.pictures.find(p => p.key === 'unveiling') || page.pictures[0]).key;
+  }
+  const current = page.pictures.find(p => p.key === state.picture);
+  const main = el('img', { alt: current.label });
+  const stage = el('div', { class: 'stage' }, main);
+  const caption = el('p', { class: 'caption' }, current.label);
+  picture(page, current.key).then(src => { main.src = src; }).catch(err => {
+    stage.replaceChildren(el('p', { class: 'muted' }, `The picture did not load: ${err.message}`));
+  });
+  const strip = el('div', { class: 'strip' }, page.pictures.map(p => {
+    const thumb = el('img', { alt: '' });
+    picture(page, p.key).then(src => { thumb.src = src; }).catch(() => {});
+    return el('button', { 'aria-selected': String(p.key === state.picture), title: p.label,
+      on: { click: () => { state.picture = p.key; render(); } } }, thumb, el('span', {}, p.label));
+  }));
+  return el('section', {}, stage, caption, strip);
+}
+
+function reagentsView(page) {
+  if (!page.reagents.length) return el('p', { class: 'muted' }, 'This page has no reagent list.');
+  const cols = ['name', 'kind', 'qty', 'unit', 'cost'];
+  const head = el('tr', {}, el('th', {}, 'Item'), el('th', {}, 'Kind'), el('th', { class: 'num' }, 'Qty'),
+    el('th', { class: 'num' }, 'Unit price'), el('th', { class: 'num' }, 'Cost'));
+  const rows = page.reagents.map(line => el('tr', {},
+    el('td', {}, line.name ?? ''), el('td', {}, line.kind ?? ''),
+    el('td', { class: 'num' }, String(line.qty ?? '')),
+    el('td', { class: 'num' }, line.unit_price !== undefined ? money(line.unit_price) : money(line.unit)),
+    el('td', { class: 'num' }, line.cost !== undefined ? money(line.cost) : '—')));
+  const foot = el('tr', {}, el('td', { colspan: cols.length - 1 }, 'Total'), el('td', { class: 'num' },
+    money(page.reagent_total)));
+  const unpriced = page.unpriced && page.unpriced.length
+    ? el('p', { class: 'muted' }, `No price: ${page.unpriced.join(', ')}`) : null;
+  return el('section', {}, el('table', {}, el('thead', {}, head), el('tbody', {}, rows), el('tfoot', {}, foot)),
+    unpriced);
+}
+
+// The 3D form: a small WebGL viewer with flat shading. Drag to turn it, use the wheel to zoom.
+function formView(page) {
+  const canvas = el('canvas', { 'aria-label': `3D form of ${page.name}` });
+  const legend = el('div', { class: 'legend' });
+  const section = el('section', {}, el('div', { class: 'stage' }, canvas), legend,
+    el('p', { class: 'caption' }, 'Drag to turn the form. Use the wheel to zoom.'));
+  const load = state.mesh && state.mesh.page === page.page ? Promise.resolve(state.mesh.data)
+    : callTool('page_mesh', { page: page.page });
+  load.then(data => {
+    state.mesh = { page: page.page, data };
+    legend.replaceChildren(...data.objects.map(o => el('span', {}, el('i', { style: `background:${o.color}` }),
+      o.name)));
+    requestAnimationFrame(() => drawForm(canvas, data.objects));
+  }).catch(err => {
+    section.replaceChildren(el('p', { class: 'muted' }, `The 3D form did not load: ${err.message}`));
+  });
+  return section;
+}
+
+function decode(b64, Type) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Type(bytes.buffer);
+}
+
+function drawForm(canvas, objects) {
+  // Flat shading: each triangle gets its own three vertices and its face normal.
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  const parts = objects.map(o => {
+    const v = decode(o.vertices, Float32Array), t = decode(o.triangles, Uint32Array);
+    const pos = new Float32Array(t.length * 3), nor = new Float32Array(t.length * 3);
+    for (let f = 0; f < t.length; f += 3) {
+      const a = t[f] * 3, b = t[f + 1] * 3, c = t[f + 2] * 3;
+      const ux = v[b] - v[a], uy = v[b + 1] - v[a + 1], uz = v[b + 2] - v[a + 2];
+      const wx = v[c] - v[a], wy = v[c + 1] - v[a + 1], wz = v[c + 2] - v[a + 2];
+      let nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
+      const len = Math.hypot(nx, ny, nz) || 1; nx /= len; ny /= len; nz /= len;
+      [a, b, c].forEach((k, i) => {
+        const o3 = (f + i) * 3;
+        pos[o3] = v[k]; pos[o3 + 1] = v[k + 1]; pos[o3 + 2] = v[k + 2];
+        nor[o3] = nx; nor[o3 + 1] = ny; nor[o3 + 2] = nz;
+        for (let j = 0; j < 3; j++) { lo[j] = Math.min(lo[j], v[k + j]); hi[j] = Math.max(hi[j], v[k + j]); }
+      });
+    }
+    const hex = o.color.replace('#', '');
+    return { pos, nor, count: t.length, rgb: [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16) / 255) };
+  });
+  const center = lo.map((l, i) => (l + hi[i]) / 2);
+  const radius = Math.max(1e-6, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2);
+  const LIGHT = norm([-0.4, 0.5, 0.75]), FILL = norm([0.6, -0.2, 0.4]);
+  function norm(a) { const l = Math.hypot(...a); return a.map(x => x / l); }
+
+  // The same camera convention as the pictures: azimuth 0 looks from the front (-y), z is up.
+  const view = { az: -50, el: 30, zoom: 1 };
+  function camera(w, h) {
+    const az = view.az * Math.PI / 180, el = view.el * Math.PI / 180;
+    const right = [Math.cos(az), Math.sin(az), 0];
+    const toViewer = [Math.sin(az) * Math.cos(el), -Math.cos(az) * Math.cos(el), Math.sin(el)];
+    const up = [toViewer[1] * right[2] - toViewer[2] * right[1], toViewer[2] * right[0] - toViewer[0] * right[2],
+      toViewer[0] * right[1] - toViewer[1] * right[0]];
+    const s = view.zoom / (radius * 1.08), aspect = w / h;
+    return { R: [right, up, toViewer], sx: aspect >= 1 ? s / aspect : s, sy: aspect >= 1 ? s : s * aspect };
+  }
+  let moving = false;  // while a drag runs, the 2D renderer draws a fast, coarse frame
+  function size(coarse) {
+    const dpr = (window.devicePixelRatio || 1) * (coarse ? 0.5 : 1);
+    const w = Math.max(1, Math.round(canvas.clientWidth * dpr)), h = Math.max(1, Math.round(canvas.clientHeight * dpr));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    return [w, h];
+  }
+
+  const gl = canvas.getContext('webgl', { antialias: true });
+  const frame = gl ? glRenderer(gl) : canvasRenderer(canvas.getContext('2d', { alpha: true }));
+
+  function glRenderer(gl) {
+    const vs = `attribute vec3 p; attribute vec3 n; uniform mat4 m; uniform mat3 r; varying vec3 vn;
+      void main() { vn = r * n; gl_Position = m * vec4(p, 1.0); }`;
+    const fs = `precision mediump float; varying vec3 vn; uniform vec3 c; uniform vec3 l; uniform vec3 f;
+      void main() { vec3 n = normalize(vn); if (!gl_FrontFacing) n = -n;
+        gl_FragColor = vec4(c * (0.38 + 0.55 * max(dot(n, l), 0.0) + 0.15 * max(dot(n, f), 0.0)), 1.0); }`;
+    const shader = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+    const prog = gl.createProgram();
+    gl.attachShader(prog, shader(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(prog); gl.useProgram(prog);
+    const loc = { p: gl.getAttribLocation(prog, 'p'), n: gl.getAttribLocation(prog, 'n'),
+      m: gl.getUniformLocation(prog, 'm'), r: gl.getUniformLocation(prog, 'r'), c: gl.getUniformLocation(prog, 'c'),
+      l: gl.getUniformLocation(prog, 'l'), f: gl.getUniformLocation(prog, 'f') };
+    gl.uniform3fv(loc.l, LIGHT); gl.uniform3fv(loc.f, FILL);
+    for (const part of parts) {
+      part.pb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, part.pb); gl.bufferData(gl.ARRAY_BUFFER, part.pos, gl.STATIC_DRAW);
+      part.nb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, part.nb); gl.bufferData(gl.ARRAY_BUFFER, part.nor, gl.STATIC_DRAW);
+    }
+    gl.enable(gl.DEPTH_TEST);
+    return () => {
+      const [w, h] = size();
+      gl.viewport(0, 0, w, h);
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      const { R, sx, sy } = camera(w, h), sz = -0.5 / radius, scale = [sx, sy, sz];
+      const m = new Float32Array(16);
+      for (let row = 0; row < 3; row++) {
+        for (let col = 0; col < 3; col++) m[col * 4 + row] = R[row][col] * scale[row];
+        m[12 + row] = -scale[row] * (R[row][0] * center[0] + R[row][1] * center[1] + R[row][2] * center[2]);
+      }
+      m[15] = 1;
+      gl.uniformMatrix4fv(loc.m, false, m);
+      gl.uniformMatrix3fv(loc.r, false, new Float32Array([R[0][0], R[1][0], R[2][0], R[0][1], R[1][1], R[2][1],
+        R[0][2], R[1][2], R[2][2]]));
+      for (const part of parts) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, part.pb); gl.enableVertexAttribArray(loc.p);
+        gl.vertexAttribPointer(loc.p, 3, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, part.nb); gl.enableVertexAttribArray(loc.n);
+        gl.vertexAttribPointer(loc.n, 3, gl.FLOAT, false, 0, 0);
+        gl.uniform3fv(loc.c, part.rgb);
+        gl.drawArrays(gl.TRIANGLES, 0, part.count);
+      }
+    };
+  }
+
+  // The fallback for a client with no WebGL: the triangles drawn back to front on a 2D canvas.
+  function canvasRenderer(ctx) {
+    const total = parts.reduce((n, p) => n + p.count / 3, 0);
+    const sx = new Float32Array(total * 3), sy = new Float32Array(total * 3), depth = new Float32Array(total);
+    const shade = new Uint8Array(total), owner = new Uint16Array(total), order = new Uint32Array(total);
+    const LEVELS = 64;
+    const palette = parts.map(part => Array.from({ length: LEVELS }, (_, i) => {
+      const s = 0.38 + 0.7 * i / (LEVELS - 1);
+      return `rgb(${part.rgb.map(c => Math.min(255, c * s * 255) | 0).join(',')})`;
+    }));
+    return () => {
+      const [w, h] = size(moving);
+      const { R, sx: kx, sy: ky } = camera(w, h);
+      let f = 0;
+      parts.forEach((part, pi) => {
+        const p = part.pos, n = part.nor;
+        for (let i = 0; i < part.count; i += 3, f++) {
+          let z = 0;
+          for (let k = 0; k < 3; k++) {
+            const o = (i + k) * 3, x = p[o] - center[0], y = p[o + 1] - center[1], zz = p[o + 2] - center[2];
+            sx[f * 3 + k] = (R[0][0] * x + R[0][1] * y + R[0][2] * zz) * kx * w / 2 + w / 2;
+            sy[f * 3 + k] = h / 2 - (R[1][0] * x + R[1][1] * y + R[1][2] * zz) * ky * h / 2;
+            z += R[2][0] * x + R[2][1] * y + R[2][2] * zz;
+          }
+          depth[f] = z;
+          const o = i * 3;
+          let vx = R[0][0] * n[o] + R[0][1] * n[o + 1] + R[0][2] * n[o + 2];
+          let vy = R[1][0] * n[o] + R[1][1] * n[o + 1] + R[1][2] * n[o + 2];
+          let vz = R[2][0] * n[o] + R[2][1] * n[o + 1] + R[2][2] * n[o + 2];
+          if (vz < 0) { vx = -vx; vy = -vy; vz = -vz; }
+          const light = 0.55 * Math.max(vx * LIGHT[0] + vy * LIGHT[1] + vz * LIGHT[2], 0)
+            + 0.15 * Math.max(vx * FILL[0] + vy * FILL[1] + vz * FILL[2], 0);
+          shade[f] = Math.min(LEVELS - 1, Math.round(light / 0.7 * (LEVELS - 1)));
+          owner[f] = pi; order[f] = f;
+        }
+      });
+      order.sort((a, b) => depth[a] - depth[b]);
+      ctx.clearRect(0, 0, w, h);
+      ctx.lineJoin = 'round'; ctx.lineWidth = 0.6;
+      const edges = !moving;  // a thin stroke hides the seams between triangles; skip it while dragging
+      for (const t of order) {
+        const col = palette[owner[t]][shade[t]];
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.moveTo(sx[t * 3], sy[t * 3]); ctx.lineTo(sx[t * 3 + 1], sy[t * 3 + 1]); ctx.lineTo(sx[t * 3 + 2], sy[t * 3 + 2]);
+        ctx.closePath(); ctx.fill();
+        if (edges) { ctx.strokeStyle = col; ctx.stroke(); }
+      }
+    };
+  }
+
+  // Draw at most once for each display frame, however many pointer events arrive.
+  let queued = false;
+  const redraw = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; frame(); }); } };
+  // A small move gives a large turn: at least 1 degree for each pixel, and 2 turns across the full width.
+  let drag = null;
+  canvas.addEventListener('pointerdown', (e) => {
+    drag = { x: e.clientX, y: e.clientY };
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    moving = !gl;
+    const degPerPx = Math.max(1, 720 / Math.max(200, canvas.clientWidth));
+    view.az -= (e.clientX - drag.x) * degPerPx;
+    view.el = Math.max(-89, Math.min(89, view.el + (e.clientY - drag.y) * degPerPx));
+    drag = { x: e.clientX, y: e.clientY };
+    redraw();
+  });
+  const stop = () => { if (drag) { drag = null; moving = false; redraw(); } };
+  canvas.addEventListener('pointerup', stop);
+  canvas.addEventListener('pointercancel', stop);
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    view.zoom = Math.max(0.3, Math.min(12, view.zoom * Math.exp(-e.deltaY * 0.002)));
+    redraw();
+  }, { passive: false });
+  new ResizeObserver(redraw).observe(canvas);
+  canvas.dataset.renderer = gl ? 'webgl' : '2d';
+  frame();
+}
+
+async function toggleFullscreen() {
+  const mode = state.displayMode === 'fullscreen' ? 'inline' : 'fullscreen';
+  try {
+    const result = await request('ui/request-display-mode', { mode });
+    state.displayMode = (result && result.mode) || mode;
+  } catch (err) { /* the host refused: keep the mode */ }
+  render();
+}
+
+// Tell the host the size of the content, so that an inline frame fits it.
+let lastSize = '';
+new ResizeObserver(() => {
+  const width = Math.ceil(document.documentElement.scrollWidth);
+  const height = Math.ceil(document.documentElement.scrollHeight);
+  const size = `${width}x${height}`;
+  if (size !== lastSize) { lastSize = size; notify('ui/notifications/size-changed', { width, height }); }
+}).observe(document.documentElement);
+
+handlers['ui/notifications/tool-result'] = (params) => {
+  const data = params.structuredContent;
+  if (params.isError || !data || !Array.isArray(data.pages)) {
+    const text = (params.content || []).map(c => c.text).filter(Boolean).join('\n') || 'The tool did not return a page.';
+    document.getElementById('app').replaceChildren(el('p', { class: 'muted' }, text));
+    return;
+  }
+  state.pages = data.pages; state.page = 0; state.picture = null; state.mesh = null; state.cache.clear();
+  render();
+};
+handlers['ui/notifications/tool-cancelled'] = () => {
+  document.getElementById('app').replaceChildren(el('p', { class: 'muted' }, 'The tool call was cancelled.'));
+};
+handlers['ui/notifications/host-context-changed'] = (ctx) => { applyContext(ctx); if (state.pages.length) render(); };
+
+(async () => {
+  try {
+    const result = await request('ui/initialize', {
+      protocolVersion: '2026-01-26',
+      clientInfo: { name: 'part-grimoire page viewer', version: '1.0.0' },
+      capabilities: {},
+      appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] },
+    });
+    const ctx = (result && result.hostContext) || {};
+    applyContext(ctx);
+    state.canFullscreen = Array.isArray(ctx.availableDisplayModes) && ctx.availableDisplayModes.includes('fullscreen');
+    notify('ui/notifications/initialized', {});
+  } catch (err) {
+    document.getElementById('status').textContent = `The viewer could not connect to the host: ${err.message}`;
+  }
+})();
+</script>
+</body>
+</html>

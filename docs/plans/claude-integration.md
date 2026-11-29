@@ -1,6 +1,6 @@
 # Plan: a Claude integration for part-grimoire
 
-Status: phase 1 is in `claude/`, and phase 2 is in `src/partgrimoire/mcp.py`. Phase 3 is not started.
+Status: phase 1 is in `claude/`. Phase 2 is in `src/partgrimoire/mcp.py`, and phase 3 is in `src/partgrimoire/viewer.py`.
 
 ## The recommendation
 
@@ -198,6 +198,23 @@ MCP Apps is an official MCP extension (`io.modelcontextprotocol/ui`). A tool poi
 A `view` tool with an MCP App can show the sigil, the rite pictures, and the unveiling in one panel, with buttons for each rite. It can also show the STL of the bound form in a 3D viewer. This is the panel that a mod can not give in the desktop app, and it works for Claude Desktop users.
 
 Do phase 3 only after phase 2 works. Check the client support again then, because the extension is new and has open bugs.
+
+What phase 3 built:
+
+| Tool | Seen by | What it does |
+| --- | --- | --- |
+| `show_page` | Claude | Opens the viewer (`ui://part-grimoire/page.html`) with the data of each page: the picture names, the reagent list, the warnings, and the slice data. Other clients get a text summary. |
+| `page_picture` | The viewer only | Returns one picture as base64 PNG data. |
+| `page_mesh` | The viewer only | Returns the bound form from `ritual/*.3mf` as one coloured mesh for each object. |
+
+Notes from the build:
+
+- The large data (pictures and meshes) goes only through the two app tools (`visibility: ["app"]`). Thus it does not go into the context of Claude.
+- The viewer has no outside library and no network access. It speaks the postMessage protocol of the extension (protocol `2026-01-26`) by itself.
+- The 3D view uses WebGL. If WebGL is not available (for example in a sandbox that blocks it), it draws the triangles on a 2D canvas. A frame of the cable clip takes about 4 ms on the 2D canvas.
+- A drag turns the form by at least 1 degree for each pixel, and the view draws at most one frame for each display frame.
+- The viewer uses the camera convention of the pictures: azimuth 0 looks from the front (-y), and z is up.
+- Not tested in a real host yet. A test harness in a browser, which acts as the host, shows the pictures, the 3D form, and the reagent table.
 
 ## Open points
 

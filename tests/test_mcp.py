@@ -32,7 +32,8 @@ def test_the_server_has_the_tools_of_the_cli_and_two_more():
         async with Client(server) as client:
             return await client.list_tools()
     names = {t.name for t in anyio.run(go).tools}
-    assert names == {'augur', 'inscribe', 'scry', 'cast', 'divine', 'read_page', 'view', 'lore'}
+    assert names == {'augur', 'inscribe', 'scry', 'cast', 'divine', 'read_page', 'view', 'lore',
+                     'show_page', 'page_picture', 'page_mesh'}
 
 
 def test_scry_gives_the_talismans_rites_and_cost_of_each_aspect(chapter):
@@ -86,3 +87,37 @@ def test_the_cli_prints_scry_and_inscribe_as_before(chapter, tmp_path, capsys):
     assert 'aspect --size-10' in out and 'talisman shell: ' in out and 'no price in [reagents]: washer A' in out
     cli.main(['inscribe', str(tmp_path / 'part')])
     assert f'inscribed {tmp_path}/part/rubric.toml and {tmp_path}/part/part.py' in capsys.readouterr().out
+
+
+def test_show_page_gives_the_viewer_its_data_and_the_app_tools_give_pictures_and_meshes(chapter):
+    import base64
+    call('cast', chapter=str(chapter), aspects={'size': '10'}, manifest=False, renderer='soft')
+    shown = call('show_page', page=str(chapter))
+    assert not shown.is_error, text_of(shown)
+    assert 'pictures: sigil, unveiling' in text_of(shown)[0]
+    [page] = shown.structured_content['pages']
+    assert page['mesh'] and {'key': 'rite:lid', 'label': 'Rite: lid'} in page['pictures']
+    assert {line['name'] for line in page['reagents']} >= {'shell', 'lid', 'M2 screw'}
+
+    picture = call('page_picture', page=page['page'], picture='sigil', max_px=50).structured_content
+    assert base64.b64decode(picture['png'])[:8] == b'\x89PNG\r\n\x1a\n' and max(picture['width'], picture['height']) <= 50
+
+    mesh = call('page_mesh', page=page['page']).structured_content
+    names = {o['name'] for o in mesh['objects']}
+    assert {'shell', 'lid'} <= names
+    shell = next(o for o in mesh['objects'] if o['name'] == 'shell')
+    assert shell['color'].startswith('#') and len(base64.b64decode(shell['vertices'])) % 12 == 0
+
+
+def test_the_viewer_is_an_mcp_app_resource_that_show_page_names():
+    async def go():
+        async with Client(server) as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            resource = await client.read_resource('ui://part-grimoire/page.html')
+            return tools, resource
+    tools, resource = anyio.run(go)
+    assert tools['show_page'].meta['ui']['resourceUri'] == 'ui://part-grimoire/page.html'
+    assert tools['page_mesh'].meta['ui']['visibility'] == ['app']
+    [content] = resource.contents
+    assert content.mime_type == 'text/html;profile=mcp-app'
+    assert "request('ui/initialize'" in content.text and 'ui/notifications/tool-result' in content.text
