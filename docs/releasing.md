@@ -19,9 +19,9 @@ The version has three parts: `major.minor.revision`.
 3. `scripts/release.py` reads the commits since the last `v*` tag.
 4. Jev reads the commits and selects the part of the version that increases.
 5. The workflow writes the version to `pyproject.toml` and `src/partgrimoire/__init__.py`.
-6. The workflow pushes a `Release X.Y.Z` commit to a temporary `release/vX.Y.Z` branch, and the Test workflow operates on it. The protection of `main` requires these checks.
-7. When the checks are correct, the workflow pushes the commit and a `vX.Y.Z` tag to `main`. It does not open a pull request.
-8. The workflow makes a GitHub release and starts the Publish workflow, which sends the package to PyPI.
+6. The workflow pushes a `Release X.Y.Z` commit to a temporary `release/vX.Y.Z` branch, and the Test workflow operates on it.
+7. When the tests are correct, the workflow pushes the commit and a `vX.Y.Z` tag to `main` with a deploy key. It does not open a pull request.
+8. The tag starts the Publish workflow, which sends the package to PyPI. The workflow also makes a GitHub release.
 
 If `main` moved during the tests, the workflow stops. The tests of the newer commit start the release.
 
@@ -48,4 +48,6 @@ The release commit records the source of the decision and the confidence.
 ## Setup
 
 1. Add the `OPENROUTER_API_KEY` secret to the repository.
-2. Keep the names of the required checks the same as the job names in `test.yml`.
+2. Add a deploy key with write access. Put its private key in the `RELEASE_DEPLOY_KEY` secret.
+3. Protect `main` with a ruleset, not with a classic branch protection rule. The ruleset requires the test checks and lets deploy keys bypass it.
+4. Keep the names of the required checks the same as the job names in `test.yml`.

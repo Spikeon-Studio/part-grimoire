@@ -28,11 +28,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      # The deploy key can bypass the ruleset of main. A push with the
+      # deploy key also starts other workflows, for example Publish on a tag.
       - uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0
           fetch-tags: true
+          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
 
       - name: Make sure that main did not move after the tests
         id: guard
@@ -84,9 +87,8 @@ jobs:
             -m "The $LEVEL part of the version increased after $PREVIOUS." \
             -m "Decision: $SOURCE, confidence $CONFIDENCE."
 
-      # The protection of main requires the test checks on each commit.
-      # Push the release commit to a temporary branch, start the Test
-      # workflow on it, and wait. Then main accepts the commit.
+      # Test the release commit before it goes to main. Push it to a
+      # temporary branch, start the Test workflow on it, and wait.
       - name: Test the release commit
         if: steps.decide.outputs.version != '' && steps.decide.outputs.level != 'manual'
         env:
@@ -128,12 +130,3 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.decide.outputs.version }}
         run: gh release create "v$VERSION" --title "$VERSION" --generate-notes --verify-tag
-
-      # A tag that GITHUB_TOKEN pushes does not start other workflows.
-      # A workflow_dispatch event does, so start Publish on the new tag.
-      - name: Start the Publish workflow
-        if: steps.decide.outputs.version != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.decide.outputs.version }}
-        run: gh workflow run publish.yml --ref "v$VERSION"
