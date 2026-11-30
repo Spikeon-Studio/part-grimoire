@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 import numpy as np
-from badcad import Solid, conic, cylinder, polygon
+from badcad import Solid, circle, conic, cylinder, polygon
 
 from .hardware import BRASS, STEEL, kind
 
@@ -27,6 +27,8 @@ HEAD_GAP = 0.6       # mm added to the diameter of a head or washer seat
 NUT_GAP = 0.2        # mm added to each side of a nut pocket
 TIP_GAP = 1.0        # mm: the hole continues this far past the screw tip
 AIR = 1.0            # mm: a cut continues this far out of the face, so that it opens cleanly
+ENTRAP_GAP = 0.4     # mm added to the width and the height of an entrapped pocket: the wiggle room
+SKIN = 0.5           # mm: the skin around an entrapped pocket that finds the talisman it is in
 FN = 48
 
 
@@ -383,14 +385,26 @@ class HeatSetInsert:
 
 @dataclass(frozen=True)
 class HexNut:
-    """A hex nut in a pocket that opens to the opposite face. `recess` is the depth of the nut below that face."""
+    """A hex nut in a pocket that opens to the opposite face. `recess` is the depth of the nut below that face.
+    `entrapped=True` closes the pocket: the print stops before the layer that covers it, and you put in the nut."""
     recess: float = 0.0
+    entrapped: bool = False
 
 
 @dataclass(frozen=True)
 class SquareNut:
-    """A square nut in a pocket that opens to the opposite face. `recess` is the depth of the nut below that face."""
+    """A square nut in a pocket that opens to the opposite face. `recess` is the depth of the nut below that face.
+    `entrapped=True` closes the pocket: the print stops before the layer that covers it, and you put in the nut."""
     recess: float = 0.0
+    entrapped: bool = False
+
+
+@dataclass(frozen=True)
+class Trap:
+    """A closed pocket for an entrapped item, in model coordinates. `skin` is the material around the pocket."""
+    label: str
+    pocket: object
+    skin: object
 
 
 @dataclass(frozen=True)
@@ -404,6 +418,13 @@ class Part:
     tincture: str
     role: str
     spin: float = 0.0
+    phantom: bool = False
+    entrapped: bool = False     # the item goes into its pocket during the print, at a pause
+
+    def placed(self):
+        """The solid in its location in the model, as Ritual.resolve() places it."""
+        solid = self.solid.rotate(z=self.spin) if self.spin else self.solid
+        return solid.orient(self.axis, origin=self.at)
 
 
 @dataclass(frozen=True)
@@ -474,6 +495,8 @@ class Fastener:
         elif isinstance(end, HeatSetInsert):
             _, length, hole = sz.insert
             tool += _bore(clear, -AIR, tip - length + 0.001) + _bore(hole, tip - length - 0.5, tip + end.recess + AIR)
+        elif end.entrapped:
+            tool += _bore(clear, -AIR, tip + TIP_GAP) + self._trap_local()
         else:
             s, m = sz.hex_nut if isinstance(end, HexNut) else sz.square_nut
             pocket = _hexagon if isinstance(end, HexNut) else _square
@@ -481,6 +504,24 @@ class Fastener:
             tool += _bore(clear, -AIR, top + 0.001)
             tool += pocket(s + 2 * NUT_GAP, tip + end.recess + AIR - top, -(tip + end.recess + AIR)).rotate(z=self.spin)
         return tool.orient(_out(self.direction), origin=self.at, x_axis=_x_axis(self.direction))
+
+    def _trap_local(self, grow=0.0):
+        sz, end = self.size, self.end
+        shape = 'hex' if isinstance(end, HexNut) else 'square'
+        s, m = sz.hex_nut if shape == 'hex' else sz.square_nut
+        g = ENTRAP_GAP
+        return _trap(shape, s + g + 2 * grow, self.tip - m - g / 2 - grow, self.tip + g / 2 + grow,
+                     self.direction, self.spin)
+
+    def traps(self):
+        """The closed pockets of the fastener, for the pauses of the print."""
+        if not getattr(self.end, 'entrapped', False):
+            return []
+        place = dict(direction=_out(self.direction), origin=self.at, x_axis=_x_axis(self.direction))
+        pocket = self._trap_local().orient(**place)
+        skin = self._trap_local(SKIN).orient(**place) - pocket
+        shape = 'hex' if isinstance(self.end, HexNut) else 'square'
+        return [Trap(nut_name(self.size, shape, self.thread), pocket, skin)]
 
     def parts(self):
         """The reagents of the fastener: the screw, the washer, and the nut or the insert."""
@@ -500,7 +541,7 @@ class Fastener:
             shape, build = ('hex', hex_nut) if isinstance(end, HexNut) else ('square', square_nut)
             m = (sz.hex_nut if shape == 'hex' else sz.square_nut)[1]
             parts.append(Part(nut_name(sz, shape, self.thread), build(sz.name, self.system), self.point(self.tip - m),
-                              out, into, STEEL, 'end', self.spin))
+                              out, into, STEEL, 'end', self.spin, entrapped=end.entrapped))
         return parts
 
     def check(self):
@@ -531,6 +572,10 @@ class Fastener:
             m = (sz.hex_nut if isinstance(end, HexNut) else sz.square_nut)[1]
             if self.tip - m < self.recess:
                 raise FastenerError(f'{name}: the screw is shorter than the nut; use a longer screw')
+            if end.entrapped and end.recess:
+                raise FastenerError(f'{name}: an entrapped nut has no recess; its pocket is closed')
+            if end.entrapped:
+                _trap_up(self.direction, name)
         return self
 
 
@@ -554,6 +599,176 @@ def install(size, at, direction, length, end=Threaded(), recess=0.0, head='socke
                     float(recess), head, bit, tip, thread, thread_mm, thread_label_, bool(washer), float(spin)).check()
 
 
+# Magnets. A disc magnet is (diameter, height), with its poles on its two flat ends.
+
+MAGNETS = {
+    'metric': {f'{d}x{h}': (float(d), float(h)) for d, h in [
+        (2, 1), (3, 1), (3, 2), (4, 2), (5, 1), (5, 2), (5, 3), (6, 1), (6, 2), (6, 3), (8, 2), (8, 3), (8, 4),
+        (10, 1), (10, 2), (10, 3), (10, 5), (12, 2), (12, 3), (12, 5), (15, 3), (15, 5), (20, 2), (20, 3), (20, 5)]},
+    'imperial': {name: (round(_number(name.split('x')[0]) * INCH, 3), round(_number(name.split('x')[1]) * INCH, 3))
+                 for name in ('1/8x1/16', '1/8x1/8', '3/16x1/16', '3/16x1/8', '1/4x1/16', '1/4x1/8', '1/4x1/4',
+                              '3/8x1/16', '3/8x1/8', '1/2x1/16', '1/2x1/8', '1/2x1/4', '3/4x1/8', '1x1/8')},
+}
+MOUNTS = ('press_fit', 'entrapped')
+PRESS_FIT = 0.2      # mm added to the diameter of a press-fit magnet hole (0.2 for PLA, about 0.3 for PETG)
+PRESS_DEPTH = 0.05   # mm added to the depth of a press-fit magnet hole
+RIB_CRUSH = 0.1      # mm: the crush ribs reach to the magnet diameter less this value, so that they grip it
+RIBS = 8             # the number of crush ribs around a press-fit magnet hole
+LEAD_IN = 0.4        # mm: the 45 degree chamfer at the mouth of a press-fit magnet hole
+POSITIVE = '#c8352b'  # the colour of the positive half of a magnet
+NEGATIVE = '#2f5fc4'  # the colour of the negative half of a magnet
+REACH = 1.0          # magnets on one axis that are less than REACH x the diameter apart act on each other
+
+
+def magnet_halves(d, h, positive_down=True):
+    """The two halves of a disc magnet, below the seat: (positive half, negative half). Each end has a mark:
+    a plus on the positive end, a minus on the negative end."""
+    depth, arm, bar = min(0.15, h / 6), 0.5 * d, max(0.12 * d, 0.3)
+    low = cylinder(h=h / 2, d=d, fn=FN).move(z=-h)
+    high = cylinder(h=h / 2, d=d, fn=FN).move(z=-h / 2)
+
+    def mark(plus, z_end, sign):
+        z0 = z_end - depth if sign > 0 else z_end - 1
+        cut = _bar(arm, bar, depth + 1, z0)
+        return cut + _bar(arm, bar, depth + 1, z0, 90) if plus else cut
+    low -= mark(positive_down, -h, -1)
+    high -= mark(not positive_down, 0.0, 1)
+    return (low, high) if positive_down else (high, low)
+
+
+@dataclass(frozen=True)
+class Magnet:
+    """A disc magnet at one location. Make it with `install_magnet()`.
+
+    `direction` is the direction in which the magnet goes into the part. The positive pole points along
+    `direction`, unless `flip` is True. Distances are in mm from the face.
+    """
+    name: str
+    d: float
+    h: float
+    at: tuple
+    direction: tuple
+    mount: str = 'press_fit'
+    recess: float = 0.0
+    flip: bool = False
+    repel: bool = False
+
+    @property
+    def top(self):
+        """The distance from the face to the end of the magnet that is near the face."""
+        return self.recess + (ENTRAP_GAP / 2 if self.mount == 'entrapped' else 0.0)
+
+    @property
+    def polarity(self):
+        """The unit vector from the negative pole to the positive pole."""
+        v = np.asarray(self.direction, float)
+        return tuple(-v if self.flip else v)
+
+    @property
+    def center(self):
+        return tuple(np.asarray(self.at, float) + (self.top + self.h / 2) * np.asarray(self.direction, float))
+
+    def cut(self):
+        if self.mount == 'press_fit':
+            tool = _press_fit_hole(self.d, self.recess + self.h + PRESS_DEPTH, self.direction)
+        else:
+            tool = self._trap_local()
+        return tool.orient(_out(self.direction), origin=self.at, x_axis=_x_axis(self.direction))
+
+    def _trap_local(self, grow=0.0):
+        g = ENTRAP_GAP
+        return _trap('circle', self.d + g + 2 * grow, self.recess - grow, self.recess + self.h + g + grow,
+                     self.direction)
+
+    def traps(self):
+        if self.mount != 'entrapped':
+            return []
+        place = dict(direction=_out(self.direction), origin=self.at, x_axis=_x_axis(self.direction))
+        pocket = self._trap_local().orient(**place)
+        return [Trap(self.name, pocket, self._trap_local(SKIN).orient(**place) - pocket)]
+
+    def parts(self):
+        """The reagents: the positive half (in the reagent list) and the negative half (a phantom)."""
+        out = tuple(_out(self.direction))
+        pos, neg = magnet_halves(self.d, self.h, positive_down=not self.flip)
+        seat = tuple(np.asarray(self.at, float) + self.top * np.asarray(self.direction, float))
+        trapped = self.mount == 'entrapped'
+        return [Part(self.name, pos, seat, out, out, POSITIVE, 'magnet', entrapped=trapped),
+                Part(self.name, neg, seat, out, out, NEGATIVE, 'magnet', phantom=True, entrapped=trapped)]
+
+
+def install_magnet(size, at, direction, mount='press_fit', recess=0.0, flip=False, repel=False, system='metric'):
+    """Install a disc magnet at the point `at` on the face of a part.
+
+    `size` is "6x3" (diameter x height, mm) in metric or "1/4x1/8" (inch) in imperial. `direction` is the
+    direction in which the magnet goes into the part; the positive pole points along it, and `flip=True` turns the
+    magnet. `mount` is "press_fit" (a hole that opens at the face) or "entrapped" (a closed pocket: the print stops
+    before the layer that covers it). `recess` is the depth of the magnet below the face, in mm; an entrapped
+    magnet needs a recess, which is the cover over it. `repel=True` silences the warning for magnets that push
+    each other away.
+    """
+    sys_ = _system(system)
+    sizes = MAGNETS[sys_.name]
+    key = str(size).replace(' ', '').replace('"', '').replace('mm', '')
+    if key not in sizes:
+        raise FastenerError(f'"{size}" is not a {sys_.name} magnet size. Use one of {", ".join(sizes)}')
+    d, h = sizes[key]
+    mount = _choice(mount, MOUNTS, 'mount')
+    direction = np.asarray(direction, float)
+    n = np.linalg.norm(direction)
+    if n < 1e-12:
+        raise FastenerError('the direction can not be (0, 0, 0)')
+    name = f'{key} mm magnet' if sys_.name == 'metric' else '{} x {} magnet'.format(*(f'{s}"' for s in key.split('x')))
+    if recess < 0:
+        raise FastenerError(f'{name}: the recess can not be less than 0')
+    if mount == 'entrapped':
+        if recess <= 0:
+            raise FastenerError(f'{name}: an entrapped magnet needs a recess more than 0: the cover over the pocket')
+        _trap_up(direction / n, name)
+    return Magnet(name, d, h, tuple(float(v) for v in at), tuple(direction / n), mount, float(recess), bool(flip),
+                  bool(repel))
+
+
+def magnet_warnings(items):
+    """A warning for each pair of magnets on one axis whose like poles face each other, so that they push apart.
+    A pair with repel=True on one of the magnets gets no warning."""
+    magnets = [m for m in items if isinstance(m, Magnet)]
+    out = []
+    for i, a in enumerate(magnets):
+        for b in magnets[i + 1:]:
+            pa, pb = np.asarray(a.polarity), np.asarray(b.polarity)
+            if abs(pa @ pb) < 0.99:
+                continue
+            gap = np.asarray(b.center) - np.asarray(a.center)
+            along = gap @ pa
+            if np.linalg.norm(gap - along * pa) > max(a.d, b.d) / 2:
+                continue
+            if abs(along) - (a.h + b.h) / 2 > REACH * max(a.d, b.d) or pa @ pb > 0 or a.repel or b.repel:
+                continue
+            pole = '+' if along * (pa @ pa) > 0 else '-'
+            where = ', '.join(f'{v:g}' for v in np.round(a.center, 2))
+            out.append(f'two magnets ({a.name} and {b.name}, near ({where})) face {pole} to {pole}, so they push '
+                       'each other away. Give flip=True to one of them, or repel=True if this is on purpose')
+    return out
+
+
+def pause_plan(talismans, items):
+    """For each entrapped item, find the talisman around its pocket and the height of the top of the pocket above
+    the bottom of that talisman. Return ({talisman: [(height, label, item), ...]}, [labels with no talisman])."""
+    plan, lost = {}, []
+    for item in items:
+        for trap in item.traps():
+            whole = trap.skin.volume()
+            for name, solid in talismans.items():
+                if (trap.skin & solid).volume() > 0.5 * whole:
+                    height = trap.pocket.bounding_box()[5] - solid.bounding_box()[2]
+                    plan.setdefault(name, []).append((round(height, 4), trap.label, item))
+                    break
+            else:
+                lost.append(trap.label)
+    return plan, lost
+
+
 def _bore(d, s0, s1):
     """A hole from distance s0 to distance s1 below the face, in the local frame (the face at z = 0, +z out)."""
     return cylinder(h=s1 - s0, d=d, fn=FN).move(z=-s1)
@@ -566,6 +781,92 @@ def _out(direction):
 def _x_axis(direction):
     """The roll that Ritual.reagent() gives a reagent, so that the cut and the reagent agree."""
     return (1, 0, 0) if abs(_out(direction)[2]) > 0.9 else (0, 0, 1)
+
+
+def _press_fit_hole(d, depth, direction):
+    """A press-fit magnet hole with crush ribs, in the local frame: the hole is PRESS_FIT larger than the magnet,
+    and RIBS round ribs reach in to grip it. A chamfer at the mouth guides the magnet in. If the hole is on its
+    side in the model, its top comes to a point, so that the print needs no support."""
+    r = (d + PRESS_FIT) / 2
+    rib = 0.12 * d
+    reach = (d - RIB_CRUSH) / 2 + rib
+    section = circle(r=r, fn=FN * 2)
+    for k in range(RIBS):
+        a = 2 * math.pi * (k + 0.5) / RIBS
+        section -= circle(r=rib, fn=24).move(reach * math.cos(a), reach * math.sin(a))
+    out = _out(direction)
+    z = out / np.linalg.norm(out)
+    x = np.array(_x_axis(direction), float)
+    x = x - (x @ z) * z
+    x /= np.linalg.norm(x)
+    up = np.array([x[2], np.cross(z, x)[2]])
+    if abs(z[2]) < 1e-6 and np.linalg.norm(up) > 0.5:      # on its side: a pointed top
+        u = up / np.linalg.norm(up)
+        w = np.array([-u[1], u[0]])
+        s = r / math.sqrt(2)
+        section += polygon([tuple(s * w + s * u), tuple(r * math.sqrt(2) * u), tuple(-s * w + s * u),
+                            tuple(-s * w - s * u), tuple(s * w - s * u)])
+    hole = section.extrude(depth + AIR).move(z=-depth)
+    return hole + conic(h=LEAD_IN + AIR, r1=r, r2=r + LEAD_IN + AIR, fn=FN).move(z=-LEAD_IN)
+
+
+def _trap_up(direction, name):
+    """World up (+z) in the local frame of a reagent, as (x, y, z). An entrapped item must be vertical or horizontal
+    in the model, because the model orientation is the print orientation."""
+    out = _out(direction)
+    z = out / np.linalg.norm(out)
+    x = np.array(_x_axis(direction), float)
+    x = x - (x @ z) * z
+    x /= np.linalg.norm(x)
+    y = np.cross(z, x)
+    up = np.array([x[2], y[2], z[2]])
+    if 1e-6 < abs(up[2]) < 1 - 1e-6:
+        raise FastenerError(f'{name}: an entrapped item must be vertical or horizontal in the model, because the '
+                            'model is printed in its own orientation')
+    return up
+
+
+def _hull(points):
+    """The convex hull of 2D points, counterclockwise."""
+    pts = sorted(set((round(float(x), 9), round(float(y), 9)) for x, y in points))
+
+    def half(seq):
+        out = []
+        for p in seq:
+            while len(out) >= 2 and ((out[-1][0] - out[-2][0]) * (p[1] - out[-2][1]) -
+                                     (out[-1][1] - out[-2][1]) * (p[0] - out[-2][0])) <= 0:
+                out.pop()
+            out.append(p)
+        return out
+    lower, upper = half(pts), half(reversed(pts))
+    return lower[:-1] + upper[:-1]
+
+
+def _trap(shape, width, s0, s1, direction, spin=0.0):
+    """A closed pocket from distance s0 to distance s1 along the direction, in the local frame. If the item lies on
+    its side, the pocket continues straight up to one flat roof, so that the item can drop in from above."""
+    up = _trap_up(direction, 'the pocket')
+    if shape == 'circle':
+        section = circle(d=width, fn=FN)
+        corners = None
+    else:
+        r = width / math.sqrt(3) if shape == 'hex' else width / math.sqrt(2)
+        start = 30 if shape == 'hex' else 45
+        n = 6 if shape == 'hex' else 4
+        corners = [(r * math.cos(math.radians(start + spin + 360 * k / n)),
+                    r * math.sin(math.radians(start + spin + 360 * k / n))) for k in range(n)]
+        section = polygon(corners)
+    if abs(up[2]) < 0.5:                       # on its side: add the part above the item, up to a flat roof
+        u = up[:2] / np.linalg.norm(up[:2])
+        w = np.array([-u[1], u[0]])
+        if corners is None:
+            r = width / 2
+            section = section + polygon([tuple(-r * w), tuple(r * w), tuple(r * w + r * u), tuple(-r * w + r * u)])
+        else:
+            top = max(np.dot(c, u) for c in corners)
+            lifted = [tuple(np.array(c) + (top - np.dot(c, u)) * u) for c in corners]
+            section = polygon(_hull(corners + lifted))
+    return section.extrude(s1 - s0).move(z=-s1)
 
 
 # The reagent kinds of the rubric. `size` is "M3" or 3 (metric), or "#6" or "1/4" (imperial).

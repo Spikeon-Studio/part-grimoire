@@ -507,17 +507,77 @@ def screw_shanks():
         cols=4, label_size=12)
 
 
-def fastener_section(fastener, pieces):
-    """The pieces cut by the fastener and cut in half at y = 0, with the reagents of the fastener."""
+def fastener_section(fastener, pieces, trapped_only=False):
+    """The pieces cut by the fasteners and cut in half at y = 0, with the reagents of the fasteners."""
     from badcad import cube
     from partgrimoire import Ritual
+    items = fastener if isinstance(fastener, list) else [fastener]
     half = cube(100, 50, 100, center=True).move(y=25)
-    objects = [SceneObject(f'piece{k}', (solid - fastener.cut()) & half, color)
-               for k, (solid, color) in enumerate(pieces)]
+    objects = []
+    for k, (solid, color) in enumerate(pieces):
+        for item in items:
+            solid -= item.cut()
+        objects.append(SceneObject(f'piece{k}', solid & half, color))
     r = Ritual()
-    r.fastener(fastener)
-    objects += [SceneObject(i.name, i.solid, i.tincture) for i in r.resolve({}).items]
+    for item in items:
+        r.fastener(item)
+    objects += [SceneObject(i.name, i.solid, i.tincture) for i in r.resolve({}).items
+                if i.printing or not trapped_only]
     return Scene('section', '', None, objects, [], list(range(len(objects))))
+
+
+@figure
+def entrapped():
+    from badcad import cube
+    from partgrimoire import fasteners as fx
+    top_c, low_c = '#3d7ab8', '#8f9296'
+    block = [(cube(16, 16, 12, center=True).move(z=6), low_c)]
+    cases = [
+        (fx.install(3, (0, 0, 12), (0, 0, -1), 10, fx.SquareNut(entrapped=True)), block,
+         'SquareNut(entrapped=True)\nflat'),
+        (fx.install(3, (0, -11, 6), (0, 1, 0), 12, fx.HexNut(entrapped=True), spin=30), block,
+         'HexNut(entrapped=True)\non its side: a flat roof'),
+        (fx.install_magnet('6x3', (0, 0, 12), (0, 0, -1), mount='entrapped', recess=1.5), block,
+         'install_magnet(mount=\n"entrapped", recess=1.5)'),
+        ([fx.install_magnet('6x3', (0, 0, 8), (0, 0, -1)), fx.install_magnet('6x3', (0, 0, 8), (0, 0, 1), flip=True)],
+         [(cube(16, 16, 4, center=True).move(z=10), top_c), (cube(16, 16, 8, center=True).move(z=4), low_c)],
+         'two press-fit magnets\nflip=True on the top one'),
+    ]
+    scenes = [fastener_section(f, pieces, trapped_only=k < 2) for k, (f, pieces, _) in enumerate(cases)]
+    cells = [(shot(scene, (-15, 12), 420, frame=scenes), label) for scene, (_, _, label) in zip(scenes, cases)]
+    panels('entrapped', cells, cols=4, label_size=12)
+
+
+@figure
+def magnet_holes():
+    from badcad import cube
+    from partgrimoire import fasteners as fx
+    flat = cube(20, 20, 6, center=True).move(z=3) - fx.install_magnet('10x3', (0, 0, 6), (0, 0, -1)).cut()
+    side = cube(20, 6, 20, center=True).move(y=3, z=10) - fx.install_magnet('10x3', (0, 0, 10), (0, 1, 0)).cut()
+    color = '#8f9296'
+    cells = [(shot(S.one('flat', flat, color, None), (0, 89), 420, square=True),
+              'press_fit, flat\ncrush ribs and a chamfer'),
+             (shot(S.one('side', side, color, None), (0, 0), 420, square=True),
+              'press_fit, on its side\na pointed top: no support')]
+    panels('magnet-holes', cells, cols=2, label_size=13)
+
+
+@figure
+def pause_step():
+    from badcad import cube
+    from partgrimoire import fasteners as fx
+    items = [fx.install(3, (-8, 0, 16), (0, 0, -1), 12, fx.HexNut(entrapped=True)),
+             fx.install_magnet('6x3', (8, 0, 0), (0, 0, 1), mount='entrapped', recess=1)]
+    base = cube(30, 20, 16, center=True).move(z=8)
+    for item in items:
+        base -= item.cut()
+    talismans = {'base': base}
+    plan, _ = fx.pause_plan(talismans, items)
+    colors = type('Colors', (), {'tincture': staticmethod(lambda name: '#8f9296')})
+    cells = [(shot(C.printing_scene(colors, talismans, step, 10.0), C.PRINTING_CAMERA, 460),
+              f'Pause {n}: base at {step["z"]:g} mm\nPut in: {", ".join(step["items"])}')
+             for n, step in enumerate(C.printing_steps(talismans, plan, (0.2, 0.2)), start=1)]
+    panels('pause-step', cells, cols=2, label_size=13)
 
 
 @figure

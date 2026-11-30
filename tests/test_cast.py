@@ -92,7 +92,7 @@ def test_the_manifestation_calls_the_familiar(chapter, monkeypatch):
         def __init__(self, timeout):
             calls.append(('timeout', timeout))
 
-    def fake_manifest(helper, stls, out_3mf, out_gcode, cfg):
+    def fake_manifest(helper, stls, out_3mf, out_gcode, cfg, pauses=None):
         calls.append(([s.name for s in stls], cfg['printer'], cfg['process'], cfg['filament'], cfg['settings']))
         out_3mf.write_bytes(b'3mf')
         out_gcode.write_bytes(b'gcode')
@@ -161,3 +161,51 @@ def test_auto_fit_at_cast_time(chapter, few_cameras):
     page = cast.cast(chapter, renderer='soft', log=quiet, aspect_filter={'size': '10'}, auto='fit')[0]
     colophon = json.loads((page / 'colophon.json').read_text())
     assert colophon['auto'] == 'fit' and 'rite:lid' in colophon['cameras']
+
+
+TRAP_INCANTATION = '''from badcad import cube
+
+from partgrimoire import Ritual
+from partgrimoire.fasteners import HexNut, install, install_magnet
+
+ITEMS = [install("M3", at=(-8, 0, 20), direction=(0, 0, -1), length=16, end=HexNut(entrapped=True)),
+         install_magnet("6x3", at=(8, 0, 16), direction=(0, 0, -1)),
+         install_magnet("6x3", at=(8, 0, 16), direction=(0, 0, 1))]
+
+
+def talismans():
+    base = cube(30, 20, 16, center=True).move(z=8)
+    lid = cube(30, 20, 4, center=True).move(z=18)
+    for item in ITEMS:
+        base -= item.cut()
+        lid -= item.cut()
+    return {"base": base, "lid": lid}
+
+
+def ritual(talismans):
+    r = Ritual()
+    r.rite("lid")
+    r.talisman("base", talismans["base"])
+    r.talisman("lid", talismans["lid"], rite="lid")
+    for item in ITEMS:
+        r.fastener(item, rite="lid")
+    return r
+'''
+
+
+def test_entrapped_items_get_a_pause_step_before_the_rites(tmp_path):
+    chapter = tmp_path / 'trap'
+    chapter.mkdir()
+    (chapter / 'rubric.toml').write_text('[chapter]\nname = "trap"\ntitle = "Trap"\nversion = "1"\n'
+                                         'incantation = "trap.py"\n')
+    (chapter / 'trap.py').write_text(TRAP_INCANTATION)
+    page = cast.cast(chapter, renderer='soft', log=quiet, manifest=False)[0]
+    colophon = json.loads((page / 'colophon.json').read_text())
+    assert any('push each other away' in w for w in colophon['warnings'])
+    assert any('made no print file' in w for w in colophon['warnings'])
+    text = (page / 'README.md').read_text()
+    assert text.index('## During the print') < text.index('## The ritual')
+    assert '### Pause 1: base at 6.6 mm' in text and '- 1 × M3 hex nut' in text
+    assert (page / 'illuminations' / 'printing' / '01-base.png').is_file()
+    lines = {line['name']: line for line in json.loads((page / 'reagents.json').read_text())['lines']}
+    assert lines['M3 hex nut']['used_in'] == ['print'] and lines['6x3 mm magnet']['qty'] == 2

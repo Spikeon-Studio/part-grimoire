@@ -31,6 +31,7 @@ class Item:
     axis: np.ndarray | None = None
     spin: float = 0.0
     phantom: bool = False
+    printing: bool = False      # an entrapped item: it goes in during the print, before the rites
 
     @property
     def in_reagent_list(self):
@@ -58,6 +59,7 @@ class Ritual:
     def __init__(self):
         self.rites = []
         self.items = []
+        self.fasteners = []
 
     def rite(self, key, title='', text='', camera=None):
         if any(r.key == key for r in self.rites):
@@ -77,16 +79,23 @@ class Ritual:
         return self
 
     def fastener(self, fastener, rite=None, explode=1.0, end_rite=None, end_explode=None):
-        """Add the reagents of a fastener from fasteners.install(): the screw, the washer, and the nut or the insert.
+        """Add the reagents of a fastener from fasteners.install() or fasteners.install_magnet(): the screw, the
+        washer, and the nut or the insert, or the two halves of a magnet.
 
         The screw and the washer go on in `rite`. The nut or the insert goes on in `end_rite` (default: `rite`).
         `end_explode` is the explode distance of the nut or the insert (default: `explode`)."""
         end_rite = rite if end_rite is None else end_rite
         end_explode = explode if end_explode is None else end_explode
+        self.fasteners.append(fastener)
         for part in fastener.parts():
-            e = {'screw': explode, 'washer': 0.6 * explode}.get(part.role, end_explode)
+            if part.entrapped:      # it is in its talisman from the print: it is in no rite, and it does not move
+                self.reagent(part.name, part.at, part.axis, None, 0.0, part.direction, part.spin, part.solid,
+                             part.tincture, part.phantom)
+                self.items[-1].printing = True
+                continue
+            e = {'screw': explode, 'washer': 0.6 * explode, 'magnet': explode}.get(part.role, end_explode)
             self.reagent(part.name, part.at, part.axis, end_rite if part.role == 'end' else rite, e, part.direction,
-                         part.spin, part.solid, part.tincture)
+                         part.spin, part.solid, part.tincture, part.phantom)
         return self
 
     def resolve(self, kinds):

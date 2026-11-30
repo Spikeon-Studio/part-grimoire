@@ -1,6 +1,6 @@
 <h1><img src="assets/headers/fasteners.png" alt="Fasteners" width="100%"></h1>
 
-The `partgrimoire.fasteners` module has screws, nuts, washers, and heat-set inserts, in metric and imperial sizes. One call to `install()` gives a fastener. The fastener gives the cut for the talismans and the reagents for the ritual.
+The `partgrimoire.fasteners` module has screws, nuts, washers, heat-set inserts, and magnets, in metric and imperial sizes. One call to `install()` or `install_magnet()` gives a fastener. The fastener gives the cut for the talismans and the reagents for the ritual.
 
 ![The five ends of a fastener, in section.](assets/figures/fastener-ends.png)
 
@@ -75,6 +75,7 @@ All distances are in mm, from the face, along `direction`.
 | `HeatSetInsert(mount="back", recess=0)` | A heat-set insert. The insert goes in from the opposite face. Its end is at the tip. | A clearance hole to the insert, then the hole of the insert to the opposite face. |
 | `HexNut(recess=0)` | A hex nut. The nut sits at the tip. | A clearance hole to the nut, then a hex pocket to the opposite face. |
 | `SquareNut(recess=0)` | A square nut. The nut sits at the tip. | A clearance hole to the nut, then a square pocket to the opposite face. |
+| `HexNut(entrapped=True)`, `SquareNut(entrapped=True)` | A nut in a closed pocket. The nut sits at the tip. | A clearance hole through the nut, and a closed pocket. See [Entrapped items](#entrapped-items). |
 
 - `grip` is the thickness of the piece that the screw holds down, below the seat.
 - The `recess` of an end is the depth of the nut or the insert below the opposite face.
@@ -149,13 +150,77 @@ The ritual puts the reagents in the reagent list. The rubric does not have to gi
 
 | Argument | Meaning |
 | --- | --- |
-| `fastener` | A fastener from `install()`. |
+| `fastener` | A fastener from `install()` or `install_magnet()`. |
 | `rite` | The rite in which the screw and the washer go on. |
 | `explode` | The explode distance of the screw. The washer moves 0.6 × this distance. |
 | `end_rite` | The rite in which the nut or the insert goes on. The default is `rite`. |
 | `end_explode` | The explode distance of the nut or the insert. The default is `explode`. |
 
-In the exploded view, the screw and the washer move out of the face. A front insert moves out of the face. A nut and a back insert move out of the opposite face.
+In the exploded view, the screw and the washer move out of the face. A front insert moves out of the face. A nut and a back insert move out of the opposite face. A press-fit magnet moves out of the face.
+
+An entrapped item goes in during the print, so it is in no rite. It stays in its pocket in the exploded views. A magnet from `install_magnet()` also uses `fastener()`.
+
+## Entrapped items
+
+![Entrapped items and magnets, in section.](assets/figures/entrapped.png)
+
+*Entrapped items and magnets, in section.*
+
+An entrapped item is in a closed pocket in a talisman. The pocket is the size of the item plus 0.4 mm (`ENTRAP_GAP`) of wiggle room, in width and in height. The print stops before the first layer that closes the pocket. Then you put in the item, and you continue the print.
+
+- `HexNut(entrapped=True)` and `SquareNut(entrapped=True)` close the nut pocket. The screw hole continues through the nut, past the tip.
+- `install_magnet(..., mount="entrapped", recess=...)` closes a magnet pocket. The `recess` is the thickness of the cover above the magnet.
+- An entrapped item must be vertical or horizontal in the model.
+- If the item is on its side, the pocket continues straight up to one flat roof. Thus the item can drop in. The roof is a bridge in the print.
+- The print uses the orientation of the model. If a chapter has an entrapped item, the familiar does not turn the talismans, and the cast shows a warning.
+
+### The pauses of the print
+
+The cast finds the talisman around each closed pocket. It writes a pause into the print project before the first layer above the pocket. The pause is in `manifestation/<name>.3mf` and in the sliced `.gcode.3mf`. Bambu Studio shows the pause on its layer.
+
+![The page shows one step for each pause, before rite 1.](assets/figures/pause-step.png)
+
+*The page shows one step for each pause, before rite 1.*
+
+The page text has a "During the print" section before the ritual. It has one step for each pause. Each step has a picture of the talisman at the pause, and the items to put in. In the reagent list, the "used in" column of an entrapped item says `print`.
+
+If the cast makes no print file, it shows a warning, because the print has no pause.
+
+## Magnets
+
+`install_magnet(size, at, direction, mount="press_fit", recess=0, flip=False, repel=False, system="metric")`
+
+| Argument | Meaning |
+| --- | --- |
+| `size` | A disc magnet, diameter x height: `"6x3"` (mm) in metric, `"1/4x1/8"` (inch) in imperial. |
+| `at` | The point on the face of the part, in mm. |
+| `direction` | The direction in which the magnet goes into the part. The positive pole points along it. |
+| `mount` | `"press_fit"`: a hole that opens at the face. `"entrapped"`: a closed pocket. |
+| `recess` | The depth of the magnet below the face, in mm. An entrapped magnet must have a recess more than 0. |
+| `flip` | `True` turns the magnet, so that the positive pole points against `direction`. |
+| `repel` | `True` stops the warning for two magnets that push each other away. |
+
+- The pictures show the positive half of a magnet in red, with a "+" mark.
+- The pictures show the negative half of a magnet in blue, with a "−" mark.
+![Press-fit magnet holes: flat, and on its side.](assets/figures/magnet-holes.png)
+
+*Press-fit magnet holes: flat, and on its side.*
+
+- A press-fit hole has crush ribs. The hole is 0.2 mm (`PRESS_FIT`) larger than the magnet. Eight ribs (`RIBS`) go into the hole and hold the magnet tightly. It is not necessary to use adhesive.
+- A press-fit hole is 0.05 mm (`PRESS_DEPTH`) deeper than the magnet. A 45° chamfer (`LEAD_IN`) at the mouth helps you push the magnet in.
+- If a press-fit hole is on its side, its top comes to a point. Thus the print does not have to have a support.
+- The correct size changes with the printer and the filament. Use 0.2 for PLA and about 0.3 for PETG. Print a test part, and change `PRESS_FIT` if necessary.
+- The reagent list has one line for each magnet.
+
+### Magnets that push apart
+
+If two magnets on one axis have like poles face to face (+ to + or − to −), they push each other away. The cast shows a warning for the pair, but it continues. Two magnets at one joint, each with `direction` into its own talisman, push apart. Give `flip=True` to one of them, so that they pull together.
+
+You can make a pair that pushes apart on purpose, for example as a magnetic spring. To stop the warning, give `repel=True` to one of the two magnets.
+
+| Metric sizes (mm) | Imperial sizes (inch) |
+| --- | --- |
+| 2x1, 3x1, 3x2, 4x2, 5x1, 5x2, 5x3, 6x1, 6x2, 6x3, 8x2, 8x3, 8x4, 10x1, 10x2, 10x3, 10x5, 12x2, 12x3, 12x5, 15x3, 15x5, 20x2, 20x3, 20x5 | 1/8x1/16, 1/8x1/8, 3/16x1/16, 3/16x1/8, 1/4x1/16, 1/4x1/8, 1/4x1/4, 3/8x1/16, 3/8x1/8, 1/2x1/16, 1/2x1/8, 1/2x1/4, 3/4x1/8, 1x1/8 |
 
 ## Rubric kinds
 
@@ -186,5 +251,9 @@ Each size is a `Size` record in `METRIC.sizes` or `IMPERIAL.sizes`, with all its
 | `NUT_GAP` | `0.2` | Added to each side of a nut pocket. |
 | `TIP_GAP` | `1.0` | The hole continues this far past the tip. |
 | `AIR` | `1.0` | A cut continues this far out of the face. |
+| `ENTRAP_GAP` | `0.4` | Added to the width and the height of an entrapped pocket. |
+| `PRESS_FIT` | `0.2` | Added to the diameter of a press-fit magnet hole. |
+| `PRESS_DEPTH` | `0.05` | Added to the depth of a press-fit magnet hole. |
+| `RIB_CRUSH` | `0.1` | The crush ribs go in to the magnet diameter less this value. |
 
 The insert dimensions are typical values. Compare them with the datasheet of your insert.

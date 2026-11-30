@@ -75,3 +75,54 @@ def test_settings_file_and_env(tmp_path, monkeypatch):
     monkeypatch.setenv('PART_GRIMOIRE_FAMILIAR', 'none')
     with pytest.raises(familiar.FamiliarError, match='install.sh'):
         familiar.Familiar()
+
+
+@pytest.mark.parametrize('top, first, height, z', [(7.0, 0.2, 0.2, 7.2), (7.1, 0.2, 0.2, 7.2), (7.19, 0.2, 0.2, 7.4),
+                                                    (5.6, 0.2, 0.28, 5.8), (2.0, 0.3, 0.12, 2.1)])
+def test_the_pause_is_before_the_first_layer_over_the_pocket(top, first, height, z):
+    assert familiar.pause_height(top, first, height) == pytest.approx(z)
+
+
+MODEL_SETTINGS = '''<?xml version="1.0" encoding="UTF-8"?>
+<config>
+  <object id="2"><metadata key="name" value="base.stl"/></object>
+  <object id="4"><metadata key="name" value="lid.stl"/></object>
+  <plate><metadata key="plater_id" value="1"/>
+    <model_instance><metadata key="object_id" value="2"/></model_instance></plate>
+  <plate><metadata key="plater_id" value="2"/>
+    <model_instance><metadata key="object_id" value="4"/></model_instance></plate>
+</config>
+'''
+
+
+def test_add_pauses_writes_the_custom_gcode_of_each_plate(tmp_path):
+    project = tmp_path / 'project.3mf'
+    with zipfile.ZipFile(project, 'w') as z:
+        z.writestr('Metadata/model_settings.config', MODEL_SETTINGS)
+        z.writestr('3D/3dmodel.model', 'model')
+    stops = familiar.add_pauses(project, {'base.stl': [(6.6, 'M3 hex nut'), (6.6, 'M3 hex nut'), (4.4, 'magnet')],
+                                          'lid.stl': [(1.0, 'magnet')]}, (0.2, 0.2))
+    assert stops == [{'plate': 1, 'z': 4.6, 'items': ['magnet']},
+                     {'plate': 1, 'z': 6.8, 'items': ['M3 hex nut', 'M3 hex nut']},
+                     {'plate': 2, 'z': 1.2, 'items': ['magnet']}]
+    with zipfile.ZipFile(project) as z:
+        xml = z.read('Metadata/custom_gcode_per_layer.xml').decode()
+        assert z.read('3D/3dmodel.model') == b'model'
+    assert xml.count('<plate>') == 2 and xml.count('gcode="M400 U1"') == 3
+    assert 'top_z="6.8"' in xml and 'Put in: 2 x M3 hex nut' in xml
+
+
+def test_add_pauses_needs_the_talisman_on_a_plate(tmp_path):
+    project = tmp_path / 'project.3mf'
+    with zipfile.ZipFile(project, 'w') as z:
+        z.writestr('Metadata/model_settings.config', MODEL_SETTINGS)
+    with pytest.raises(familiar.FamiliarError, match='other.stl'):
+        familiar.add_pauses(project, {'other.stl': [(1.0, 'nut')]}, (0.2, 0.2))
+
+
+def test_layers_come_from_the_process_and_its_overrides(profiles):
+    presets = familiar.Presets(profiles)
+    cfg = {'printer': 'Printer A', 'process': '0.20mm Standard @A'}
+    assert familiar.layers(presets, cfg) == (0.2, 0.2)
+    cfg['settings'] = {'layer_height': 0.12, 'initial_layer_print_height': '0.3'}
+    assert familiar.layers(presets, cfg) == (0.3, 0.12)

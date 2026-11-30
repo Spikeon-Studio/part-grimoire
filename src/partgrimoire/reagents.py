@@ -84,7 +84,7 @@ def gather(ritual, rubric):
                 if price is None:
                     line.unit_price = line.grams / 1000 * rubric.materia['price_per_kg']
         line.qty += 1
-        rite = item.rite or 'start'
+        rite = 'print' if getattr(item, 'printing', False) else (item.rite or 'start')
         if rite not in line.used_in:
             line.used_in.append(rite)
     return ReagentList(sorted(lines.values(), key=lambda line: (line.kind != 'talisman', line.name)))
