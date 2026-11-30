@@ -1,0 +1,15 @@
+$ part-grimoire cast demo
+Demo v1.0 → demo/pages/demo
+[1/11] talismans — 0.4 s  base, cap
+[2/11] ritual — 0.0 s  6 items, 1 rites
+[3/11] STL and STEP of each talisman — 0.0 s
+[4/11] glyphs (DXF outlines) — 0.6 s
+[5/11] the bound form — 0.1 s
+[6/11] sigil and illuminations — 0.6 s  scrying gl
+[7/11] rites (exploded views) — 1.5 s  1 rites
+[8/11] manifestation with the familiar (Bambu Studio) — 2.2 s  docker, 0 h 19 min, 12.3 g
+[9/11] reagents (BOM) — 0.0 s  $0.87
+[10/11] page text and colophon — 0.0 s
+[11/11] the spell (zip of the page) — 0.0 s  demo.spell.zip
+page: demo/pages/demo
+spell: demo/pages/demo.spell.zip

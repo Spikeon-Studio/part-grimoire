@@ -1,0 +1,49 @@
+{
+  "lines": [
+    {
+      "name": "base",
+      "kind": "talisman",
+      "qty": 1,
+      "used_in": [
+        "start"
+      ],
+      "unit_price": 0.4708931827481097,
+      "pack": 1,
+      "url": "",
+      "grams": 23.544659137405485,
+      "cost": 0.4708931827481097,
+      "packs": 1
+    },
+    {
+      "name": "cap",
+      "kind": "talisman",
+      "qty": 1,
+      "used_in": [
+        "screws"
+      ],
+      "unit_price": 0.11633802925598297,
+      "pack": 1,
+      "url": "",
+      "grams": 5.816901462799148,
+      "cost": 0.11633802925598297,
+      "packs": 1
+    },
+    {
+      "name": "M3x10 screw",
+      "kind": "reagent",
+      "qty": 4,
+      "used_in": [
+        "screws"
+      ],
+      "unit_price": 0.0699,
+      "pack": 100,
+      "url": "",
+      "grams": null,
+      "cost": 0.2796,
+      "packs": 1
+    }
+  ],
+  "total": 0.87,
+  "talisman_grams": 29.4,
+  "unpriced": []
+}

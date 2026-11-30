@@ -1,0 +1,76 @@
+{
+  "name": "demo",
+  "version": "1.0",
+  "aspect": {},
+  "seal": "6a76f38a848ccbf7e3ad16375136def9c7a4a8bcb0cd6ae5cdbabb9f82955185",
+  "author": "",
+  "license": "",
+  "part-grimoire": "0.4.0",
+  "auto": "off",
+  "cameras": {
+    "sigil": {
+      "camera": [
+        -50.0,
+        30.0
+      ],
+      "zoom": 1.0
+    },
+    "talisman:base": {
+      "camera": [
+        -50.0,
+        30.0
+      ],
+      "zoom": 1.0
+    },
+    "talisman:cap": {
+      "camera": [
+        -50.0,
+        30.0
+      ],
+      "zoom": 1.0
+    },
+    "rite:screws": {
+      "camera": [
+        -40,
+        35
+      ],
+      "zoom": 1.0
+    },
+    "unveiling": {
+      "camera": [
+        -50.0,
+        30.0
+      ],
+      "zoom": 1.0
+    }
+  },
+  "warnings": [],
+  "slice": {
+    "seconds": 1118.0,
+    "time": "0 h 19 min",
+    "grams": 12.3,
+    "plates": 1
+  },
+  "files": {
+    "talismans/base.stl": "90711079de2515ee10d7a814eb7b7e97",
+    "talismans/base.step": "9e49cb40e2640b79857a33e6811a2280",
+    "talismans/cap.stl": "c3d81297e75008f4ca63df416b27b865",
+    "talismans/cap.step": "ff57d15cc8a66960724ad62964391265",
+    "glyphs/base.dxf": "3558705636a183cbde2046b79c39324f",
+    "glyphs/cap.dxf": "3019d3569e42d26288ce119c01a36351",
+    "ritual/demo.stl": "d063ed467b9ad2a57fe6ba3c64554893",
+    "ritual/demo.3mf": "04b790257829d612a57602527c1adec7",
+    "ritual/demo.step": "7a94c54b476c795b26e7b6203d5e5960",
+    "illuminations/sigil.png": "7f07534c928495b3aecbec024e4d6917",
+    "illuminations/talismans/base.png": "79300f378bc6e90fce674bab1e15830b",
+    "illuminations/talismans/cap.png": "1533969cc38ecb253d662dcd63729d30",
+    "illuminations/rites/01-screws.png": "3a4d467d9c4aff7bf5ab2ca02f9e946f",
+    "illuminations/unveiling.png": "adb356496fa670114350ef9e732aeafc",
+    "manifestation/demo.3mf": "3aa33c16e253aded7bfa8382ffe7e539",
+    "manifestation/demo.gcode.3mf": "d466c735b66ccb29b0639294cd13310f",
+    "reagents.csv": "c4201c028ec8a74dd283323c1c43b64b",
+    "reagents.json": "7f5b1c63a92bd2520a56891ed1298b59",
+    "reagents.md": "fb7a70aa9f187b8c75bfa0d0abcd6480",
+    "README.md": "7ea2cd0711ae5037a1754f9609c48945"
+  }
+}

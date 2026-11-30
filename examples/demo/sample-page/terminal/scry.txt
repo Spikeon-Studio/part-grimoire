@@ -1,0 +1,8 @@
+$ part-grimoire scry demo
+Demo v1.0 (occt engine), incantation demo.py
+
+aspect (default)
+  talisman base: exact, 19.0 cm³
+  talisman cap: exact, 4.7 cm³
+  rite screws: 5 items
+  reagent cost $0.87

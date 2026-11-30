@@ -7,7 +7,7 @@ from partgrimoire import reference, rubric
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / 'docs'
-PAGES = sorted([ROOT / 'README.md', *DOCS.glob('*.md')])
+PAGES = sorted([ROOT / 'README.md', *DOCS.glob('*.md'), *ROOT.glob('examples/**/README.md')])
 
 
 @pytest.mark.parametrize('name', sorted(reference.PAGES))
@@ -24,7 +24,7 @@ def test_the_rubric_reference_names_every_key():
             assert f'| `{key}` |' in text
 
 
-@pytest.mark.parametrize('page', PAGES, ids=lambda p: p.name)
+@pytest.mark.parametrize('page', PAGES, ids=lambda p: str(p.relative_to(ROOT)))
 def test_relative_links_point_to_files(page):
     for target in re.findall(r'\]\(([^)]+)\)|src="([^"]+)"', page.read_text()):
         link = next(t for t in target if t)
