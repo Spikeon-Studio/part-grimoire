@@ -1,0 +1,23 @@
+$ part-grimoire scry cable-clip
+Cable Clip v2.1 (occt engine), incantation clip.py
+
+aspect --cable-4
+  talisman base: exact, 2.0 cm³
+  talisman latch: exact, 2.9 cm³
+  rite magnet: 1 items
+  rite latch: 2 items
+  reagent cost $0.41
+
+aspect --cable-6
+  talisman base: exact, 2.0 cm³
+  talisman latch: exact, 3.4 cm³
+  rite magnet: 1 items
+  rite latch: 2 items
+  reagent cost $0.42
+
+aspect --cable-8
+  talisman base: exact, 2.0 cm³
+  talisman latch: exact, 3.7 cm³
+  rite magnet: 1 items
+  rite latch: 2 items
+  reagent cost $0.44
