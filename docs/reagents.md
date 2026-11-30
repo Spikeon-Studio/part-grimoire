@@ -98,8 +98,8 @@ A phantom is an item that shows in the pictures but is not a part of the product
 
 | File | Contents |
 | --- | --- |
-| `reagents.csv` | One row for each line. |
-| `reagents.json` | The lines, the total, the filament weight, and the names with no price. |
-| `reagents.md` | The table in Markdown. The page text has the same table. |
+| `bom.csv` | One row for each line. |
+| `bom.json` | The lines, the total, the filament weight, and the names with no price. |
+| `bom.md` | The table in Markdown. The page text has the same table. |
 
 All money is in dollars.

@@ -20,7 +20,8 @@ part-grimoire turns a part, written as a config file and Python CAD code
 | [The scrying glass](glass.md) | The window of `part-grimoire gaze`: cameras, exploded views, steps, the page text, the pictures, the reagents, and the cast |
 | [Scrying and cameras](scrying.md) | The pictures, the stored cameras, `visions.toml`, `divine`, and the optional Jev choice |
 | [Reagents](reagents.md) | Hardware items, prices, the reagent list (BOM), and phantoms |
-| [Fasteners](fasteners.md) | Metric and imperial screws, nuts, washers, and inserts, and `install()` for their holes |
+| [Fasteners](fasteners.md) | Metric and imperial screws, nuts, washers, and inserts, rails and T-nuts, and `install()` for their holes |
+| [Shells and outlines](shells.md) | Hollow pieces from a DXF outline, back covers with screws or clips, knockouts, and panel holes |
 | [The familiar](familiar.md) | Bambu Studio: the backends, the profiles, and the print files |
 | [The page](page.md) | The output folder, the spell, the colophon, and the seal |
 | [Troubleshooting](troubleshooting.md) | Errors and their causes |

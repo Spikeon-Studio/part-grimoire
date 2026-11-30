@@ -1,0 +1,43 @@
+$ part-grimoire cast cable-clip
+Cable Clip--cable-4 v2.1 → cable-clip/pages/cable-clip--cable-4
+[1/11] talismans — 0.5 s  base, latch
+[2/11] ritual — 0.1 s  4 items, 2 rites
+[3/11] STL and STEP of each talisman — 0.0 s
+[4/11] glyphs (DXF outlines) — 0.6 s
+[5/11] the bound form — 0.0 s
+[6/11] sigil and illuminations — 0.6 s  scrying gl
+[7/11] rites (exploded views) — 1.1 s  2 rites
+[8/11] manifestation with the familiar (Bambu Studio) — 2.3 s  docker, 0 h 12 min, 3.8 g
+[9/11] reagents (BOM) — 0.0 s  $0.41
+[10/11] page text and colophon — 0.0 s
+[11/11] the spell (zip of the page) — 0.0 s  cable-clip--cable-4.zip
+Cable Clip--cable-6 v2.1 → cable-clip/pages/cable-clip--cable-6
+[1/11] talismans — 0.3 s  base, latch
+[2/11] ritual — 0.0 s  4 items, 2 rites
+[3/11] STL and STEP of each talisman — 0.0 s
+[4/11] glyphs (DXF outlines) — 0.0 s
+[5/11] the bound form — 0.0 s
+[6/11] sigil and illuminations — 0.5 s  scrying gl
+[7/11] rites (exploded views) — 1.1 s  2 rites
+[8/11] manifestation with the familiar (Bambu Studio) — 2.4 s  docker, 0 h 14 min, 4.1 g
+[9/11] reagents (BOM) — 0.0 s  $0.42
+[10/11] page text and colophon — 0.0 s
+[11/11] the spell (zip of the page) — 0.0 s  cable-clip--cable-6.zip
+Cable Clip--cable-8 v2.1 → cable-clip/pages/cable-clip--cable-8
+[1/11] talismans — 0.3 s  base, latch
+[2/11] ritual — 0.0 s  4 items, 2 rites
+[3/11] STL and STEP of each talisman — 0.0 s
+[4/11] glyphs (DXF outlines) — 0.0 s
+[5/11] the bound form — 0.0 s
+[6/11] sigil and illuminations — 0.5 s  scrying gl
+[7/11] rites (exploded views) — 1.1 s  2 rites
+[8/11] manifestation with the familiar (Bambu Studio) — 2.7 s  docker, 0 h 18 min, 4.5 g
+[9/11] reagents (BOM) — 0.0 s  $0.44
+[10/11] page text and colophon — 0.0 s
+[11/11] the spell (zip of the page) — 0.0 s  cable-clip--cable-8.zip
+page: cable-clip/pages/cable-clip--cable-4
+spell: cable-clip/pages/cable-clip--cable-4.zip
+page: cable-clip/pages/cable-clip--cable-6
+spell: cable-clip/pages/cable-clip--cable-6.zip
+page: cable-clip/pages/cable-clip--cable-8
+spell: cable-clip/pages/cable-clip--cable-8.zip

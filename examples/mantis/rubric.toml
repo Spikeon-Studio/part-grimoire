@@ -1,0 +1,114 @@
+[chapter]
+name = "mantis"
+title = "ExoGuitar Mantis Wing Set"
+version = "1.6"
+description = "The body wings of the Mantis, a headless ExoGuitar. A long bass horn rises to a narrow tip, and a thin black treble horn curls out from the treble edge. The wings attach to a core of two 2020 aluminum rails: 250 mm at the bass side and 200 mm at the treble side. This is a simpler version of the ExoGuitar Mantis v1.6 by Spikeon Studio: two screws join the bass seam in place of the twist tube, the edges have no chamfer, and the page has no wiring steps. The license is the [ExoGuitar Free Parts License](https://exoguitar.com/licenses/free)."
+incantation = "mantis.py"
+author = "Spikeon Studio"
+license = "ExoGuitar Free Parts License"
+url = "https://exoguitar.com"
+
+[tinctures]
+default = "#3d6b4f"
+treble-horn = "#262626"
+upper-left-cover = "#a6a9ad"
+lower-left-cover = "#a6a9ad"
+right-cover = "#a6a9ad"
+
+[reagents."Strap button"]
+kind = "strap_button"
+d = 14
+h = 12
+price = 7.99
+pack = 2
+
+[reagents."Output jack"]
+kind = "jack"
+d = 9.5
+length = 30
+price = 3.50
+
+[reagents."M5 slide-in T-nut, 2020"]
+price = 8.99
+pack = 50
+
+[reagents."2020 rail, 250 mm"]
+kind = "extrusion"
+length = 250
+series = "2020"
+
+[reagents."2020 rail, 200 mm"]
+kind = "extrusion"
+length = 200
+series = "2020"
+
+[reagents."M5x10 button head screw"]
+price = 7.99
+pack = 50
+
+[reagents."M4x12 socket head screw"]
+price = 6.99
+pack = 50
+
+[reagents."M4 heat-set insert"]
+price = 9.99
+pack = 50
+
+[reagents."M3x20 button head screw, self-tapping"]
+price = 7.99
+pack = 50
+
+[rites.inserts]
+title = "Install the heat-set inserts"
+text = "Use a soldering iron to push the two M4 heat-set inserts into the seam face of the upper bass piece."
+
+[rites.join]
+title = "Join the bass wing"
+text = "Put the lower bass piece against the seam face of the upper bass piece. Install the two M4 screws from the pocket of the lower piece."
+
+[rites.straps]
+title = "Install the strap buttons"
+text = "Install one strap button on the bottom edge of the lower bass piece and one on the tip of the bass horn. Use one M3x20 self-tapping screw for each button."
+
+[rites.horn]
+title = "Attach the treble horn"
+text = "Put the band of the treble horn against the treble edge. Align the three holes. Install three M3x20 self-tapping screws from the outer face of the band."
+
+[rites.jack]
+title = "Install the output jack"
+text = "From the pocket, push the output jack through the hole in the treble edge. Install the washer and the nut on the outer face, then tighten the nut."
+
+[rites.controls]
+title = "Open the control positions"
+text = "The treble wing has three control positions. A thin cap closes each one. Push out the cap of each position that you use. Keep the other caps."
+
+[rites.rails]
+title = "Attach the wings to the rails"
+text = "Put four T-nuts into the outer slot of the bass rail and three into the treble rail, from the tail ends. Put each wing against its rail and align the holes in the flange with the T-nuts. Install the seven M5 screws from the pockets."
+
+[rites.covers]
+title = "Attach the back covers"
+text = "Hold each back cover at an angle and put its two hinge lugs into the slots at the rail edge of the recess. Turn the cover down into the recess, then push the latch edge until the tooth clicks into its notch. To remove a cover, push a small flat screwdriver into the notch next to the latch, push the latch strip in, and lift the latch edge."
+
+[materia]
+name = "PLA"
+density = 1.24
+price_per_kg = 20.0
+
+[scrying]
+camera = [-35, 30]
+size = 1200
+explode = 60
+
+[scrying.sigil]
+camera = [-30, 35]
+
+[manifestation]
+printer = "Bambu Lab H2D 0.4 nozzle"
+process = "0.20mm Standard @BBL H2D"
+filament = "Bambu PLA Basic @BBL H2D"
+tincture = "#3d6b4f"
+
+[manifestation.settings]
+sparse_infill_density = "15%"
+wall_loops = 3

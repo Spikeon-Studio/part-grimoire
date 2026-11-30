@@ -1,0 +1,20 @@
+$ part-grimoire scry mantis
+ExoGuitar Mantis Wing Set v1.6 (occt engine), incantation mantis.py
+
+aspect (default)
+  talisman upper-left: exact, 280.4 cm³
+  talisman lower-left: exact, 179.5 cm³
+  talisman right: exact, 272.6 cm³
+  talisman treble-horn: exact, 153.6 cm³
+  talisman upper-left-cover: exact, 33.8 cm³
+  talisman lower-left-cover: exact, 30.2 cm³
+  talisman right-cover: exact, 44.4 cm³
+  rite inserts: 2 items
+  rite join: 3 items
+  rite straps: 4 items
+  rite horn: 4 items
+  rite jack: 1 items
+  rite controls: 3 items
+  rite rails: 16 items
+  rite covers: 3 items
+  reagent cost $40.01

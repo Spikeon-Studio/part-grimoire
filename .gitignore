@@ -1,6 +1,11 @@
 __pycache__/
 *.egg-info/
 pages/
-*.spell.zip
+*.zip
 .pytest_cache/
 glass/target/
+
+# The large files of the Mantis example. Cast the chapter to make them.
+examples/mantis/output/assembly/mantis.stl
+examples/mantis/output/assembly/mantis.step
+examples/mantis/output/parts/*.step

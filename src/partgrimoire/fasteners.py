@@ -370,6 +370,26 @@ class Threaded:
 
 
 @dataclass(frozen=True)
+class Through:
+    """The screw goes through the part into an item outside the model, for example a T-nut in an aluminum rail or a
+    threaded hole in a metal part. `grip` is the thickness of the part below the seat. The cut is a clearance hole,
+    and the fastener has no end reagent: add the nut or the other item to the ritual yourself."""
+    grip: float = 0.0
+
+
+@dataclass(frozen=True)
+class RailNut:
+    """A T-nut in the slot of an aluminum rail holds the screw (see `extrusions`). `style` is "slide_in",
+    "drop_in", or "rock_in". `grip` is the thickness of the part below the seat: the outer face of the rail is at
+    `recess + grip`. The cut is a clearance hole, and the nut is a reagent of the fastener. For a horizontal screw,
+    the long side of the nut is horizontal, at 90 degrees to the screw: along a horizontal rail. For a rail in a
+    different direction, give `spin=90` to `install()`."""
+    style: str = 'slide_in'
+    grip: float = 0.0
+    series: str = '2020'
+
+
+@dataclass(frozen=True)
 class HeatSetInsert:
     """A heat-set insert holds the screw. A front insert goes in from the side of the head, with its top at `grip`
     below the seat. A back insert goes in from the opposite face, its end at `recess` below that face. A back insert
@@ -482,7 +502,9 @@ class Fastener:
         elif recess > 0 and self.head != 'grub':
             dk = max(sz.head(self.head)[0], sz.washer[1] if self.washer else 0.0)
             tool += cylinder(h=recess + AIR, d=dk + HEAD_GAP, fn=FN).move(z=-recess)
-        if isinstance(end, Threaded):
+        if isinstance(end, (Through, RailNut)):
+            tool += _bore(clear, -AIR, tip + TIP_GAP)
+        elif isinstance(end, Threaded):
             start = recess + end.grip
             tool += _bore(clear, -AIR, start + 0.001)
             tool += _bore(pilot(sz, self.tip_shape, self.thread), start, tip + TIP_GAP)
@@ -537,6 +559,11 @@ class Fastener:
             start = self.recess + end.grip if end.mount == 'front' else self.tip - sz.insert[1]
             parts.append(Part(insert_name(sz, self.thread), heat_set_insert(sz.name, self.system), self.point(start),
                               out, out if end.mount == 'front' else into, BRASS, 'end'))
+        elif isinstance(end, RailNut):
+            from . import extrusions
+            parts.append(Part(extrusions.nut_name(end.style, sz.name, end.series),
+                              extrusions.t_nut(end.style, sz.name, end.series), self.point(self.recess + end.grip),
+                              out, into, STEEL, 'end', self.spin))
         elif isinstance(end, (HexNut, SquareNut)):
             shape, build = ('hex', hex_nut) if isinstance(end, HexNut) else ('square', square_nut)
             m = (sz.hex_nut if shape == 'hex' else sz.square_nut)[1]
@@ -546,8 +573,9 @@ class Fastener:
 
     def check(self):
         sz, end, name = self.size, self.end, self.screw
-        if not isinstance(end, (Threaded, HeatSetInsert, HexNut, SquareNut)):
-            raise FastenerError(f'{name}: end must be Threaded, HeatSetInsert, HexNut, or SquareNut, not {end!r}')
+        if not isinstance(end, (Threaded, Through, RailNut, HeatSetInsert, HexNut, SquareNut)):
+            raise FastenerError(f'{name}: end must be Threaded, Through, RailNut, HeatSetInsert, HexNut, or '
+                                f'SquareNut, not {end!r}')
         if self.recess < 0 or getattr(end, 'recess', 0.0) < 0:
             raise FastenerError(f'{name}: a recess can not be less than 0')
         if getattr(end, 'grip', 0.0) < 0:
@@ -558,6 +586,19 @@ class Fastener:
             raise FastenerError(f'{name}: the length must be more than the head height')
         if self.tip_shape == 'self_tapping' and not isinstance(end, Threaded):
             raise FastenerError(f'{name}: a self-tapping screw cuts its thread in plastic; use end=Threaded()')
+        if isinstance(end, Through) and self.tip <= self.recess + end.grip:
+            raise FastenerError(f'{name}: the screw does not go through the grip; make it longer than '
+                                f'{self.recess + end.grip - self.head_seat:g} mm')
+        if isinstance(end, RailNut):
+            from . import extrusions
+            s = extrusions.series(end.series)
+            extrusions.t_nut(end.style, sz.name, end.series)      # checks the style and the size
+            if self.tip < self.recess + end.grip + s.lip + 1.0:
+                raise FastenerError(f'{name}: the screw does not reach the nut; make it '
+                                    f'{self.recess + end.grip + s.lip + 1.0 - self.tip:.1f} mm longer')
+            if self.tip > self.recess + end.grip + s.depth:
+                raise FastenerError(f'{name}: the screw goes past the bottom of the slot; make it '
+                                    f'{self.tip - self.recess - end.grip - s.depth:.1f} mm shorter')
         if isinstance(end, Threaded) and self.tip <= self.recess + end.grip + sz.d:
             raise FastenerError(f'{name}: the screw ends {self.tip - self.recess - end.grip:.2f} mm past the grip; '
                                 f'make it longer than {sz.d:g} mm past the grip, so that it holds')

@@ -1,0 +1,76 @@
+{
+  "name": "demo",
+  "version": "1.0",
+  "variant": {},
+  "build_hash": "39492b8850766f45ba833cb31e93327a087de6eeac21fab0aa492aeafcea94f9",
+  "author": "",
+  "license": "",
+  "part-grimoire": "0.6.0",
+  "auto": "off",
+  "cameras": {
+    "sigil": {
+      "camera": [
+        -50.0,
+        30.0
+      ],
+      "zoom": 1.0
+    },
+    "talisman:base": {
+      "camera": [
+        -50.0,
+        30.0
+      ],
+      "zoom": 1.0
+    },
+    "talisman:cap": {
+      "camera": [
+        -50.0,
+        30.0
+      ],
+      "zoom": 1.0
+    },
+    "rite:screws": {
+      "camera": [
+        -40,
+        35
+      ],
+      "zoom": 1.0
+    },
+    "unveiling": {
+      "camera": [
+        -50.0,
+        30.0
+      ],
+      "zoom": 1.0
+    }
+  },
+  "warnings": [],
+  "slice": {
+    "seconds": 1123.0,
+    "time": "0 h 19 min",
+    "grams": 12.3,
+    "plates": 1
+  },
+  "files": {
+    "parts/base.stl": "90711079de2515ee10d7a814eb7b7e97",
+    "parts/base.step": "4112d30b7f3e5aaae7d324e9e7dc6690",
+    "parts/cap.stl": "c3d81297e75008f4ca63df416b27b865",
+    "parts/cap.step": "8c040846e55e844cff304d409b52a99f",
+    "outlines/base.dxf": "cb90efe245202dc3f1929902eada3219",
+    "outlines/cap.dxf": "2b64483634199a41016ea70d5a619e7e",
+    "assembly/demo.stl": "d063ed467b9ad2a57fe6ba3c64554893",
+    "assembly/demo.3mf": "f8adc2ada33a6c9b43ffab72d4f605b2",
+    "assembly/demo.step": "0277d388d1b235dfca1c99b6574803f3",
+    "images/thumbnail.png": "7f07534c928495b3aecbec024e4d6917",
+    "images/parts/base.png": "79300f378bc6e90fce674bab1e15830b",
+    "images/parts/cap.png": "1533969cc38ecb253d662dcd63729d30",
+    "images/steps/01-screws.png": "3a4d467d9c4aff7bf5ab2ca02f9e946f",
+    "images/exploded.png": "adb356496fa670114350ef9e732aeafc",
+    "print/demo.3mf": "cc865cafb6d0979b0d15b2e04963dbcc",
+    "print/demo.gcode.3mf": "cf66217cb2b7214853629c9f73f8b240",
+    "bom.csv": "6ecdd5774f14fc60cbc8891f784a0152",
+    "bom.json": "da15993efba4c367bf0f714926867fce",
+    "bom.md": "e004201c04f65ed6ae9e9b8ae41fa64a",
+    "README.md": "0f9b787f5743efeeaf6c4a215be87f40"
+  }
+}

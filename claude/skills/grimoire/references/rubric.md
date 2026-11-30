@@ -173,10 +173,12 @@ Each kind has its seat at the origin and its axis along +z. The axis points out 
 | `kind` | Dimensions (mm) | Colour |
 | --- | --- | --- |
 | `bolt` | `d`, `length`, `s` (automatic), `head_h` (automatic) | `#b8bcc2` |
+| `extrusion` | `length`, `series` (default `"2020"`) | `#9ea3a8` |
 | `flat_washer` | `size`, `system` (default `"metric"`) | `#b8bcc2` |
 | `heat_set_insert` | `size`, `system` (default `"metric"`) | `#c9a54a` |
 | `hex_nut` | `size`, `system` (default `"metric"`) | `#b8bcc2` |
 | `insert` | `d`, `length`, `bore` (automatic) | `#c9a54a` |
+| `jack` | `d` (automatic), `length` (automatic), `thread` (automatic), `nut` (automatic) | `#b8bcc2` |
 | `machine_screw` | `size`, `length`, `head` (default `"socket"`), `bit` (default `"hex"`), `tip` (default `"flat"`), `thread` (default `"coarse"`), `thread_length` (default `"full"`), `system` (default `"metric"`) | `#b8bcc2` |
 | `magnet` | `d`, `h` | `#6f747c` |
 | `nut` | `d`, `s` (automatic), `h` (automatic) | `#b8bcc2` |
@@ -184,6 +186,8 @@ Each kind has its seat at the origin and its axis along +z. The axis points out 
 | `rod` | `d`, `length` | `#b8bcc2` |
 | `screw` | `d`, `length`, `head_d` (automatic), `head_h` (automatic) | `#b8bcc2` |
 | `square_nut` | `size`, `system` (default `"metric"`) | `#b8bcc2` |
+| `strap_button` | `d` (automatic), `h` (automatic), `neck` (automatic), `screw` (automatic) | `#3a3d42` |
+| `t_nut` | `size` (default `"M5"`), `style` (default `"slide_in"`), `series` (default `"2020"`) | `#b8bcc2` |
 | `washer` | `d`, `od` (automatic), `t` (automatic) | `#b8bcc2` |
 
 ## [rites.<key>]

@@ -47,8 +47,8 @@ jobs:
           part-grimoire augur || true
           part-grimoire cast examples/demo --no-manifest
           part-grimoire cast examples/cable-clip --no-manifest
-          test -f examples/demo/pages/demo.spell.zip
-          test -f examples/cable-clip/pages/cable-clip--cable-8/glyphs/latch.dxf
+          test -f examples/demo/pages/demo.zip
+          test -f examples/cable-clip/pages/cable-clip--cable-8/outlines/latch.dxf
 
   familiar:
     name: Familiar on ${{ matrix.os }}

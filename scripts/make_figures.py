@@ -353,10 +353,10 @@ def views():
     rb, _, talismans, r = clip()
     e = C.explode_distance(rb, r)
     latch = S.one('latch', talismans['latch'], rb.tincture('latch'), None)
-    cells = [(shot(r.bound(), (-35, 15), 420, square=True), 'sigil\nsigil.png'),
-             (shot(latch, (-35, 30), 420, square=True), 'illumination\ntalismans/latch.png'),
+    cells = [(shot(r.bound(), (-35, 15), 420, square=True), 'sigil\nthumbnail.png'),
+             (shot(latch, (-35, 30), 420, square=True), 'illumination\nparts/latch.png'),
              (shot(rites(r, e)['latch'], (-35, 15), 420), 'rite\nrites/02-latch.png'),
-             (shot(r.unveiling(e), (-35, 30), 420), 'unveiling\nunveiling.png')]
+             (shot(r.unveiling(e), (-35, 30), 420), 'unveiling\nexploded.png')]
     panels('views', cells, cols=4, label_size=13, cell_h=300)
 
 
@@ -701,7 +701,7 @@ def glyph_layers():
     cells = []
     for name, solid in t.items():
         path, _ = glyphs.draw(solid, WORK / f'{name}.dxf')
-        cells.append((draw_glyph(path), f'glyphs/{name}.dxf'))
+        cells.append((draw_glyph(path), f'outlines/{name}.dxf'))
     panels('glyph-layers', cells, frame=True, cell_h=320)
 
 
@@ -761,10 +761,10 @@ def getting_started():
     terminal('term-cast', box_cast.log, 'part-grimoire cast')
     terminal('term-recast', run('cast', 'my-box'), 'part-grimoire cast')
     page = box_cast()
-    ill = page / 'illuminations'
-    cells = [(Image.open(ill / 'sigil.png'), 'sigil.png')]
-    cells += [(Image.open(f), f'rites/{f.name}') for f in sorted((ill / 'rites').glob('*.png'))]
-    cells += [(Image.open(ill / 'unveiling.png'), 'unveiling.png')]
+    ill = page / 'images'
+    cells = [(Image.open(ill / 'thumbnail.png'), 'thumbnail.png')]
+    cells += [(Image.open(f), f'steps/{f.name}') for f in sorted((ill / 'steps').glob('*.png'))]
+    cells += [(Image.open(ill / 'exploded.png'), 'exploded.png')]
     panels('my-box-pictures', cells, cell_h=300, label_size=13)
     terminal('term-divine', run('divine', 'my-box') + '$ cat my-box/visions.toml\n' +
              (BOX / 'visions.toml').read_text(), 'part-grimoire divine')
@@ -784,13 +784,13 @@ def page_files():
                 out += tree(x, prefix + ('    ' if last else '│   '))
         return out
     terminal('term-page-tree', 'my-box/pages/\n' + '\n'.join(tree(page.parent)), 'the page folder', max_lines=40)
-    colophon = json.loads((page / 'colophon.json').read_text())
+    colophon = json.loads((page / 'build.json').read_text())
     colophon['files'] = dict(list(colophon['files'].items())[:4]) | {'…': '…'}
-    terminal('term-colophon', '$ cat my-box/pages/my-box/colophon.json\n' + json.dumps(colophon, indent=2),
-             'colophon.json', max_lines=40)
-    with zipfile.ZipFile(page.parent / 'my-box.spell.zip') as z:
+    terminal('term-colophon', '$ cat my-box/pages/my-box/build.json\n' + json.dumps(colophon, indent=2),
+             'build.json', max_lines=40)
+    with zipfile.ZipFile(page.parent / 'my-box.zip') as z:
         names = [f'{i.file_size:>9}  {i.filename}' for i in z.infolist()]
-    terminal('term-spell', '$ unzip -l my-box/pages/my-box.spell.zip\n   Length  Name\n' + '\n'.join(names),
+    terminal('term-spell', '$ unzip -l my-box/pages/my-box.zip\n   Length  Name\n' + '\n'.join(names),
              'the spell', max_lines=40)
 
 
@@ -913,7 +913,7 @@ def plates():
     rb, _, t, _ = clip()
     stls = [exports.stl(solid, WORK / f'{name}.stl') for name, solid in t.items()]
     segs, info = sliced(rb, stls, 'default')
-    panels('plate', [(plate_view(segs, 640), f'manifestation/cable-clip.gcode.3mf\n{info["time"]}, '
+    panels('plate', [(plate_view(segs, 640), f'print/cable-clip.gcode.3mf\n{info["time"]}, '
                                               f'{info["grams"]:.1f} g')], cell_h=460)
     cells = []
     for density in ('10%', '20%', '50%'):

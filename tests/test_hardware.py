@@ -5,7 +5,8 @@ from partgrimoire import hardware as hw
 SIZES = {'screw': {'d': 3, 'length': 8}, 'bolt': {'d': 3, 'length': 8}, 'nut': {'d': 3}, 'insert': {'d': 4, 'length': 5},
          'washer': {'d': 3}, 'magnet': {'d': 6, 'h': 2}, 'rod': {'d': 2, 'length': 30}, 'pad': {'d': 8, 't': 1},
          'machine_screw': {'size': 3, 'length': 8}, 'hex_nut': {'size': 3}, 'square_nut': {'size': 3},
-         'flat_washer': {'size': 3}, 'heat_set_insert': {'size': 3}}
+         'flat_washer': {'size': 3}, 'heat_set_insert': {'size': 3}, 'strap_button': {}, 'jack': {},
+         'extrusion': {'length': 40}, 't_nut': {'size': 'M4', 'style': 'drop_in'}}
 
 
 def test_every_kind_has_sizes_here():

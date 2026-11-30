@@ -65,7 +65,7 @@ part-grimoire scry my-box
 part-grimoire cast my-box
 ```
 
-The cast shows one line for each stage. When it stops, the page is in `my-box/pages/my-box/` and the spell is `my-box/pages/my-box.spell.zip`. Open `my-box/pages/my-box/README.md` to read the page text.
+The cast shows one line for each stage. When it stops, the page is in `my-box/pages/my-box/` and the spell is `my-box/pages/my-box.zip`. Open `my-box/pages/my-box/README.md` to read the page text.
 
 ![The cast shows one line for each stage, with its time.](https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/docs/assets/figures/term-cast.png)
 

@@ -12,10 +12,10 @@ These pictures and the page text below come from one cast of the [cable clip exa
 
 <table>
 <tr>
-<td align="center"><img src="https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/examples/cable-clip/sample-page/illuminations/sigil.png" width="200" alt="The assembled cable clip"><br><sub>The sigil</sub></td>
-<td align="center"><img src="https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/examples/cable-clip/sample-page/illuminations/rites/01-magnet.png" width="160" alt="Rite 1: the magnet goes into the bottom of the base"><br><sub>Rite 1: Install the magnet</sub></td>
-<td align="center"><img src="https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/examples/cable-clip/sample-page/illuminations/rites/02-latch.png" width="150" alt="Rite 2: the latch and the screw go on the base"><br><sub>Rite 2: Attach the latch</sub></td>
-<td align="center"><img src="https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/examples/cable-clip/sample-page/illuminations/unveiling.png" width="95" alt="The unveiling: all the items, exploded"><br><sub>The unveiling</sub></td>
+<td align="center"><img src="https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/examples/cable-clip/output/images/thumbnail.png" width="200" alt="The assembled cable clip"><br><sub>Thumbnail</sub></td>
+<td align="center"><img src="https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/examples/cable-clip/output/images/steps/01-magnet.png" width="160" alt="Step 1: the magnet goes into the bottom of the base"><br><sub>Step 1: Install the magnet</sub></td>
+<td align="center"><img src="https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/examples/cable-clip/output/images/steps/02-latch.png" width="150" alt="Step 2: the latch and the screw go on the base"><br><sub>Step 2: Attach the latch</sub></td>
+<td align="center"><img src="https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/examples/cable-clip/output/images/exploded.png" width="95" alt="Exploded view: all the items"><br><sub>Exploded view</sub></td>
 </tr>
 </table>
 
@@ -27,26 +27,26 @@ The cast also writes the instructions. This is part of the page text that it wro
 > | --- | --- |
 > | Overall size | 26.0 × 14.0 × 19.8 mm |
 > | Print time (Bambu Lab P1S 0.4 nozzle) | 0 h 14 min |
-> | Filament from the familiar | 4.1 g |
-> | Cost of the reagents | $0.42 |
+> | Filament from the slicer | 4.1 g |
+> | Cost of the parts | $0.42 |
 >
-> **Reagents**
+> **Bill of materials**
 >
 > | Item | Type | Qty | Used in | Unit | Cost |
 > | --- | --- | --: | --- | --: | --: |
-> | base | talisman, 2.6 g | 1 | start | $0.06 | $0.06 |
-> | latch | talisman, 4.2 g | 1 | latch | $0.09 | $0.09 |
-> | 6x3 magnet | reagent | 1 | magnet | $0.20 | $0.20 |
-> | M3x12 screw | reagent | 1 | latch | $0.07 | $0.07 |
+> | base | printed, 2.6 g | 1 | start | $0.06 | $0.06 |
+> | latch | printed, 4.2 g | 1 | latch | $0.09 | $0.09 |
+> | 6x3 magnet | hardware | 1 | magnet | $0.20 | $0.20 |
+> | M3x12 screw | hardware | 1 | latch | $0.07 | $0.07 |
 > | **Total** | | | | | **$0.42** |
 >
-> **Rite 1: Install the magnet**
+> **Step 1: Install the magnet**
 >
 > Push the magnet into the pocket in the bottom of the base. Use a drop of glue.
 >
 > You need: 1 × 6x3 magnet
 
-Read [the full page](https://github.com/Spikeon-Studio/part-grimoire/blob/main/examples/cable-clip/sample-page/README.md) as the cast wrote it. The [demo example](https://github.com/Spikeon-Studio/part-grimoire/blob/main/examples/demo/README.md) shows a smaller part.
+Read [the full page](https://github.com/Spikeon-Studio/part-grimoire/blob/main/examples/cable-clip/output/README.md) as the cast wrote it. The [demo example](https://github.com/Spikeon-Studio/part-grimoire/blob/main/examples/demo/README.md) shows a smaller part. The [Mantis example](https://github.com/Spikeon-Studio/part-grimoire/blob/main/examples/mantis/README.md) shows a large part: the body wings of a guitar, with seven printed pieces, clip covers, and 2020 rails.
 
 ## What a cast makes
 
@@ -142,9 +142,9 @@ My Box v1.0 → my-box/pages/my-box
 [8/11] manifestation with the familiar (Bambu Studio) — 2.3 s  docker, 0 h 20 min, 12.1 g
 [9/11] reagents (BOM) — 0.0 s  $1.15
 [10/11] page text and colophon — 0.1 s
-[11/11] the spell (zip of the page) — 0.2 s  my-box.spell.zip
+[11/11] the spell (zip of the page) — 0.2 s  my-box.zip
 page: my-box/pages/my-box
-spell: my-box/pages/my-box.spell.zip
+spell: my-box/pages/my-box.zip
 ```
 
 Open `my-box/pages/my-box/README.md` to read the instructions. These are the pictures in it:

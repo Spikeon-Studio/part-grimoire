@@ -1,0 +1,187 @@
+{
+  "name": "mantis",
+  "version": "1.6",
+  "variant": {},
+  "build_hash": "f08f1cc22069fdb0b6e16c9c67d9475474bc5359762c684b21ebf76f836a887b",
+  "author": "Spikeon Studio",
+  "license": "ExoGuitar Free Parts License",
+  "part-grimoire": "0.6.0",
+  "auto": "off",
+  "cameras": {
+    "sigil": {
+      "camera": [
+        -30.0,
+        35.0
+      ],
+      "zoom": 1.0
+    },
+    "talisman:upper-left": {
+      "camera": [
+        -35.0,
+        30.0
+      ],
+      "zoom": 1.0
+    },
+    "talisman:lower-left": {
+      "camera": [
+        -35.0,
+        30.0
+      ],
+      "zoom": 1.0
+    },
+    "talisman:right": {
+      "camera": [
+        -35.0,
+        30.0
+      ],
+      "zoom": 1.0
+    },
+    "talisman:treble-horn": {
+      "camera": [
+        -35.0,
+        30.0
+      ],
+      "zoom": 1.0
+    },
+    "talisman:upper-left-cover": {
+      "camera": [
+        -35.0,
+        30.0
+      ],
+      "zoom": 1.0
+    },
+    "talisman:lower-left-cover": {
+      "camera": [
+        -35.0,
+        30.0
+      ],
+      "zoom": 1.0
+    },
+    "talisman:right-cover": {
+      "camera": [
+        -35.0,
+        30.0
+      ],
+      "zoom": 1.0
+    },
+    "rite:inserts": {
+      "camera": [
+        -35.0,
+        -40.0
+      ],
+      "zoom": 1.0
+    },
+    "rite:join": {
+      "camera": [
+        -35.0,
+        -40.0
+      ],
+      "zoom": 1.0
+    },
+    "rite:straps": {
+      "camera": [
+        -35.0,
+        -40.0
+      ],
+      "zoom": 1.0
+    },
+    "rite:horn": {
+      "camera": [
+        -35.0,
+        30.0
+      ],
+      "zoom": 1.0
+    },
+    "rite:jack": {
+      "camera": [
+        -35.0,
+        -40.0
+      ],
+      "zoom": 1.0
+    },
+    "rite:controls": {
+      "camera": [
+        -35.0,
+        30.0
+      ],
+      "zoom": 1.0
+    },
+    "rite:rails": {
+      "camera": [
+        -35.0,
+        -40.0
+      ],
+      "zoom": 1.0
+    },
+    "rite:covers": {
+      "camera": [
+        -35.0,
+        -40.0
+      ],
+      "zoom": 1.0
+    },
+    "unveiling": {
+      "camera": [
+        -35.0,
+        30.0
+      ],
+      "zoom": 1.0
+    }
+  },
+  "warnings": [],
+  "slice": {
+    "seconds": 41544.0,
+    "time": "11 h 32 min",
+    "grams": 600.47,
+    "plates": 3
+  },
+  "files": {
+    "parts/upper-left.stl": "14db326d41449cf83021526d201d7b76",
+    "parts/upper-left.step": "ad3e0018ccc5f30e315d9220544bd4b7",
+    "parts/lower-left.stl": "3996d3eddef6513e8b16b0f6f7f1b978",
+    "parts/lower-left.step": "0a647c5c06e1e366278fef798fdd1d12",
+    "parts/right.stl": "b9f4ef0a2d379bc028e071cdd6c4c1ba",
+    "parts/right.step": "ea99b74d752fef5e832dabe1e258f9a8",
+    "parts/treble-horn.stl": "9070fd9be6e83ebcb24c23ea1ee0a4f8",
+    "parts/treble-horn.step": "36768b18c2020cb4313d1a9e7cc7560c",
+    "parts/upper-left-cover.stl": "adb3b2913dd51d11d9fe2cc5ef3fbb90",
+    "parts/upper-left-cover.step": "cbc5635356fccb5f11ac621ca76fa38d",
+    "parts/lower-left-cover.stl": "651984d97df6c878c88e6e093610166c",
+    "parts/lower-left-cover.step": "61334610d6c2086ab4cebf9120a67e3d",
+    "parts/right-cover.stl": "b1e908d9b3d2c017172bd61ab83d8d25",
+    "parts/right-cover.step": "7b6e75f97c885391778663907108c1f0",
+    "outlines/upper-left.dxf": "0a00e934df7a2a8316fc6f928a1ba8df",
+    "outlines/lower-left.dxf": "894e0bb94433a3480b96f0f37274dd9c",
+    "outlines/right.dxf": "21d536af6db55163f7687719f1ac1dbf",
+    "outlines/treble-horn.dxf": "011e8300d4f8dee705eae98a9137c0fd",
+    "outlines/upper-left-cover.dxf": "59dceb0751c9c98d36409ff51d96af48",
+    "outlines/lower-left-cover.dxf": "0bb3a6e04c13385e366e920059ca72ea",
+    "outlines/right-cover.dxf": "57bee5ad4a22982e54fd5eac26f80242",
+    "assembly/mantis.stl": "c41ea4b7b3da78056cc2068fd73cd1c4",
+    "assembly/mantis.3mf": "30bdec2face589eb6f9ee306e4ddf999",
+    "assembly/mantis.step": "3e3cd50cb7dbb00b90305030bf75e597",
+    "images/thumbnail.png": "9805b0bfa46167b2944f8511dced827b",
+    "images/parts/upper-left.png": "c4c1c0f9fa2368267eb6a9256911c843",
+    "images/parts/lower-left.png": "71e42b1f2db88e1f00736bd8d846259f",
+    "images/parts/right.png": "cd812d506b0f4929d7d0f4ff710cbf41",
+    "images/parts/treble-horn.png": "2fcd96e6d97eb73867d2040b1b7b4631",
+    "images/parts/upper-left-cover.png": "4761e0d4843fe0b7d4fc06d65ac6effc",
+    "images/parts/lower-left-cover.png": "e47333b31e7783447b85a9ba1b1a467c",
+    "images/parts/right-cover.png": "8194c6aac3e4d4f723f4eab6a9a44276",
+    "images/steps/01-inserts.png": "a94534934b89449b464baea2e9606fe5",
+    "images/steps/02-join.png": "44fd792e32935d7b585463f7cdbc2185",
+    "images/steps/03-straps.png": "61337aefd12a20a887fb620ee85942f2",
+    "images/steps/04-horn.png": "276dba4b2facc30a29719d945c321acc",
+    "images/steps/05-jack.png": "2a1c6069c498b6571dd7dc78b330f71b",
+    "images/steps/06-controls.png": "98b4711c126c2e2333c7080c66e01864",
+    "images/steps/07-rails.png": "84a466c231c0b8e422be6700cc55e2e8",
+    "images/steps/08-covers.png": "440da3529a4b8c182b9fd8bd80d4571b",
+    "images/exploded.png": "6c659705c4e9a87f0d8400c81aed5002",
+    "print/mantis.3mf": "4418150904012d3270b13b0f36375782",
+    "print/mantis.gcode.3mf": "c719072cbe49213fdbf0a5816c617c8d",
+    "bom.csv": "f2db6ca8e83b4313e62f9955c57f5417",
+    "bom.json": "aadbb5f302b50f29087bc88d82ae342a",
+    "bom.md": "d39de58cb73ac528d1937d0737fb4f3e",
+    "README.md": "de75a8acc2bafd400204c82744a155a7"
+  }
+}

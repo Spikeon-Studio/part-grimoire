@@ -87,6 +87,26 @@ def settings(key=None):
     return out
 
 
+SLICER_MEMORY = '12g'     # the default memory limit of the slicer
+
+
+def slicer_memory():
+    """The memory limit of the slicer, for example "12g". The PARTGRIMOIRE_SLICER_MEMORY variable changes it."""
+    value = os.environ.get('PARTGRIMOIRE_SLICER_MEMORY', SLICER_MEMORY).strip().lower()
+    if not re.fullmatch(r'\d+(\.\d+)?[kmg]?', value):
+        raise FamiliarError(f'PARTGRIMOIRE_SLICER_MEMORY={value!r}: use a size such as 8g or 12000m')
+    return value
+
+
+def _memory_scope():
+    """A systemd scope with the memory limit, on Linux with systemd. Other systems run the slicer with no limit."""
+    bus = Path(os.environ.get('XDG_RUNTIME_DIR', '/nonexistent')) / 'bus'
+    if not sys.platform.startswith('linux') or not shutil.which('systemd-run') or not bus.exists():
+        return []
+    limit = slicer_memory().upper()
+    return ['systemd-run', '--user', '--scope', '--quiet', '-p', f'MemoryMax={limit}', '-p', 'MemorySwapMax=0']
+
+
 def split_command(command):
     """The words of a command. A path to a file that exists is one word, also with spaces in it, as in
     C:\\Program Files\\Bambu Studio\\bambu-studio.exe."""
@@ -117,17 +137,20 @@ class Familiar:
         return self.slicer.label
 
     def run(self, args, workdir):
+        """Run the slicer. A memory limit (see `slicer_memory()`) stops a slicer that uses too much memory, before
+        the computer runs out of memory and the kernel stops other programs."""
         workdir = Path(workdir).resolve()
         env = {**os.environ, **self.slicer.env} if sys.platform.startswith('linux') else None
         if self.backend == 'docker':
             user = ['-u', f'{os.getuid()}:{os.getgid()}'] if hasattr(os, 'getuid') else []
-            cmd = ['docker', 'run', '--rm'] + user + ['-v', f'{workdir}:/work', '-w', '/work', self.image] + \
-                [_in_container(a, workdir) for a in args]
+            limit = slicer_memory()
+            cmd = ['docker', 'run', '--rm', '--memory', limit, '--memory-swap', limit] + user + \
+                ['-v', f'{workdir}:/work', '-w', '/work', self.image] + [_in_container(a, workdir) for a in args]
         elif self.backend == 'flatpak':
-            cmd = _xvfb() + ['flatpak', 'run', f'--filesystem={workdir}', f'--command={self.slicer.flatpak_command}',
+            cmd = _memory_scope() + _xvfb() + ['flatpak', 'run', f'--filesystem={workdir}', f'--command={self.slicer.flatpak_command}',
                              self.slicer.flatpak] + args
         else:
-            cmd = _xvfb() + split_command(self.command) + args
+            cmd = _memory_scope() + _xvfb() + split_command(self.command) + args
         try:
             return subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace',
                                   timeout=self.timeout, cwd=workdir, env=env)

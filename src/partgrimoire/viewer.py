@@ -16,6 +16,7 @@ from importlib.resources import files
 from mcp.server.apps import Apps, ResourceCsp
 from mcp_types import CallToolResult, TextContent
 
+from . import layout as L
 from .pagefiles import PageError, guarded, list_pictures, pages_of, picture_path, summary
 
 URI = 'ui://part-grimoire/page.html'
@@ -36,7 +37,7 @@ def page_entry(page):
     entry = summary(page)
     entry['name'] = page.name
     entry['pictures'] = [{'key': key, 'label': label(key)} for key in list_pictures(page)]
-    reagents = page / 'reagents.json'
+    reagents = page / L.BOM_JSON
     entry['reagents'] = json.loads(reagents.read_text()).get('lines', []) if reagents.is_file() else []
     entry['mesh'] = bound_form(page) is not None
     return entry
@@ -44,7 +45,7 @@ def page_entry(page):
 
 def bound_form(page):
     """The 3MF file of the bound form, if the page has one."""
-    found = sorted((page / 'ritual').glob('*.3mf'))
+    found = sorted((page / L.ASSEMBLY).glob('*.3mf'))
     return found[0] if found else None
 
 
@@ -126,7 +127,7 @@ def page_mesh(page: str) -> CallToolResult:
     [folder] = pages_of(page)
     path = bound_form(folder)
     if path is None:
-        raise PageError(f'{folder} has no bound form (ritual/*.3mf)')
+        raise PageError(f'{folder} has no bound form ({L.ASSEMBLY}/*.3mf)')
     if path.stat().st_size > MESH_LIMIT:
         raise PageError(f'{path} is too large for the viewer ({path.stat().st_size // 1_000_000} MB)')
     objects = read_3mf(path)

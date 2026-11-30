@@ -10,6 +10,7 @@ from mcp.server.mcpserver import MCPServer
 
 from . import __version__, api
 from . import cast as cast_mod
+from . import layout as L
 from .pagefiles import PARTS, PageError, guarded, pages_of, picture_path, small_image, summary
 from .viewer import apps
 
@@ -72,7 +73,7 @@ def cast(chapter: str, aspects: dict[str, str] | None = None, force: bool = Fals
     result = {'pages': [summary(page) for page in pages], 'log': log[-40:]}
     content = [json.dumps(result, indent=1)]
     for page in pages:
-        sigil = page / 'illuminations' / 'sigil.png'
+        sigil = page / L.THUMBNAIL
         if sigil.is_file():
             content += [f'sigil of {page.name}:', small_image(sigil, sigil_px)]
     return content
@@ -103,10 +104,10 @@ def read_page(page: str, parts: list[str] | None = None) -> dict:
     for folder in pages_of(page):
         entry = {'page': str(folder)}
         if 'colophon' in parts:
-            entry['colophon'] = json.loads((folder / 'colophon.json').read_text())
+            entry['colophon'] = json.loads((folder / L.RECORD).read_text())
             entry['colophon'].pop('files', None)
-        if 'reagents' in parts and (folder / 'reagents.json').is_file():
-            entry['reagents'] = json.loads((folder / 'reagents.json').read_text())
+        if 'reagents' in parts and (folder / L.BOM_JSON).is_file():
+            entry['reagents'] = json.loads((folder / L.BOM_JSON).read_text())
         if 'readme' in parts and (folder / 'README.md').is_file():
             entry['readme'] = (folder / 'README.md').read_text()
         if 'files' in parts:

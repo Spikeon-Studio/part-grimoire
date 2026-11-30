@@ -259,6 +259,7 @@ def test_the_native_backend_runs_the_command_with_spaces(tmp_path, monkeypatch):
         return familiar.subprocess.CompletedProcess(cmd, 0, '', '')
     monkeypatch.setattr(familiar.subprocess, 'run', fake_run)
     monkeypatch.setattr(familiar, '_xvfb', lambda: [])
+    monkeypatch.setattr(familiar, '_memory_scope', lambda: [])
     f = familiar.Familiar(backend='native', command=str(binary), profiles=tmp_path, slicer='anycubic')
     f.run(['--slice', '0'], tmp_path)
     assert seen == {'cmd': [str(binary), '--slice', '0'], 'encoding': 'utf-8'}

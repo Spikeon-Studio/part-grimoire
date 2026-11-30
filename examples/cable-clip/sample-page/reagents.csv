@@ -1,5 +1,0 @@
-name,kind,qty,used_in,unit_price,cost,pack,packs,grams,url
-base,talisman,1,start,0.06,0.06,1,1,2.6,
-latch,talisman,1,latch,0.09,0.09,1,1,4.2,
-6x3 magnet,reagent,1,magnet,0.20,0.20,50,1,,
-M3x12 screw,reagent,1,latch,0.07,0.07,100,1,,https://example.com/m3-screws

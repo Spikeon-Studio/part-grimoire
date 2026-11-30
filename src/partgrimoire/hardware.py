@@ -77,6 +77,23 @@ def pad(d, t):
     return cylinder(h=t, d=d)
 
 
+@kind('strap_button', BLACK)
+def strap_button(d=14.0, h=12.0, neck=8.0, screw=3.0):
+    """A guitar strap button. The base sits on the seat and the head is at the top."""
+    base = cylinder(h=0.3 * h, d=d)
+    stem = cylinder(h=0.4 * h, d=neck).move(z=0.3 * h)
+    head = cylinder(h=0.3 * h, d=d).move(z=0.7 * h)
+    return base + stem + head - cylinder(h=h + 2, d=screw + 2.5).move(z=h - 2.5)
+
+
+@kind('jack', STEEL)
+def jack(d=9.5, length=30.0, thread=10.0, nut=14.0):
+    """A panel-mount jack. The thread and the nut are above the seat (the outer face) and the body is below."""
+    body = cylinder(h=length - thread, d=1.6 * d).move(z=-(length - thread))
+    sleeve = cylinder(h=thread, d=d) - cylinder(h=thread + 1, d=0.7 * d).move(z=0.5)
+    return body + sleeve + hexagon(nut, 2.5).move(z=0.5)
+
+
 def model(name, spec):
     if 'kind' not in spec:
         raise ReagentError(f'reagent "{name}": the rubric needs kind = one of {", ".join(sorted(KINDS))}')
@@ -91,4 +108,4 @@ def model(name, spec):
     return solid, spec.get('tincture', color)
 
 
-from . import fasteners  # noqa: E402,F401 - registers the metric kinds
+from . import extrusions, fasteners  # noqa: E402,F401 - registers the rail and the metric kinds

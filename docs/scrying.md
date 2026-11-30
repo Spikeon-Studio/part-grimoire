@@ -4,10 +4,10 @@ Scrying makes the pictures of a page:
 
 | Picture | View key | File |
 | --- | --- | --- |
-| The sigil (thumbnail) of the bound form | `sigil` | `illuminations/sigil.png` |
-| The illumination of each talisman | `talisman:<name>` | `illuminations/talismans/<name>.png` |
-| The exploded view of each rite | `rite:<key>` | `illuminations/rites/NN-<key>.png` |
-| The unveiling: the exploded view of all rites | `unveiling` | `illuminations/unveiling.png` |
+| The sigil (thumbnail) of the bound form | `sigil` | `images/thumbnail.png` |
+| The illumination of each talisman | `talisman:<name>` | `images/parts/<name>.png` |
+| The exploded view of each rite | `rite:<key>` | `images/steps/NN-<key>.png` |
+| The unveiling: the exploded view of all rites | `unveiling` | `images/exploded.png` |
 
 ![The four kinds of picture of the cable-clip example.](assets/figures/views.png)
 
@@ -48,7 +48,7 @@ For each view, part-grimoire uses the first camera that it finds in this sequenc
 
 Each value comes from its own source. For example, the rubric can set only `zoom` for a view, and `visions.toml` can set its `camera`.
 
-The colophon of each page (`colophon.json`) records the camera that each view used, in `cameras`.
+The colophon of each page (`build.json`) records the camera that each view used, in `cameras`.
 
 ## Store cameras in the rubric
 

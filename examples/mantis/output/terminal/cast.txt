@@ -1,0 +1,15 @@
+$ part-grimoire cast mantis
+ExoGuitar Mantis Wing Set v1.6 → mantis/pages/mantis
+[1/11] talismans — 20.2 s  upper-left, lower-left, right, treble-horn, upper-left-cover, lower-left-cover, right-cover
+[2/11] ritual — 7.4 s  38 items, 8 rites
+[3/11] STL and STEP of each talisman — 2.2 s
+[4/11] glyphs (DXF outlines) — 1.7 s
+[5/11] the bound form — 5.3 s
+[6/11] sigil and illuminations — 1.5 s  scrying gl
+[7/11] rites (exploded views) — 11.8 s  8 rites
+[8/11] manifestation with the familiar (Bambu Studio) — 10.4 s  docker, 11 h 32 min, 600.5 g
+[9/11] reagents (BOM) — 0.0 s  $40.01
+[10/11] page text and colophon — 0.1 s
+[11/11] the spell (zip of the page) — 1.2 s  mantis.zip
+page: mantis/pages/mantis
+spell: mantis/pages/mantis.zip
