@@ -71,9 +71,9 @@ def test_settings_file_and_env(tmp_path, monkeypatch):
     monkeypatch.setattr(familiar, 'SETTINGS', f)
     monkeypatch.delenv('PART_GRIMOIRE_FAMILIAR', raising=False)
     s = familiar.Familiar()
-    assert (s.backend, s.command, str(s._profiles)) == ('native', '/opt/bambu/bambu-studio', '/p')
+    assert (s.backend, s.command, s._profiles) == ('native', '/opt/bambu/bambu-studio', familiar.Path('/p'))
     monkeypatch.setenv('PART_GRIMOIRE_FAMILIAR', 'none')
-    with pytest.raises(familiar.FamiliarError, match='install.sh'):
+    with pytest.raises(familiar.FamiliarError, match='is not installed'):
         familiar.Familiar()
 
 
@@ -126,3 +126,139 @@ def test_layers_come_from_the_process_and_its_overrides(profiles):
     assert familiar.layers(presets, cfg) == (0.2, 0.2)
     cfg['settings'] = {'layer_height': 0.12, 'initial_layer_print_height': '0.3'}
     assert familiar.layers(presets, cfg) == (0.3, 0.12)
+
+
+def test_the_anycubic_familiar_has_its_own_settings_table(tmp_path, monkeypatch):
+    f = tmp_path / 'settings.toml'
+    f.write_text('[familiar]\nbackend = "docker"\n\n[familiar.anycubic]\nbackend = "native"\n'
+                 'command = "/usr/bin/AnycubicSlicerNext"\nprofiles = "/p"\n')
+    monkeypatch.setattr(familiar, 'SETTINGS', f)
+    monkeypatch.delenv('PART_GRIMOIRE_FAMILIAR', raising=False)
+    assert familiar.settings() == {'backend': 'docker'}
+    s = familiar.Familiar(slicer='anycubic')
+    assert (s.label, s.backend, s.command, s._profiles) == ('Anycubic Slicer Next', 'native',
+                                                            '/usr/bin/AnycubicSlicerNext', familiar.Path('/p'))
+    with pytest.raises(familiar.FamiliarError, match='no familiar'):
+        familiar.Familiar(slicer='cura')
+
+
+def test_the_anycubic_familiar_has_no_docker_backend(tmp_path, monkeypatch):
+    monkeypatch.setattr(familiar, 'SETTINGS', tmp_path / 'none.toml')
+    monkeypatch.setenv('PART_GRIMOIRE_FAMILIAR', 'docker')
+    with pytest.raises(familiar.FamiliarError, match=r"not installed \(backend 'docker'\)"):
+        familiar.Familiar(slicer='anycubic')
+
+
+def test_the_anycubic_presets_and_the_pause_gcode(tmp_path):
+    root = tmp_path / 'profiles'
+    files = {
+        'machine/base.json': {'name': 'fdm_machine_common', 'instantiation': 'false', 'machine_pause_gcode': 'M601'},
+        'machine/s1.json': {'name': 'Anycubic Kobra S1 0.4 nozzle', 'inherits': 'fdm_machine_common'},
+        'process/q.json': {'name': '0.20mm Standard @Anycubic Kobra S1', 'layer_height': '0.2'},
+    }
+    for rel, data in files.items():
+        path = root / 'Anycubic' / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data))
+    p = familiar.Presets(root, 'Anycubic', 'Anycubic Slicer Next', 'anycubic')
+    assert p.names('machine') == ['Anycubic Kobra S1 0.4 nozzle']
+    assert p.pause_gcode('Anycubic Kobra S1 0.4 nozzle') == 'M601'
+    with pytest.raises(familiar.FamiliarError, match='lore machine --familiar anycubic'):
+        p.flat('machine', 'Bambu Lab P1S 0.4 nozzle')
+    with pytest.raises(familiar.FamiliarError, match='no Elegoo profiles'):
+        familiar.Presets(root, 'Elegoo')
+
+
+def test_the_pause_gcode_is_m400_u1_if_the_machine_has_none(profiles, tmp_path):
+    assert familiar.Presets(profiles).pause_gcode('Printer A') == 'M400 U1'
+    project = tmp_path / 'project.3mf'
+    with zipfile.ZipFile(project, 'w') as z:
+        z.writestr('Metadata/model_settings.config', MODEL_SETTINGS)
+    familiar.add_pauses(project, {'base.stl': [(1.0, 'magnet')]}, (0.2, 0.2), 'M601')
+    with zipfile.ZipFile(project) as z:
+        assert 'gcode="M601"' in z.read('Metadata/custom_gcode_per_layer.xml').decode()
+
+
+def _exe(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('')
+    path.chmod(0o755)
+    return path
+
+
+def _vendor(profiles, vendor):
+    (profiles / vendor / 'machine').mkdir(parents=True)
+    (profiles / vendor / 'machine' / 'm.json').write_text(json.dumps({'name': f'{vendor} printer'}))
+
+
+@pytest.mark.parametrize('key, app, exe', [('bambu', 'BambuStudio.app', 'BambuStudio'),
+                                           ('anycubic', 'Anycubic Slicer Next.app', 'AnycubicSlicerNext')])
+def test_find_the_slicer_and_its_profiles_on_macos(tmp_path, monkeypatch, key, app, exe):
+    monkeypatch.setattr(familiar.Path, 'home', lambda: tmp_path)
+    s = familiar.slicer(key)
+    assert familiar.find_native(s, 'darwin') is None
+    binary = _exe(tmp_path / 'Applications' / app / 'Contents' / 'MacOS' / exe)
+    assert familiar.find_native(s, 'darwin') == str(binary)
+    _vendor(binary.parent.parent / 'Resources' / 'profiles', s.vendor)
+    # macOS ignores the case of names (resources is Resources), and /var is a link to /private/var
+    assert familiar.native_profiles(s, str(binary)).samefile(binary.parent.parent / 'Resources' / 'profiles')
+
+
+@pytest.mark.parametrize('key, folder, exe', [('bambu', 'Bambu Studio', 'bambu-studio.exe'),
+                                              ('anycubic', 'AnycubicSlicerNext', 'AnycubicSlicerNext.exe')])
+def test_find_the_slicer_and_its_profiles_on_windows(tmp_path, monkeypatch, key, folder, exe):
+    for var in ('ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)', 'LOCALAPPDATA', 'PATH'):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv('ProgramFiles', str(tmp_path / 'Program Files'))
+    s = familiar.slicer(key)
+    assert familiar.find_native(s, 'win32') is None
+    binary = _exe(tmp_path / 'Program Files' / folder / exe)
+    assert familiar.find_native(s, 'win32') == str(binary)
+    _vendor(binary.parent / 'resources' / 'profiles', s.vendor)
+    assert familiar.native_profiles(s, str(binary)).samefile(binary.parent / 'resources' / 'profiles')
+
+
+@pytest.mark.skipif(familiar.sys.platform == 'win32', reason='a Linux binary has no .exe for the PATH search')
+def test_find_the_slicer_and_its_profiles_on_linux(tmp_path, monkeypatch):
+    s = familiar.slicer('anycubic')
+    binary = _exe(tmp_path / 'usr' / 'bin' / 'AnycubicSlicerNext')
+    monkeypatch.setenv('PATH', str(binary.parent))
+    assert familiar.find_native(s, 'linux') == str(binary)
+    _vendor(tmp_path / 'usr' / 'share' / 'AnycubicSlicerNext' / 'resources' / 'profiles', 'Anycubic')
+    assert familiar.native_profiles(s, 'AnycubicSlicerNext').samefile(
+        tmp_path / 'usr' / 'share' / 'AnycubicSlicerNext' / 'resources' / 'profiles')
+
+
+def test_a_command_with_spaces_in_its_path_is_one_word(tmp_path):
+    binary = _exe(tmp_path / 'Program Files' / 'Bambu Studio' / 'bambu-studio.exe')
+    assert familiar.split_command(str(binary)) == [str(binary)]
+    assert familiar.split_command('flatpak run app') == ['flatpak', 'run', 'app']
+
+
+def test_the_install_hint_of_each_os():
+    bambu, anycubic = familiar.slicer('bambu'), familiar.slicer('anycubic')
+    assert familiar.install_hint(bambu, 'linux') == 'Run ./install.sh'
+    assert familiar.install_hint(anycubic, 'linux') == 'Run ./install.sh --anycubic flatpak'
+    assert familiar.install_hint(anycubic, 'darwin') == f'Install Anycubic Slicer Next from {anycubic.url}'
+    assert familiar.install_hint(bambu, 'win32') == f'Install Bambu Studio from {bambu.url}'
+
+
+def test_docker_sees_the_work_folder_as_work_with_forward_slashes():
+    work = familiar.Path('C:\\Users\\me\\AppData\\Local\\Temp\\part-grimoire-bambu-x')
+    arg = f'{work}\\machine.json;{work}\\process.json'
+    assert familiar._in_container(arg, work) == '/work/machine.json;/work/process.json'
+    assert familiar._in_container('--arrange', work) == '--arrange'
+
+
+def test_the_native_backend_runs_the_command_with_spaces(tmp_path, monkeypatch):
+    binary = _exe(tmp_path / 'Program Files' / 'Slicer' / 'slicer.exe')
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen['cmd'], seen['encoding'] = cmd, kw.get('encoding')
+        return familiar.subprocess.CompletedProcess(cmd, 0, '', '')
+    monkeypatch.setattr(familiar.subprocess, 'run', fake_run)
+    monkeypatch.setattr(familiar, '_xvfb', lambda: [])
+    f = familiar.Familiar(backend='native', command=str(binary), profiles=tmp_path, slicer='anycubic')
+    f.run(['--slice', '0'], tmp_path)
+    assert seen == {'cmd': [str(binary), '--slice', '0'], 'encoding': 'utf-8'}

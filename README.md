@@ -60,7 +60,7 @@ You write a **chapter**: a **rubric** (`rubric.toml`) and an **incantation** (a 
 - the **bound form** (the assembled part) as STL, 3MF, and STEP, with one named, coloured solid for each item
 - the **sigil** (thumbnail) and an **illumination** (picture) of each talisman
 - an exploded view of each **rite** (assembly step), and **the unveiling** (an exploded view of all the rites)
-- the **manifestation**: a Bambu Studio print project and a sliced plate, with the print time and the filament weight
+- the **manifestation**: a print project and a sliced plate from Bambu Studio or Anycubic Slicer Next (for Makeronline), with the print time and the filament weight
 - the **reagents** (the bill of materials) as CSV, JSON, and Markdown
 - the **colophon** (the build record)
 
@@ -106,6 +106,7 @@ Then it starts `part-grimoire augur`, which checks each dependency.
 | `--familiar docker` | Use the Docker image of Bambu Studio. Install Docker if it is missing. |
 | `--familiar flatpak` | Use Bambu Studio from Flathub. Install Flatpak if it is missing. |
 | `--familiar skip` | Do not install Bambu Studio. The casts make no manifestation. |
+| `--anycubic flatpak` | Also install Anycubic Slicer Next, the familiar for Anycubic printers and Makeronline. |
 | `--no-system` | Do not install system packages. |
 | `--dev` | Make an editable install with the test tools. |
 | `--uninstall` | Remove the environment, the command link, and the settings. |
@@ -302,7 +303,7 @@ The plugin is in [`claude/`](https://github.com/Spikeon-Studio/part-grimoire/tre
 | [Scrying and cameras](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/scrying.md) | The pictures, the stored cameras, `divine`, and Jev |
 | [Reagents](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/reagents.md) | Hardware items, prices, and the reagent list |
 | [Fasteners](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/fasteners.md) | Screws, nuts, washers, and inserts, and the holes that install them |
-| [The familiar](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/familiar.md) | Bambu Studio: backends, profiles, and print settings |
+| [The familiar](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/familiar.md) | Bambu Studio and Anycubic Slicer Next: backends, profiles, and print settings |
 | [The page](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/page.md) | The outputs, the glyphs, the colophon, and the seal |
 | [Rubric reference](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/rubric.md) | Each table and key, with its type and default |
 | [Command reference](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/cli.md) | All commands and options |

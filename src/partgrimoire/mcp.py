@@ -14,15 +14,16 @@ from .pagefiles import PARTS, PageError, guarded, pages_of, picture_path, small_
 from .viewer import apps
 
 INSTRUCTIONS = """part-grimoire casts a chapter (a folder with rubric.toml and an incantation, a Python file of badcad
-code) into a page: STL, STEP, DXF glyphs, pictures, Bambu Studio print files, a reagent list (BOM), and text.
+code) into a page: STL, STEP, DXF glyphs, pictures, slicer print files, a reagent list (BOM), and text.
 
 Do the steps in this sequence: augur (check the dependencies), inscribe (a new chapter with an example part),
 edit the rubric and the incantation, scry (fast, no files), cast, then read_page and view, or show_page
 to show the user the page in an interactive viewer.
-A cast can take minutes. Give manifest=false to skip Bambu Studio while you change the part.
+A cast can take minutes. Give manifest=false to skip the slicer while you change the part.
 After a cast, tell the user the warnings of each page, and show the sigil and the unveiling.
 The grimoire terms: a talisman is a printed piece, a reagent is a hardware item, a rite is an assembly step,
-the familiar is Bambu Studio, the sigil is the thumbnail, the unveiling is the exploded view of all the rites."""
+the familiar is the slicer (Bambu Studio, or Anycubic Slicer Next for Makeronline), the sigil is the thumbnail,
+the unveiling is the exploded view of all the rites."""
 
 
 server = MCPServer('part-grimoire', version=__version__, instructions=INSTRUCTIONS, extensions=[apps])
@@ -61,7 +62,7 @@ def cast(chapter: str, aspects: dict[str, str] | None = None, force: bool = Fals
     """Cast a chapter: make the page and the spell (zip) of each aspect. It can take minutes.
 
     aspects: cast only these aspects, for example {"cable": "8"}. force: cast again, also if the inputs did not
-    change. manifest=false: do not start Bambu Studio (faster, no print files). renderer: auto, gl, or soft.
+    change. manifest=false: do not start the slicer (faster, no print files). renderer: auto, gl, or soft.
     auto: off, fit, or jev (the camera search). allow_mesh: skip STEP for a talisman that is a mesh.
     Returns a summary of each page (path, warnings, slice data, reagent total, pictures), the last lines of the
     log, and a small sigil of each page."""
@@ -127,12 +128,13 @@ def view(page: str, picture: str = 'sigil', max_px: int = 512) -> list:
 
 
 @tool()
-def lore(kind: str, printer: str | None = None) -> list[str]:
-    """List the Bambu Studio profiles that the familiar knows, for [manifestation] in the rubric.
-    kind: machine, process, or filament. printer: show only the profiles that fit this printer."""
+def lore(kind: str, printer: str | None = None, familiar: str = 'bambu') -> list[str]:
+    """List the slicer profiles that the familiar knows, for [manifestation] in the rubric.
+    kind: machine, process, or filament. printer: show only the profiles that fit this printer.
+    familiar: bambu (Bambu Studio) or anycubic (Anycubic Slicer Next, for Anycubic printers and Makeronline)."""
     if kind not in ('machine', 'process', 'filament'):
         raise ValueError(f'kind {kind!r}: use machine, process, or filament')
-    return api.lore(kind, printer)
+    return api.lore(kind, printer, familiar)
 
 
 def serve():

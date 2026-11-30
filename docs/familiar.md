@@ -1,6 +1,22 @@
 <h1><img src="assets/headers/familiar.png" alt="The familiar" width="100%"></h1>
 
-The familiar is Bambu Studio. The cast calls it to make the manifestation. The manifestation is a print project with all the talismans on the plates, and a sliced plate.
+The familiar is the slicer. The cast calls it to make the manifestation. The manifestation is a print project with all the talismans on the plates, and a sliced plate.
+
+part-grimoire has two familiars:
+
+| Familiar | Slicer | Use it for |
+| --- | --- | --- |
+| `bambu` | Bambu Studio | Bambu Lab printers. This is the default. |
+| `anycubic` | Anycubic Slicer Next | Anycubic printers, and the print files for Makeronline. |
+
+Set the familiar of a chapter in the rubric:
+
+```toml
+[manifestation]
+familiar = "anycubic"
+```
+
+The two slicers use the same command line and the same project format. Thus the other keys of `[manifestation]` are the same. Only the profile names are different. The sections below are about Bambu Studio. [The anycubic familiar](#the-anycubic-familiar) gives the differences.
 
 ## Backends
 
@@ -9,10 +25,31 @@ part-grimoire can call Bambu Studio with one of three backends:
 | Backend | How it runs Bambu Studio |
 | --- | --- |
 | `docker` | The Docker image `ghcr.io/spikeon/bambu-studio-mcp:latest`. The image has a headless display. |
-| `flatpak` | `com.bambulab.BambuStudio` from Flathub, through `xvfb-run` if the computer has no display. |
-| `native` | A Bambu Studio command that you give. |
+| `flatpak` | `com.bambulab.BambuStudio` from Flathub, through `xvfb-run` if the computer has no display. Linux only. |
+| `native` | Bambu Studio as installed on the computer, or a Bambu Studio command that you give. |
 
-The installer installs the `docker` backend if Docker is on the computer, else the `flatpak` backend. It writes the backend to `~/.config/part-grimoire/settings.toml`:
+## Operating systems
+
+The familiars work on Linux, macOS, and Windows:
+
+| OS | Backends | Where part-grimoire looks for the slicer |
+| --- | --- | --- |
+| Linux | `docker`, `flatpak`, `native` | The Docker image, then the Flatpak, then the command on the `PATH`. |
+| macOS | `docker`, `native` | `/Applications` and `~/Applications`. |
+| Windows | `docker`, `native` | The `Program Files` folders and `%LOCALAPPDATA%\Programs`, then the `PATH`. |
+
+On macOS and Windows, install the slicer from the website of its maker. part-grimoire finds it in the default install folder, and it finds the profiles in that install. A settings file is not necessary:
+
+| Slicer | macOS | Windows |
+| --- | --- | --- |
+| Bambu Studio | `BambuStudio.app` | `Bambu Studio\bambu-studio.exe` |
+| Anycubic Slicer Next | `AnycubicSlicerNext.app` | `AnycubicSlicerNext\AnycubicSlicerNext.exe` |
+
+The `docker` backend also works on macOS and Windows with Docker Desktop. It is for Bambu Studio only.
+
+`install.sh` is for Linux and macOS. On Windows, install part-grimoire with pip, and install the slicer from the website of its maker. On all OSes, the settings file is `.config/part-grimoire/settings.toml` in your home folder.
+
+On Linux, the installer installs the `docker` backend if Docker is on the computer, else the `flatpak` backend. It writes the backend to `~/.config/part-grimoire/settings.toml`:
 
 ```toml
 [familiar]
@@ -20,7 +57,7 @@ backend = "docker"
 image = "ghcr.io/spikeon/bambu-studio-mcp:latest"
 ```
 
-For the `native` backend, give the command and the profiles folder:
+If the slicer is not in its default install folder, use the `native` backend. Give the command and the profiles folder:
 
 ```toml
 [familiar]
@@ -29,7 +66,7 @@ command = "/opt/bambu-studio/bambu-studio"
 profiles = "/opt/bambu-studio/resources/profiles"
 ```
 
-The environment variable `PART_GRIMOIRE_FAMILIAR` overrides the backend. With no settings file, part-grimoire looks for the Docker image, then for the Flatpak app.
+The environment variable `PART_GRIMOIRE_FAMILIAR` overrides the backend. With no settings file, part-grimoire looks for the Docker image, then for the Flatpak app, then for the installed slicer.
 
 ## Profiles (lore)
 
@@ -99,6 +136,57 @@ The [rubric reference](rubric.md#manifestation) gives each key.
 *The tool paths of the sliced plate of the cable-clip example.*
 
 The page text gives the print time and the filament weight from the slicer.
+
+## The anycubic familiar
+
+Anycubic Slicer Next is the slicer of Anycubic printers and of Makeronline. It has two backends:
+
+| Backend | How it runs Anycubic Slicer Next |
+| --- | --- |
+| `flatpak` | `com.anycubic.AnycubicSlicer`, through `xvfb-run` if the computer has no display. |
+| `native` | The `AnycubicSlicerNext` command of the Anycubic `.deb`, or a command that you give. |
+
+There is no Docker backend. Anycubic publishes the slicer only as a `.deb` for Ubuntu 24.04. The Flatpak is an unofficial package of that `.deb`.
+
+The installer installs the anycubic familiar only if you use this option:
+
+```bash
+./install.sh --anycubic flatpak
+```
+
+The installer writes the backend to a table of its own in `~/.config/part-grimoire/settings.toml`:
+
+```toml
+[familiar.anycubic]
+backend = "flatpak"
+```
+
+For the `native` backend, part-grimoire finds `AnycubicSlicerNext` on the `PATH`, and the profiles in `/usr/share/AnycubicSlicerNext/resources/profiles`. To use a different install, give the command and the profiles folder:
+
+```toml
+[familiar.anycubic]
+backend = "native"
+command = "/opt/anycubic/AnycubicSlicerNext"
+profiles = "/opt/anycubic/resources/profiles"
+```
+
+Use `--familiar anycubic` to list the profiles:
+
+```bash
+part-grimoire lore machine --familiar anycubic
+```
+
+Then set the profiles in the rubric. The defaults are Bambu Studio profiles, so you must set `printer`, `process`, and `filament`:
+
+```toml
+[manifestation]
+familiar = "anycubic"
+printer = "<a name from part-grimoire lore machine --familiar anycubic>"
+process = "<a name from part-grimoire lore process --familiar anycubic>"
+filament = "<a name from part-grimoire lore filament --familiar anycubic>"
+```
+
+For the pauses of the entrapped items, part-grimoire uses the pause G-code of the machine profile. If the profile has no pause G-code, it uses `M400 U1`.
 
 ## Skip the familiar
 

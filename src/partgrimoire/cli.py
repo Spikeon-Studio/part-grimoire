@@ -22,7 +22,7 @@ def build_parser():
     c.add_argument('--auto', choices=('off', 'fit', 'jev'),
                    help='the camera search for views with no stored camera (default: [scrying] auto)')
     c.add_argument('--allow-mesh', action='store_true', help='skip STEP for solids that are not exact, with a warning')
-    c.add_argument('--no-manifest', action='store_true', help='do not call the familiar (no Bambu Studio files)')
+    c.add_argument('--no-manifest', action='store_true', help='do not call the familiar (no print files)')
 
     d = sub.add_parser('divine', help='find the cameras of the views and store them in visions.toml')
     d.add_argument('chapter', nargs='?', default='.')
@@ -52,9 +52,11 @@ def build_parser():
 
     sub.add_parser('augur', help='read the signs: check that the computer has all the dependencies')
 
-    lo = sub.add_parser('lore', help='list the Bambu Studio profiles that the familiar knows')
+    lo = sub.add_parser('lore', help='list the slicer profiles that the familiar knows')
     lo.add_argument('kind', choices=('machine', 'process', 'filament'))
     lo.add_argument('--printer', help='show only the profiles that fit this printer')
+    lo.add_argument('--familiar', choices=('bambu', 'anycubic'), default='bambu',
+                    help='the slicer: bambu (Bambu Studio) or anycubic (Anycubic Slicer Next, for Makeronline)')
 
     sub.add_parser('mcp', help='start the MCP server for Claude (stdio)')
 
@@ -168,7 +170,7 @@ def cmd_augur(args):
 
 def cmd_lore(args):
     from .api import lore
-    for name in lore(args.kind, args.printer):
+    for name in lore(args.kind, args.printer, args.familiar):
         print(name)
 
 

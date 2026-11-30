@@ -168,25 +168,33 @@ def augur():
         'not built: run ./install.sh, or cargo install --path glass --root ~/.local', False)
 
     from . import familiar
-    backend = familiar.settings().get('backend') or familiar.detect()
-    row(backend != 'none', 'the familiar (Bambu Studio)', backend if backend != 'none' else 'not found: run ./install.sh')
-    if backend == 'flatpak':
-        row(bool(shutil.which('xvfb-run')), 'xvfb-run (headless Bambu Studio)', '' if shutil.which('xvfb-run') else
-            'install the xvfb package')
-    if backend != 'none':
-        try:
-            presets = familiar.Familiar(backend).profiles()
-            row(True, 'the lore of the familiar (Bambu Studio profiles)', f'{len(presets.names("machine"))} printers')
-        except familiar.FamiliarError as e:
-            row(False, 'the lore of the familiar (Bambu Studio profiles)', str(e))
+    xvfb = False
+    for key, s in familiar.SLICERS.items():
+        required = key == familiar.DEFAULT
+        backend = familiar.settings(key).get('backend') or familiar.detect(key)
+        hint = familiar.install_hint(s)
+        hint = hint[0].lower() + hint[1:] if required else f'optional: {hint[0].lower() + hint[1:]}'
+        row(backend != 'none', f'the familiar {key} ({s.label})', backend if backend != 'none' else
+            f'not found: {hint}', required)
+        if backend in ('flatpak', 'native') and not xvfb and sys.platform.startswith('linux'):
+            xvfb = True
+            row(bool(shutil.which('xvfb-run')), 'xvfb-run (a headless slicer)', '' if shutil.which('xvfb-run') else
+                'install the xvfb package')
+        if backend != 'none':
+            try:
+                presets = familiar.Familiar(backend, slicer=key).profiles()
+                row(True, f'the lore of the familiar {key} ({s.label} profiles)',
+                    f'{len(presets.names("machine"))} printers', required)
+            except familiar.FamiliarError as e:
+                row(False, f'the lore of the familiar {key} ({s.label} profiles)', str(e), required)
     failed = sum(1 for r in rows if not r['ok'] and r['required'])
     return {'version': __version__, 'rows': rows, 'failed': failed}
 
 
-def lore(kind, printer=None):
-    """List the Bambu Studio profiles of one kind that the familiar knows."""
+def lore(kind, printer=None, slicer=None):
+    """List the slicer profiles of one kind that the familiar knows. `slicer` is `bambu` (default) or `anycubic`."""
     from . import familiar
-    presets = familiar.Familiar().profiles()
+    presets = familiar.Familiar(slicer=slicer).profiles()
     return [name for name in presets.names(kind)
             if printer is None or kind == 'machine' or presets.compatible(kind, name, printer)]
 

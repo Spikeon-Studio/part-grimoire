@@ -29,8 +29,8 @@ part-grimoire names its parts with grimoire terms. This table gives the plain me
 | Glyph | A drawn magic symbol | The DXF outline of a talisman |
 | Vision | A thing seen in scrying | A stored camera in `visions.toml` |
 | Divine | To find a thing by magic | `part-grimoire divine`: find and store the cameras |
-| Familiar | A spirit that helps a magician | Bambu Studio |
-| Lore | The knowledge of the familiar | The Bambu Studio profiles |
+| Familiar | A spirit that helps a magician | The slicer: Bambu Studio, or Anycubic Slicer Next |
+| Lore | The knowledge of the familiar | The slicer profiles |
 | Manifestation | The spell made real | The print files from the familiar |
 | Augur | To read the signs | `part-grimoire augur`: check the dependencies |
 | Inscribe | To write in a book | `part-grimoire inscribe`: make a new chapter |
