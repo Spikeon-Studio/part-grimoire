@@ -23,7 +23,7 @@ part-grimoire cast [-h] [-o OUT] [-f] [--aspect AXIS=VALUE] [--renderer {auto,gl
 | `--renderer` (`auto` \| `gl` \| `soft`) | gl: headless OpenGL; soft: CPU only (slow); auto: gl, else soft (default: [scrying] renderer) |
 | `--auto` (`off` \| `fit` \| `jev`) | the camera search for views with no stored camera (default: [scrying] auto) |
 | `--allow-mesh` | skip STEP for solids that are not exact, with a warning |
-| `--no-manifest` | do not call the familiar (no Bambu Studio files) |
+| `--no-manifest` | do not call the familiar (no print files) |
 
 ## part-grimoire divine
 
@@ -105,16 +105,18 @@ part-grimoire augur [-h]
 
 ## part-grimoire lore
 
-List the bambu studio profiles that the familiar knows.
+List the slicer profiles that the familiar knows.
 
 ```text
-part-grimoire lore [-h] [--printer PRINTER] {machine,process,filament}
+part-grimoire lore [-h] [--printer PRINTER] [--familiar {bambu,anycubic}]
+                          {machine,process,filament}
 ```
 
 | Argument | Meaning |
 | --- | --- |
 | `kind` (`machine` \| `process` \| `filament`) |  |
 | `--printer` | show only the profiles that fit this printer |
+| `--familiar` (`bambu` \| `anycubic`) | the slicer: bambu (Bambu Studio) or anycubic (Anycubic Slicer Next, for Makeronline) |
 
 ## part-grimoire mcp
 

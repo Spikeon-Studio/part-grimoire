@@ -17,86 +17,161 @@ FLATPAK_APP = 'com.bambulab.BambuStudio'
 SETTINGS = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'part-grimoire' / 'settings.toml'
 CACHE = Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache')) / 'part-grimoire'
 TIMEOUT = 900
+PAUSE_GCODE = 'M400 U1'
+
+
+class Slicer:
+    """One slicer that can be the familiar. All of them take the command line of Bambu Studio."""
+
+    def __init__(self, key, label, vendor, flatpak, flatpak_command, native, profile_dirs, docker=False, env=None):
+        self.key = key
+        self.label = label
+        self.vendor = vendor                    # the folder of the vendor profiles in the profiles folder
+        self.flatpak = flatpak
+        self.flatpak_command = flatpak_command
+        self.native = native                    # the command of a system install, found on the PATH
+        self.profile_dirs = profile_dirs        # the profiles folder in a system install or in a Flatpak
+        self.docker = docker
+        self.env = env or {}
+
+
+SLICERS = {
+    'bambu': Slicer('bambu', 'Bambu Studio', 'BBL', FLATPAK_APP, 'bambu-studio', None,
+                    ('share/BambuStudio/profiles',), docker=True),
+    # Anycubic Slicer Next is the slicer of Anycubic printers and of Makeronline. Anycubic publishes an Ubuntu .deb,
+    # and the Flatpak is a repack of that .deb. The binary needs a UTF-8 locale.
+    'anycubic': Slicer('anycubic', 'Anycubic Slicer Next', 'Anycubic', 'com.anycubic.AnycubicSlicer',
+                       'anycubic-slicer-wrapper', 'AnycubicSlicerNext',
+                       ('share/AnycubicSlicerNext/resources/profiles', 'resources/profiles'),
+                       env={'LC_ALL': 'C.UTF-8'}),
+}
+DEFAULT = 'bambu'
 
 
 class FamiliarError(RuntimeError):
     pass
 
 
-def settings():
+def slicer(key=None):
+    key = key or DEFAULT
+    if key not in SLICERS:
+        raise FamiliarError(f'there is no familiar {key!r}; use one of {", ".join(SLICERS)}')
+    return SLICERS[key]
+
+
+def settings(key=None):
+    """The settings of one familiar. `[familiar]` is for Bambu Studio, `[familiar.<key>]` for the other familiars."""
+    key = key or DEFAULT
     data = tomllib.loads(SETTINGS.read_text()) if SETTINGS.is_file() else {}
-    out = dict(data.get('familiar', {}))
+    table = data.get('familiar', {})
+    if key == DEFAULT:
+        out = {k: v for k, v in table.items() if not isinstance(v, dict)}
+    else:
+        out = dict(table.get(key, {}))
     if os.environ.get('PART_GRIMOIRE_FAMILIAR'):
         out['backend'] = os.environ['PART_GRIMOIRE_FAMILIAR']
     return out
 
 
 class Familiar:
-    def __init__(self, backend=None, command=None, profiles=None, image=None, timeout=TIMEOUT):
-        s = settings()
+    def __init__(self, backend=None, command=None, profiles=None, image=None, timeout=TIMEOUT, slicer=None):
+        self.slicer = _slicer(slicer)
+        s = settings(self.slicer.key)
         self.timeout = timeout
-        self.backend = backend or s.get('backend') or detect()
+        self.backend = backend or s.get('backend') or detect(self.slicer.key)
         self.image = image or s.get('image', DOCKER_IMAGE)
-        self.command = command or s.get('command')
+        self.command = command or s.get('command') or (shutil.which(self.slicer.native) if self.slicer.native else None)
         self._profiles = Path(profiles or s['profiles']) if (profiles or s.get('profiles')) else None
-        if self.backend not in ('docker', 'flatpak', 'native'):
-            raise FamiliarError(f'the familiar (Bambu Studio) is not installed (backend {self.backend!r}). Run ./install.sh, '
-                             'or set [manifestation] enabled = false in the rubric.')
+        backends = ('docker', 'flatpak', 'native') if self.slicer.docker else ('flatpak', 'native')
+        if self.backend not in backends:
+            raise FamiliarError(f'the familiar ({self.label}) is not installed (backend {self.backend!r}). '
+                                f'{_install_hint(self.slicer)}, or set [manifestation] enabled = false in the rubric.')
         if self.backend == 'native' and not self.command:
-            raise FamiliarError(f'the native backend needs command = "<path to bambu-studio>" in {SETTINGS}')
+            raise FamiliarError(f'the native backend needs command = "<path to {self.label}>" in '
+                                f'{_table(self.slicer)} of {SETTINGS}')
+
+    @property
+    def label(self):
+        return self.slicer.label
 
     def run(self, args, workdir):
         workdir = Path(workdir).resolve()
+        env = {**os.environ, **self.slicer.env}
         if self.backend == 'docker':
             cmd = ['docker', 'run', '--rm', '-u', f'{os.getuid()}:{os.getgid()}', '-v', f'{workdir}:/work',
                    '-w', '/work', self.image] + [a.replace(str(workdir), '/work') for a in args]
         elif self.backend == 'flatpak':
-            cmd = _xvfb() + ['flatpak', 'run', f'--filesystem={workdir}', '--command=bambu-studio', FLATPAK_APP] + args
+            cmd = _xvfb() + ['flatpak', 'run', f'--filesystem={workdir}', f'--command={self.slicer.flatpak_command}',
+                             self.slicer.flatpak] + args
         else:
             cmd = _xvfb() + self.command.split() + args
         try:
-            return subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout, cwd=workdir)
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout, cwd=workdir, env=env)
         except subprocess.TimeoutExpired as e:
-            raise FamiliarError(f'Bambu Studio did not stop in {self.timeout} s') from e
+            raise FamiliarError(f'{self.label} did not stop in {self.timeout} s') from e
         except FileNotFoundError as e:
-            raise FamiliarError(f'can not start Bambu Studio: {e}') from e
+            raise FamiliarError(f'can not start {self.label}: {e}') from e
 
     def profiles(self):
         if self._profiles is None:
             self._profiles = self._find_profiles()
-        return Presets(self._profiles)
+        return Presets(self._profiles, self.slicer.vendor, self.label, self.slicer.key)
 
     def _find_profiles(self):
+        vendor = self.slicer.vendor
         if self.backend == 'flatpak':
-            r = subprocess.run(['flatpak', 'info', '--show-location', FLATPAK_APP], capture_output=True, text=True)
-            path = Path(r.stdout.strip()) / 'files' / 'share' / 'BambuStudio' / 'profiles'
-            if path.is_dir():
-                return path
-            raise FamiliarError(f'no Bambu Studio profiles in {path}')
+            r = subprocess.run(['flatpak', 'info', '--show-location', self.slicer.flatpak], capture_output=True,
+                               text=True)
+            paths = [Path(r.stdout.strip()) / 'files' / d for d in self.slicer.profile_dirs]
+            for path in paths:
+                if (path / vendor).is_dir():
+                    return path
+            raise FamiliarError(f'no {self.label} profiles in {paths[0]}')
         if self.backend == 'docker':
             r = subprocess.run(['docker', 'image', 'inspect', '-f', '{{.Id}}', self.image], capture_output=True, text=True)
             if r.returncode != 0:
                 raise FamiliarError(f'the Docker image {self.image} is not on this computer: run ./install.sh')
             dest = CACHE / 'profiles' / r.stdout.strip().replace('sha256:', '')[:16]
-            if not (dest / 'BBL').is_dir():
+            if not (dest / vendor).is_dir():
                 dest.mkdir(parents=True, exist_ok=True)
                 tar = subprocess.run(['docker', 'run', '--rm', '--entrypoint', 'tar', self.image, '-C', DOCKER_PROFILES,
-                                      '-c', 'BBL'], capture_output=True)
+                                      '-c', vendor], capture_output=True)
                 if tar.returncode != 0:
                     raise FamiliarError('can not copy the profiles out of the Docker image: ' + tar.stderr.decode()[-400:])
                 subprocess.run(['tar', '-x', '-C', str(dest)], input=tar.stdout, check=True)
             return dest
-        raise FamiliarError(f'set profiles = "<the profiles folder of Bambu Studio>" in {SETTINGS}')
+        # native: look next to the binary of a system install (/usr/bin/x -> /usr/share/...)
+        prefix = Path(os.path.realpath(self.command.split()[0])).parent.parent
+        for d in self.slicer.profile_dirs:
+            if (prefix / d / vendor).is_dir():
+                return prefix / d
+        raise FamiliarError(f'set profiles = "<the profiles folder of {self.label}>" in {_table(self.slicer)} of '
+                            f'{SETTINGS}')
 
 
-def detect():
-    if shutil.which('docker'):
+def _slicer(value):
+    return value if isinstance(value, Slicer) else slicer(value)
+
+
+def _table(s):
+    return '[familiar]' if s.key == DEFAULT else f'[familiar.{s.key}]'
+
+
+def _install_hint(s):
+    return 'Run ./install.sh' if s.key == DEFAULT else f'Run ./install.sh --{s.key} flatpak'
+
+
+def detect(key=None):
+    s = slicer(key)
+    if s.docker and shutil.which('docker'):
         r = subprocess.run(['docker', 'image', 'inspect', DOCKER_IMAGE], capture_output=True)
         if r.returncode == 0:
             return 'docker'
     if shutil.which('flatpak'):
-        if subprocess.run(['flatpak', 'info', FLATPAK_APP], capture_output=True).returncode == 0:
+        if subprocess.run(['flatpak', 'info', s.flatpak], capture_output=True).returncode == 0:
             return 'flatpak'
+    if s.native and shutil.which(s.native):
+        return 'native'
     return 'none'
 
 
@@ -107,24 +182,26 @@ def _xvfb():
 
 
 class Presets:
-    def __init__(self, root):
+    def __init__(self, root, vendor='BBL', label='Bambu Studio', key=DEFAULT):
+        self.label = label
+        self.lore = '' if key == DEFAULT else f' --familiar {key}'
         self.index = {}
         for kind in ('machine', 'process', 'filament'):
-            for f in sorted((Path(root) / 'BBL' / kind).rglob('*.json')):
+            for f in sorted((Path(root) / vendor / kind).rglob('*.json')):
                 try:
                     d = json.loads(f.read_text())
                 except (OSError, ValueError):
                     continue
                 self.index[(kind, d.get('name', f.stem))] = d
         if not self.index:
-            raise FamiliarError(f'{root}: no BBL profiles')
+            raise FamiliarError(f'{root}: no {vendor} profiles')
 
     def names(self, kind):
         return sorted(n for k, n in self.index if k == kind and self.index[(k, n)].get('instantiation') != 'false')
 
     def flat(self, kind, name):
         if (kind, name) not in self.index:
-            raise FamiliarError(f'Bambu Studio has no {kind} profile {name!r}; `part-grimoire lore {kind}` lists them')
+            raise FamiliarError(f'{self.label} has no {kind} profile {name!r}; `part-grimoire lore {kind}{self.lore}` lists them')
         d = self.index[(kind, name)]
         out = dict(self.flat(kind, d['inherits'])) if d.get('inherits') else {}
         out.update(d)
@@ -143,6 +220,11 @@ class Presets:
             if name.split(' @')[0] == base and self.compatible(kind, name, printer):
                 return name
         raise FamiliarError(f'no {kind} profile like {wanted!r} fits the printer {printer!r}')
+
+    def pause_gcode(self, printer):
+        """The G-code that stops the print on this printer, from its machine profile."""
+        v = self.flat('machine', printer).get('machine_pause_gcode') or PAUSE_GCODE
+        return (v[0] if isinstance(v, list) else v).strip() or PAUSE_GCODE
 
 
 def write_settings(presets, printer, process, filament, color, workdir, overrides=None):
@@ -181,10 +263,11 @@ def manifest(familiar, stls, out_3mf, out_gcode, cfg, pauses=None):
         project = work / 'project.3mf'
         r = familiar.run(common + ['--export-3mf', str(project)] + [str(p) for p in local], work)
         if not project.is_file():
-            raise FamiliarError('Bambu Studio did not make the print 3MF: ' + _errors(r))
+            raise FamiliarError(f'{familiar.label} did not make the print 3MF: ' + _errors(r))
         stops = []
         if pauses:
-            stops = add_pauses(project, pauses, layers(presets, cfg))
+            stops = add_pauses(project, pauses, layers(presets, cfg), presets.pause_gcode(cfg['printer']),
+                               familiar.label)
         shutil.copyfile(project, out_3mf)
         info = None
         if out_gcode:
@@ -194,7 +277,7 @@ def manifest(familiar, stls, out_3mf, out_gcode, cfg, pauses=None):
             else:
                 r = familiar.run(common + ['--slice', '0', '--export-3mf', str(sliced)] + [str(p) for p in local], work)
             if not sliced.is_file():
-                raise FamiliarError('Bambu Studio did not slice the talismans: ' + _errors(r))
+                raise FamiliarError(f'{familiar.label} did not slice the talismans: ' + _errors(r))
             shutil.copyfile(sliced, out_gcode)
             info = slice_info(sliced)
             if info is not None and stops:
@@ -224,9 +307,9 @@ def pause_height(top, first, height):
     return round(first + k * height, 3)
 
 
-def add_pauses(project, pauses, layer):
-    """Write the pauses into the custom G-code of the plates of a Bambu Studio project. Return one entry for each
-    pause: the plate, the height, and the items to put in."""
+def add_pauses(project, pauses, layer, gcode=PAUSE_GCODE, label='Bambu Studio'):
+    """Write the pauses into the custom G-code of the plates of a print project. `gcode` stops the printer.
+    Return one entry for each pause: the plate, the height, and the items to put in."""
     with zipfile.ZipFile(project) as z:
         config = ET.fromstring(z.read('Metadata/model_settings.config'))
     names = {o.get('id'): next((m.get('value') for m in o.findall('metadata') if m.get('key') == 'name'), '')
@@ -240,9 +323,9 @@ def add_pauses(project, pauses, layer):
     stops = {}
     for stl, items in pauses.items():
         if stl not in plates:
-            raise FamiliarError(f'Bambu Studio did not put {stl} on a plate, so the print has no pause for it')
-        for top, label in items:
-            stops.setdefault((plates[stl], pause_height(top, *layer)), []).append(label)
+            raise FamiliarError(f'{label} did not put {stl} on a plate, so the print has no pause for it')
+        for top, item in items:
+            stops.setdefault((plates[stl], pause_height(top, *layer)), []).append(item)
     out = []
     xml = ['<?xml version="1.0" encoding="utf-8"?>', '<custom_gcodes_per_layer>']
     for pid in sorted({p for p, _ in stops}):
@@ -252,7 +335,7 @@ def add_pauses(project, pauses, layer):
                 continue
             text = 'Put in: ' + ', '.join(sorted(set(f'{labels.count(n)} x {n}' for n in labels)))
             xml.append(f'<layer top_z="{z:g}" type="1" extruder="1" color="" extra={quoteattr(text)} '
-                       'gcode="M400 U1"/>')
+                       f'gcode={quoteattr(gcode)}/>')
             out.append({'plate': pid, 'z': z, 'items': sorted(labels)})
         xml += ['<mode value="SingleExtruder"/>', '</plate>']
     xml.append('</custom_gcodes_per_layer>')

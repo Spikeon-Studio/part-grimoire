@@ -112,11 +112,12 @@ The DXF outlines of the talismans.
 
 ## [manifestation]
 
-The print files from the familiar (Bambu Studio).
+The print files from the familiar (the slicer).
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `enabled` | true or false | `true` | Call the familiar (Bambu Studio). `false` is the same as removing `manifestation` from `[page] outputs`. |
+| `enabled` | true or false | `true` | Call the familiar. `false` is the same as removing `manifestation` from `[page] outputs`. |
+| `familiar` | `"bambu"` \| `"anycubic"` | `"bambu"` | The slicer: `bambu` is Bambu Studio. `anycubic` is Anycubic Slicer Next, for Anycubic printers and for Makeronline. The profile names are different in each slicer. |
 | `printer` | a string | `"Bambu Lab P1S 0.4 nozzle"` | The machine profile. `part-grimoire lore machine` lists them. |
 | `process` | a string | `"0.20mm Standard @BBL X1C"` | The process profile. If it does not fit the printer, the familiar uses the same profile for that printer. |
 | `filament` | a string | `"Bambu PLA Basic @BBL X1C"` | The filament profile. If it does not fit the printer, the familiar uses the same profile for that printer. |
@@ -126,7 +127,7 @@ The print files from the familiar (Bambu Studio).
 | `orient` | true or false | `true` | Let the familiar turn each talisman to its best print orientation. |
 | `slice` | true or false | `true` | Also slice the plates into a G-code 3MF, with the print time and filament. |
 | `timeout` | a whole number | `900` | The maximum time in seconds for one call of the familiar. |
-| `settings` | a table | `{}` | Process settings that replace the values of the process profile, with the names that Bambu Studio uses, for example `sparse_infill_density = "15%"`. |
+| `settings` | a table | `{}` | Process settings that replace the values of the process profile, with the names that the slicer uses, for example `sparse_infill_density = "15%"`. |
 
 ## [aspects]
 

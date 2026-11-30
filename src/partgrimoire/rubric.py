@@ -95,8 +95,11 @@ SCHEMA = {
                         'layer.'),
     },
     'manifestation': {
-        'enabled': Key('bool', True, 'Call the familiar (Bambu Studio). `false` is the same as removing '
-                       '`manifestation` from `[page] outputs`.'),
+        'enabled': Key('bool', True, 'Call the familiar. `false` is the same as removing `manifestation` from '
+                       '`[page] outputs`.'),
+        'familiar': Key('choice', 'bambu', 'The slicer: `bambu` is Bambu Studio. `anycubic` is Anycubic Slicer Next, '
+                        'for Anycubic printers and for Makeronline. The profile names are different in each slicer.',
+                        ('bambu', 'anycubic')),
         'printer': Key('str', 'Bambu Lab P1S 0.4 nozzle', 'The machine profile. `part-grimoire lore machine` lists '
                        'them.'),
         'process': Key('str', '0.20mm Standard @BBL X1C', 'The process profile. If it does not fit the printer, the '
@@ -111,7 +114,7 @@ SCHEMA = {
         'slice': Key('bool', True, 'Also slice the plates into a G-code 3MF, with the print time and filament.'),
         'timeout': Key('int', 900, 'The maximum time in seconds for one call of the familiar.'),
         'settings': Key('table', {}, 'Process settings that replace the values of the process profile, with the '
-                        'names that Bambu Studio uses, for example `sparse_infill_density = "15%"`.'),
+                        'names that the slicer uses, for example `sparse_infill_density = "15%"`.'),
     },
 }
 

@@ -15,7 +15,7 @@ INTRO = {
     'scrying': 'The pictures: the default camera, the automatic camera search, the dimensions, and the style.',
     'page': 'What the cast makes, and where.',
     'glyphs': 'The DXF outlines of the talismans.',
-    'manifestation': 'The print files from the familiar (Bambu Studio).',
+    'manifestation': 'The print files from the familiar (the slicer).',
 }
 
 

@@ -235,7 +235,7 @@ def select_aspects(rubric, aspect_filter):
 STAGES = (('talismans', None), ('ritual', None), ('stl', 'STL and STEP of each talisman'),
           ('glyphs', 'glyphs (DXF outlines)'), ('bound', 'the bound form'),
           ('sigil', 'sigil and illuminations'), ('rites', 'rites (exploded views)'),
-          ('manifestation', 'manifestation with the familiar (Bambu Studio)'), ('reagents', 'reagents (BOM)'),
+          ('manifestation', 'manifestation with the familiar'), ('reagents', 'reagents (BOM)'),
           ('text', 'page text and colophon'), ('spell', 'the spell (zip of the page)'))
 
 
@@ -367,8 +367,9 @@ def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, au
 
     slice_info, layer = None, None
     if wants['manifestation']:
-        p.stage('manifestation with the familiar (Bambu Studio)')
         m = dict(rubric.manifestation)
+        helper = familiar.Familiar(timeout=m['timeout'], slicer=m['familiar'])
+        p.stage(f'manifestation with the familiar ({helper.label})')
         if pauses and m['orient']:
             m['orient'] = False
             warnings.append('the familiar did not turn the talismans to a print orientation, because the pauses for '
@@ -378,9 +379,8 @@ def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, au
                  for name, items in pauses.items()}
         project = folder('manifestation') / f'{slug(rubric.name)}.3mf'
         gcode = folder('manifestation') / f'{slug(rubric.name)}.gcode.3mf' if m['slice'] else None
-        helper = familiar.Familiar(timeout=m['timeout'])
         slice_info = familiar.manifest(helper, stls, project, gcode, m, stops)
-        note(project, f'Bambu Studio project for {m["printer"]}')
+        note(project, f'{helper.label} project for {m["printer"]}')
         if gcode:
             note(gcode, 'sliced plate (G-code 3MF), ready to print')
         done = [helper.backend]

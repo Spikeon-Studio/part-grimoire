@@ -57,6 +57,8 @@ Start with `part-grimoire augur`. It checks each dependency and names the missin
 | Message | Cause and fix |
 | --- | --- |
 | `the familiar (Bambu Studio) is not installed` | Run `./install.sh`, or use `--no-manifest`. |
+| `the familiar (Anycubic Slicer Next) is not installed` | Run `./install.sh --anycubic flatpak`, or use `--no-manifest`. |
+| `Anycubic Slicer Next has no machine profile …` | The rubric has a Bambu Studio profile. Set `printer`, `process`, and `filament` from `part-grimoire lore … --familiar anycubic`. |
 | `the Docker image … is not on this computer` | Run `docker pull ghcr.io/spikeon/bambu-studio-mcp:latest`, or `./install.sh --familiar docker`. |
 | `Bambu Studio has no machine profile 'x'` | The printer name is not correct. `part-grimoire lore machine` lists the names. |
 | `no process profile like 'x' fits the printer` | Use a process for that printer. `part-grimoire lore process --printer "<printer>"` lists them. |

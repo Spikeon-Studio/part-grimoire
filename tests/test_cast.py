@@ -83,14 +83,16 @@ def test_incantation_errors(chapter):
 def test_the_manifestation_calls_the_familiar(chapter, monkeypatch):
     rubric = chapter / 'rubric.toml'
     rubric.write_text(rubric.read_text().replace('enabled = false', 'printer = "P"\nprocess = "Q"\nfilament = "F"\n'
-                                                  'timeout = 60\nsettings = { wall_loops = 3 }'))
+                                                  'timeout = 60\nfamiliar = "anycubic"\n'
+                                                  'settings = { wall_loops = 3 }'))
     calls = []
 
     class FakeFamiliar:
         backend = 'fake'
+        label = 'Fake Slicer'
 
-        def __init__(self, timeout):
-            calls.append(('timeout', timeout))
+        def __init__(self, timeout, slicer=None):
+            calls.append(('timeout', timeout, slicer))
 
     def fake_manifest(helper, stls, out_3mf, out_gcode, cfg, pauses=None):
         calls.append(([s.name for s in stls], cfg['printer'], cfg['process'], cfg['filament'], cfg['settings']))
@@ -101,7 +103,7 @@ def test_the_manifestation_calls_the_familiar(chapter, monkeypatch):
     monkeypatch.setattr(familiar, 'Familiar', FakeFamiliar)
     monkeypatch.setattr(familiar, 'manifest', fake_manifest)
     page = cast.cast(chapter, renderer='soft', log=quiet, aspect_filter={'size': '20'})[0]
-    assert calls == [('timeout', 60), (['shell.stl', 'lid.stl'], 'P', 'Q', 'F', {'wall_loops': 3})]
+    assert calls == [('timeout', 60, 'anycubic'), (['shell.stl', 'lid.stl'], 'P', 'Q', 'F', {'wall_loops': 3})]
     assert (page / 'manifestation' / 'test-box.3mf').is_file()
     assert (page / 'manifestation' / 'test-box.gcode.3mf').is_file()
     assert '| Print time (P) | 1 h 2 min |' in (page / 'README.md').read_text()
