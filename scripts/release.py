@@ -5,9 +5,10 @@ The version has three parts: major.minor.revision. The script reads the
 commits since the last v* tag. Jev (the TypeSafe decision model, through
 OpenRouter) reads them and decides which part to increase.
 
-A commit message can set the level. Put "[major]", "[minor]", or
-"[revision]" in the message. The highest level in the commits wins, and the
-script does not ask Jev.
+A commit message can set the level with a trailer line, alone on its
+line: "Release-Level: major", "Release-Level: minor", or
+"Release-Level: revision". The highest level in the commits wins, and the
+script does not ask Jev. The words in the body text do not set the level.
 
 If pyproject.toml already has a version with no tag, a person made the
 release commit by hand. The script then keeps that version and does not
@@ -48,7 +49,9 @@ MAX_CHANGES = 24000
 
 VERSION_RE = re.compile(r'^version = "(\d+)\.(\d+)\.(\d+)"$', re.M)
 INIT_RE = re.compile(r"^__version__ = '(\d+\.\d+\.\d+)'$", re.M)
-FORCE_RE = re.compile(r"\[(major|minor|revision)\]", re.I)
+FORCE_RE = re.compile(
+    r"^Release-Level:[ \t]*(major|minor|revision)[ \t]*$", re.I | re.M
+)
 
 QUESTIONS = {
     "level": {

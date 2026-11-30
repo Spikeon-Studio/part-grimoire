@@ -26,7 +26,7 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -69,8 +69,8 @@ jobs:
             echo "previous=$(jq -r '.previous // empty' <<<"$result")"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Commit, tag, and push
-        if: steps.decide.outputs.version != ''
+      - name: Commit the version
+        if: steps.decide.outputs.version != '' && steps.decide.outputs.level != 'manual'
         env:
           VERSION: ${{ steps.decide.outputs.version }}
           LEVEL: ${{ steps.decide.outputs.level }}
@@ -80,11 +80,45 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ "$LEVEL" != "manual" ]; then
-            git commit -am "Release $VERSION" \
-              -m "The $LEVEL part of the version increased after $PREVIOUS." \
-              -m "Decision: $SOURCE, confidence $CONFIDENCE."
+          git commit -am "Release $VERSION" \
+            -m "The $LEVEL part of the version increased after $PREVIOUS." \
+            -m "Decision: $SOURCE, confidence $CONFIDENCE."
+
+      # The protection of main requires the test checks on each commit.
+      # Push the release commit to a temporary branch, start the Test
+      # workflow on it, and wait. Then main accepts the commit.
+      - name: Test the release commit
+        if: steps.decide.outputs.version != '' && steps.decide.outputs.level != 'manual'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: release/v${{ steps.decide.outputs.version }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          git push origin "HEAD:refs/heads/$BRANCH"
+          trap 'git push -q origin --delete "$BRANCH" || true' EXIT
+          gh workflow run test.yml --ref "$BRANCH"
+          run=""
+          for _ in $(seq 36); do
+            sleep 5
+            run=$(gh run list --workflow test.yml --branch "$BRANCH" \
+              --event workflow_dispatch --json databaseId,headSha \
+              --jq ".[] | select(.headSha == \"$sha\") | .databaseId" | head -n 1)
+            [ -n "$run" ] && break
+          done
+          if [ -z "$run" ]; then
+            echo "The Test workflow did not start on $BRANCH."
+            exit 1
           fi
+          echo "Test run: $run"
+          gh run watch "$run" --exit-status --interval 15 > /dev/null
+
+      - name: Tag and push
+        if: steps.decide.outputs.version != ''
+        env:
+          VERSION: ${{ steps.decide.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "v$VERSION" -m "Release $VERSION"
           git push --atomic origin HEAD:main "v$VERSION"
 

@@ -25,9 +25,16 @@ def test_bump_refuses_a_bad_version():
 
 
 def test_forced_level_takes_the_highest():
-    log = "Fix the cast [revision]\n---\nAdd glyphs [Minor]\n---"
+    log = ("Fix the cast\n\nRelease-Level: revision\n---\n"
+           "Add glyphs\n\nrelease-level: Minor\n---")
     assert release.forced_level(log) == "minor"
     assert release.forced_level("Fix a typo\n---") is None
+
+
+def test_forced_level_ignores_the_body_text():
+    log = ("Add releases\n\nPut `[major]` or `Release-Level: major` in a "
+           "commit message.\n- `Release-Level: major`\n---")
+    assert release.forced_level(log) is None
 
 
 def answer(p0, p1, p2):
@@ -89,7 +96,7 @@ def test_no_key_gives_a_revision(repo):
 
 def test_commit_message_sets_the_level(repo, monkeypatch):
     monkeypatch.setattr(release, "ask_jev", lambda *a: pytest.fail("Jev called"))
-    repo("Remove the old config keys [major]")
+    repo("Remove the old config keys\n\nRelease-Level: major")
     assert release.decide(key="k")["version"] == "1.0.0"
 
 

@@ -19,14 +19,21 @@ The version has three parts: `major.minor.revision`.
 3. `scripts/release.py` reads the commits since the last `v*` tag.
 4. Jev reads the commits and selects the part of the version that increases.
 5. The workflow writes the version to `pyproject.toml` and `src/partgrimoire/__init__.py`.
-6. The workflow pushes a `Release X.Y.Z` commit and a `vX.Y.Z` tag to `main`. It does not open a pull request.
-7. The workflow makes a GitHub release and starts the Publish workflow, which sends the package to PyPI.
+6. The workflow pushes a `Release X.Y.Z` commit to a temporary `release/vX.Y.Z` branch, and the Test workflow operates on it. The protection of `main` requires these checks.
+7. When the checks are correct, the workflow pushes the commit and a `vX.Y.Z` tag to `main`. It does not open a pull request.
+8. The workflow makes a GitHub release and starts the Publish workflow, which sends the package to PyPI.
 
 If `main` moved during the tests, the workflow stops. The tests of the newer commit start the release.
 
 ## Set the level
 
-Put `[major]`, `[minor]`, or `[revision]` in a commit message. The highest level in the commits wins. Then the workflow does not use Jev.
+Add a trailer line to a commit message. Put the line alone, at the start of the line:
+
+```text
+Release-Level: minor
+```
+
+The values are `major`, `minor`, and `revision`. The highest level in the commits wins. Then the workflow does not use Jev. The words in the body text do not set the level.
 
 If you change the version in `pyproject.toml`, the workflow keeps your version. It only adds the tag.
 
@@ -41,4 +48,4 @@ The release commit records the source of the decision and the confidence.
 ## Setup
 
 1. Add the `OPENROUTER_API_KEY` secret to the repository.
-2. Let `github-actions[bot]` push to `main`, if a rule prevents pushes to the branch.
+2. Keep the names of the required checks the same as the job names in `test.yml`.
