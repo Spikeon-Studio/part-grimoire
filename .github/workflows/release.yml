@@ -1,0 +1,105 @@
+name: Release
+
+# After the tests pass on main, find the next version, commit it to main,
+# tag it, and start the Publish workflow. This workflow pushes to main
+# directly. It does not open a pull request.
+
+on:
+  workflow_run:
+    workflows: [Test]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Make sure that main did not move after the tests
+        id: guard
+        env:
+          TESTED: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          head=$(git rev-parse HEAD)
+          if [ -n "$TESTED" ] && [ "$head" != "$TESTED" ]; then
+            echo "main is at $head, but the tests ran on $TESTED. The next test run releases."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif [ "$(git log -1 --format=%an)" = "github-actions[bot]" ]; then
+            echo "The last commit is a release commit."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-python@v7
+        if: steps.guard.outputs.skip != 'true'
+        with:
+          python-version: "3.12"
+
+      - name: Find the next version with Jev
+        id: decide
+        if: steps.guard.outputs.skip != 'true'
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          result=$(python scripts/release.py --apply)
+          echo "$result"
+          {
+            echo "version=$(jq -r '.version // empty' <<<"$result")"
+            echo "level=$(jq -r '.level // empty' <<<"$result")"
+            echo "source=$(jq -r '.source' <<<"$result")"
+            echo "confidence=$(jq -r '.confidence' <<<"$result")"
+            echo "previous=$(jq -r '.previous // empty' <<<"$result")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Commit, tag, and push
+        if: steps.decide.outputs.version != ''
+        env:
+          VERSION: ${{ steps.decide.outputs.version }}
+          LEVEL: ${{ steps.decide.outputs.level }}
+          SOURCE: ${{ steps.decide.outputs.source }}
+          CONFIDENCE: ${{ steps.decide.outputs.confidence }}
+          PREVIOUS: ${{ steps.decide.outputs.previous }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ "$LEVEL" != "manual" ]; then
+            git commit -am "Release $VERSION" \
+              -m "The $LEVEL part of the version increased after $PREVIOUS." \
+              -m "Decision: $SOURCE, confidence $CONFIDENCE."
+          fi
+          git tag -a "v$VERSION" -m "Release $VERSION"
+          git push --atomic origin HEAD:main "v$VERSION"
+
+      - name: Make the GitHub release
+        if: steps.decide.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.decide.outputs.version }}
+        run: gh release create "v$VERSION" --title "$VERSION" --generate-notes --verify-tag
+
+      # A tag that GITHUB_TOKEN pushes does not start other workflows.
+      # A workflow_dispatch event does, so start Publish on the new tag.
+      - name: Start the Publish workflow
+        if: steps.decide.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.decide.outputs.version }}
+        run: gh workflow run publish.yml --ref "v$VERSION"

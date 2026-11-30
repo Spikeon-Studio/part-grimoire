@@ -31,5 +31,6 @@ part-grimoire turns a part, written as a config file and Python CAD code
 | --- | --- |
 | [Rubric reference](rubric.md) | Each table and key of `rubric.toml`, with its type and default |
 | [Command reference](cli.md) | All commands and options |
+| [Releases](releasing.md) | The version, the Release workflow, and how Jev sets the level |
 
 The two reference pages come from the code. Use `python -m partgrimoire.reference` to make them again after a change of the schema or the commands.
