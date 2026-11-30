@@ -3,11 +3,13 @@
 
 The version has three parts: major.minor.revision. The script reads the
 commits since the last v* tag. Jev (the TypeSafe decision model, through
-OpenRouter) reads them and decides which part to increase.
+OpenRouter) reads them and decides which part to increase. If the commits
+change only documentation, tests, or CI, Jev selects "none". Then there is
+no release, and the commits go into the next release.
 
 A commit message can set the level with a trailer line, alone on its
 line: "Release-Level: major", "Release-Level: minor", or
-"Release-Level: revision". The highest level in the commits wins, and the
+"Release-Level: revision", or "Release-Level: none". The highest level in the commits wins, and the
 script does not ask Jev. The words in the body text do not set the level.
 
 If pyproject.toml already has a version with no tag, a person made the
@@ -20,7 +22,11 @@ Usage:
 
 The script uses only the standard library, so CI can run it without an
 install. It reads the key from the OPENROUTER_API_KEY environment variable.
-If the key is missing or Jev fails, the level is "revision".
+If the key is missing or Jev fails, the level is "revision", so that a
+change always gets a release.
+
+The release writes the version to pyproject.toml, to the package, and to
+the manifest of the Claude Code plugin.
 """
 
 from __future__ import annotations
@@ -38,10 +44,12 @@ import urllib.request
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PYPROJECT = ROOT / "pyproject.toml"
 INIT = ROOT / "src" / "partgrimoire" / "__init__.py"
+PLUGIN = ROOT / "claude" / ".claude-plugin" / "plugin.json"
 
 ENDPOINT = "https://openrouter.ai/api/alpha/decisions"
 MODEL = "typesafe/jev-1.14"
-LEVELS = ("revision", "minor", "major")
+# "none" means no release: the commits change only documentation, tests, or CI.
+LEVELS = ("none", "revision", "minor", "major")
 # Jev must be this sure before the script makes a major release.
 MAJOR_CONFIDENCE = 0.6
 # The commit text that the script sends to Jev, at most.
@@ -49,8 +57,9 @@ MAX_CHANGES = 24000
 
 VERSION_RE = re.compile(r'^version = "(\d+)\.(\d+)\.(\d+)"$', re.M)
 INIT_RE = re.compile(r"^__version__ = '(\d+\.\d+\.\d+)'$", re.M)
+PLUGIN_RE = re.compile(r'^(  "version": )"\d+\.\d+\.\d+"', re.M)
 FORCE_RE = re.compile(
-    r"^Release-Level:[ \t]*(major|minor|revision)[ \t]*$", re.I | re.M
+    r"^Release-Level:[ \t]*(major|minor|revision|none)[ \t]*$", re.I | re.M
 )
 
 QUESTIONS = {
@@ -61,7 +70,9 @@ QUESTIONS = {
             "release. Which part of the version must increase?"
         ),
         "criteria": [
-            "revision: bug fixes, docs, tests, CI, or internal changes. "
+            "none: only documentation, tests, CI, examples, or code comments. "
+            "The installed package works the same as before.",
+            "revision: a bug fix, or an internal change to the package code. "
             "A user sees no new feature.",
             "minor: a new feature, command, option, or part type. "
             "Old configs, commands, and imports work as before.",
@@ -194,8 +205,7 @@ def decide(key: str | None = None) -> dict:
 
     level = forced_level(log)
     if level:
-        return {"version": bump(version, level), "previous": tag,
-                "level": level, "source": "commit message", "confidence": 1.0}
+        return result(version, tag, level, "commit message", 1.0)
 
     key = key if key is not None else os.environ.get("OPENROUTER_API_KEY", "").strip()
     if not key:
@@ -211,8 +221,15 @@ def decide(key: str | None = None) -> dict:
         return {"version": bump(version, "revision"), "previous": tag,
                 "level": "revision", "source": f"default ({err})",
                 "confidence": 0.0}
-    return {"version": bump(version, level), "previous": tag, "level": level,
-            "source": "jev", "confidence": round(confidence, 3)}
+    return result(version, tag, level, "jev", round(confidence, 3))
+
+
+def result(version: str, tag: str, level: str, source: str,
+           confidence: float) -> dict:
+    """The decision. The level "none" gives no version and no release."""
+    new = None if level == "none" else bump(version, level)
+    return {"version": new, "previous": tag, "level": level,
+            "source": source, "confidence": confidence}
 
 
 def write_version(version: str) -> None:
@@ -228,6 +245,12 @@ def write_version(version: str) -> None:
     if n != 1:
         raise ReleaseError(f"could not write the version to {INIT}")
     INIT.write_text(new, encoding="utf-8")
+
+    text = PLUGIN.read_text(encoding="utf-8")
+    new, n = PLUGIN_RE.subn(rf'\g<1>"{version}"', text, count=1)
+    if n != 1:
+        raise ReleaseError(f"could not write the version to {PLUGIN}")
+    PLUGIN.write_text(new, encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:
