@@ -21,7 +21,7 @@ The plugin starts the part-grimoire MCP server (`part-grimoire mcp`). If its too
 | `cast` | `part-grimoire cast`. It also returns a summary of each page and a small sigil. |
 | `divine` | `part-grimoire divine` |
 | `lore` | `part-grimoire lore` |
-| `read_page` | Reads `colophon.json`, `reagents.json`, `README.md`, and the file list of a page. |
+| `read_page` | Reads `build.json`, `bom.json`, `README.md`, and the file list of a page. |
 | `view` | Returns one picture of a page: `sigil`, `unveiling`, `talisman:<name>`, or `rite:<key>`. |
 | `show_page` | Shows the page to the user in an interactive viewer: the pictures, a 3D view of the bound form, and the reagent list. Only a client with MCP Apps (for example Claude Desktop) shows the viewer. Claude Code shows only its text, so use `view` there. |
 
@@ -68,21 +68,21 @@ A page is in `<chapter>/pages/<name>[--<aspect>]/`. [references/page.md](referen
 
 | File | Contents |
 | --- | --- |
-| `colophon.json` | The seal, the cameras, the `warnings`, the `slice` data (print time, filament weight, plates), and the checksum of each file. |
-| `reagents.json` | The reagent list (BOM): each talisman and reagent, the count, and the price. Also `reagents.md` and `reagents.csv`. |
+| `build.json` | The seal, the cameras, the `warnings`, the `slice` data (print time, filament weight, plates), and the checksum of each file. |
+| `bom.json` | The reagent list (BOM): each talisman and reagent, the count, and the price. Also `bom.md` and `bom.csv`. |
 | `README.md` | The page text: the description, the reagents, and the rites. |
-| `illuminations/sigil.png` | The thumbnail of the bound form (assembled part). |
-| `illuminations/unveiling.png` | The exploded view of all the rites. |
-| `illuminations/rites/NN-<key>.png` | The exploded view of each rite. |
-| `illuminations/talismans/<name>.png` | The picture of each talisman. |
-| `talismans/<name>.stl`, `.step` | The files of each talisman. |
-| `manifestation/<name>.gcode.3mf` | The sliced print file from Bambu Studio. |
+| `images/thumbnail.png` | The thumbnail of the bound form (assembled part). |
+| `images/exploded.png` | The exploded view of all the rites. |
+| `images/steps/NN-<key>.png` | The exploded view of each rite. |
+| `images/parts/<name>.png` | The picture of each talisman. |
+| `parts/<name>.stl`, `.step` | The files of each talisman. |
+| `print/<name>.gcode.3mf` | The sliced print file from Bambu Studio. |
 
-After a cast, read `colophon.json`. Tell the user each item in `warnings`. Give the print time and the filament weight from `slice`, and the total from `reagents.json`.
+After a cast, read `build.json`. Tell the user each item in `warnings`. Give the print time and the filament weight from `slice`, and the total from `bom.json`.
 
 ## Show the pictures
 
-Look at the pictures after each cast: open `sigil.png` and `unveiling.png` with your file reader. Make sure that the part looks correct and that no item hides another item. If an item hides another item, use `part-grimoire divine` or store a camera (see [references/scrying.md](references/scrying.md)). The user can also find the cameras by hand with `part-grimoire gaze`, a window on their own computer (see [references/glass.md](references/glass.md)).
+Look at the pictures after each cast: open `thumbnail.png` and `exploded.png` with your file reader. Make sure that the part looks correct and that no item hides another item. If an item hides another item, use `part-grimoire divine` or store a camera (see [references/scrying.md](references/scrying.md)). The user can also find the cameras by hand with `part-grimoire gaze`, a window on their own computer (see [references/glass.md](references/glass.md)).
 
 Show each picture that you open to the user:
 

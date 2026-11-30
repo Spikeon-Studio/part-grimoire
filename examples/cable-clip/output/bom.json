@@ -1,0 +1,63 @@
+{
+  "lines": [
+    {
+      "name": "base",
+      "kind": "printed",
+      "qty": 1,
+      "used_in": [
+        "start"
+      ],
+      "unit_price": 0.056330296533919216,
+      "pack": 1,
+      "url": "",
+      "grams": 2.5604680242690554,
+      "cost": 0.056330296533919216,
+      "packs": 1
+    },
+    {
+      "name": "latch",
+      "kind": "printed",
+      "qty": 1,
+      "used_in": [
+        "latch"
+      ],
+      "unit_price": 0.09347837435615806,
+      "pack": 1,
+      "url": "",
+      "grams": 4.249017016189003,
+      "cost": 0.09347837435615806,
+      "packs": 1
+    },
+    {
+      "name": "6x3 magnet",
+      "kind": "hardware",
+      "qty": 1,
+      "used_in": [
+        "magnet"
+      ],
+      "unit_price": 0.1998,
+      "pack": 50,
+      "url": "",
+      "grams": null,
+      "cost": 0.1998,
+      "packs": 1
+    },
+    {
+      "name": "M3x12 screw",
+      "kind": "hardware",
+      "qty": 1,
+      "used_in": [
+        "latch"
+      ],
+      "unit_price": 0.07490000000000001,
+      "pack": 100,
+      "url": "https://example.com/m3-screws",
+      "grams": null,
+      "cost": 0.07490000000000001,
+      "packs": 1
+    }
+  ],
+  "total": 0.42,
+  "printed_grams": 6.8,
+  "unpriced": []
+}

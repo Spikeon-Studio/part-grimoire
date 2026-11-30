@@ -1,5 +1,7 @@
 from collections import Counter
 
+from . import layout as L
+
 
 def size(box):
     x0, y0, z0, x1, y1, z1 = box
@@ -30,19 +32,19 @@ def text(rubric, aspect, ritual, reagents, files, seal, slice_info=None):
     out += ['## Specifications', '',
             '| Property | Value |', '| --- | --- |',
             f'| Overall size | {size(_bounds([i.solid for i in ritual.items]))} |',
-            f'| Talismans (printed pieces) | {sum(line.qty for line in reagents.lines if line.kind == "talisman")} |',
+            f'| Printed parts | {sum(line.qty for line in reagents.lines if line.kind == "talisman")} |',
             f'| Filament ({rubric.materia["name"]}, solid volume, 100 % infill) | {reagents.talisman_grams:.1f} g |',
-            f'| Cost of the reagents | ${reagents.total:.2f} |']
+            f'| Cost of the parts | ${reagents.total:.2f} |']
     if aspect:
         out += [f'| {axis} | {value} |' for axis, value in aspect.items()]
     if slice_info and 'time' in slice_info:
         out += [f'| Print time ({rubric.manifestation["printer"]}) | {slice_info["time"]} |',
-                f'| Filament from the familiar | {slice_info["grams"]:.1f} g |']
+                f'| Filament from the slicer | {slice_info["grams"]:.1f} g |']
     out.append('')
     if reagents.unpriced:
-        out += ['> These reagents have no price in the rubric: ' + ', '.join(reagents.unpriced) + '.', '']
+        out += ['> These parts have no price: ' + ', '.join(reagents.unpriced) + '.', '']
 
-    out += ['## Talismans', '', '| Talisman | Illumination | Size | Filament | Files |', '| --- | --- | --- | --: | --- |']
+    out += ['## Printed parts', '', '| Part | Picture | Size | Filament | Files |', '| --- | --- | --- | --: | --- |']
     by_name = {line.name: line for line in reagents.lines}
     for name, entry in files['talismans'].items():
         line = by_name.get(name)
@@ -52,8 +54,8 @@ def text(rubric, aspect, ritual, reagents, files, seal, slice_info=None):
         out.append(f'| {name} | {picture} | {entry["size"]} | {grams} | {links} |')
     out.append('')
 
-    out += ['## Reagents', '', reagents.markdown(),
-            'Get the reagent list as [CSV](reagents.csv) or [JSON](reagents.json).', '']
+    out += ['## Bill of materials', '', reagents.markdown(),
+            f'Get the bill of materials as [CSV]({L.BOM_CSV}) or [JSON]({L.BOM_JSON}).', '']
 
     if files.get('printing'):
         out += ['## During the print', '',
@@ -67,13 +69,13 @@ def text(rubric, aspect, ritual, reagents, files, seal, slice_info=None):
             out.append('')
 
     if ritual.rites:
-        out += ['## The ritual', '']
+        out += ['## Assembly', '']
         for n, rite in enumerate(ritual.rites, start=1):
             words = rubric.rites.get(rite.key)
             heading = (words.title if words and words.title else rite.title) or rite.key
-            out += [f'### Rite {n}: {heading}', '']
+            out += [f'### Step {n}: {heading}', '']
             if rite.key in files['rites']:
-                out += [f'![Rite {n}]({files["rites"][rite.key]})', '']
+                out += [f'![Step {n}]({files["rites"][rite.key]})', '']
             body = words.text if words and words.text else rite.text
             if body:
                 out += [body.strip(), '']
@@ -81,10 +83,10 @@ def text(rubric, aspect, ritual, reagents, files, seal, slice_info=None):
             if needed:
                 out += ['You need:', ''] + [f'- {qty} × {name}' for name, qty in sorted(needed.items())] + ['']
         if 'unveiling' in files:
-            out += ['### The unveiling', '', f'![The unveiling]({files["unveiling"]})', '']
+            out += ['### Exploded view', '', f'![Exploded view]({files["unveiling"]})', '']
 
     out += ['## Contents of this page', '', '| File | Contents |', '| --- | --- |']
     for path, what in files['list']:
         out.append(f'| [{path}]({path}) | {what} |')
-    out += ['', f'Cast by part-grimoire under the seal `{seal[:12]}`.', '']
+    out += ['', f'Made by part-grimoire. Build hash: `{seal[:12]}`.', '']
     return '\n'.join(out)

@@ -1,4 +1,5 @@
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -31,4 +32,11 @@ def test_relative_links_point_to_files(page):
         if link.startswith(('http://', 'https://', '#', 'mailto:')):
             continue
         path = (page.parent / link.split('#')[0]).resolve()
+        if git_ignores(path):
+            continue        # a large output file that git does not keep, for example the STEP files of the Mantis
         assert path.exists(), f'{page.name}: {link}'
+
+
+def git_ignores(path):
+    r = subprocess.run(['git', 'check-ignore', '-q', str(path)], cwd=ROOT, capture_output=True)
+    return r.returncode == 0

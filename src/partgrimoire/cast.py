@@ -12,6 +12,7 @@ import numpy as np
 from badcad import cube
 
 from . import __version__, exports, familiar, fasteners, glyphs, page, reagents, scrying, visions
+from . import layout as L
 from . import rubric as rubric_mod
 from .ritual import Ritual, Scene, SceneObject, default
 from .rubric import ViewSpec
@@ -212,8 +213,8 @@ def cast(path, out=None, force=False, renderer=None, allow_mesh=False, aspect_fi
     results = []
     for aspect in select_aspects(rubric, aspect_filter):
         dest = pages / (slug(rubric.name) + rubric.aspect_tag(aspect))
-        colophon = dest / 'colophon.json'
-        if not force and colophon.is_file() and json.loads(colophon.read_text()).get('seal') == key:
+        record = dest / L.RECORD
+        if not force and record.is_file() and json.loads(record.read_text()).get('build_hash') == key:
             log(f'{dest}: the spell is already cast (use --force to cast it again)')
             results.append(dest)
             continue
@@ -277,7 +278,7 @@ def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, au
     ritual = make_ritual(mod, rubric, talismans, aspect)
     warnings += fasteners.magnet_warnings(ritual.fasteners)
     pauses, lost = fasteners.pause_plan(talismans, ritual.fasteners)
-    warnings += [f'the pocket of the entrapped {label} is not inside a talisman, so the print has no pause for it'
+    warnings += [f'the pocket of the entrapped {label} is not inside a printed part, so the print has no pause for it'
                  for label in lost]
     p.done(f'{len(ritual.items)} items, {len(ritual.rites)} rites'
            + (f', {sum(len(v) for v in pauses.values())} entrapped' if pauses else ''))
@@ -289,11 +290,11 @@ def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, au
         p.stage('STL and STEP of each talisman')
         for name, solid in talismans.items():
             entry = files['talismans'][name]
-            entry['stl'] = str(exports.stl(solid, folder('talismans') / f'{slug(name)}.stl').relative_to(tmp))
+            entry['stl'] = str(exports.stl(solid, folder(L.PARTS) / f'{slug(name)}.stl').relative_to(tmp))
             note(entry['stl'], f'{name}: mesh for printing')
             if wants['step']:
                 try:
-                    entry['step'] = str(exports.step(solid, folder('talismans') / f'{slug(name)}.step').relative_to(tmp))
+                    entry['step'] = str(exports.step(solid, folder(L.PARTS) / f'{slug(name)}.step').relative_to(tmp))
                     note(entry['step'], f'{name}: exact solid')
                 except exports.NotExact as e:
                     no_step(e)
@@ -302,20 +303,20 @@ def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, au
     if wants['glyphs']:
         p.stage('glyphs (DXF outlines)')
         for name, solid in talismans.items():
-            path, _ = glyphs.draw(solid, folder('glyphs') / f'{slug(name)}.dxf', rubric.glyphs['bed_lift'])
+            path, _ = glyphs.draw(solid, folder(L.OUTLINES) / f'{slug(name)}.dxf', rubric.glyphs['bed_lift'])
             files['talismans'][name]['dxf'] = str(path.relative_to(tmp))
-            note(path, f'{name}: glyph (DXF): SHADOW outline from above, BED first-layer outline')
+            note(path, f'{name}: DXF outline: SHADOW outline from above, BED first-layer outline')
         p.done()
 
     bound = ritual.bound()
     if wants['bound']:
         p.stage('the bound form')
-        base = folder('ritual') / slug(rubric.name)
-        note(exports.stl_many(bound.objects, base.with_suffix('.stl')), 'the bound form (assembled part) as one mesh')
-        note(exports.threemf(bound.objects, base.with_suffix('.3mf')), 'the bound form, one named object for each item')
+        base = folder(L.ASSEMBLY) / slug(rubric.name)
+        note(exports.stl_many(bound.objects, base.with_suffix('.stl')), 'the assembled part as one mesh')
+        note(exports.threemf(bound.objects, base.with_suffix('.3mf')), 'the assembled part, one named object for each item')
         try:
             note(exports.assembly_step(bound.objects, base.with_suffix('.step'), rubric.name),
-                 'the bound form, one named and coloured solid for each item')
+                 'the assembled part, one named and coloured solid for each item')
         except exports.NotExact as e:
             no_step(e)
         p.done()
@@ -326,18 +327,19 @@ def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, au
     if wants['sigil']:
         p.stage('sigil and illuminations')
         if rubric.wants('sigil'):
-            sigil = folder('illuminations') / 'sigil.png'
+            sigil = tmp / L.THUMBNAIL
+            sigil.parent.mkdir(parents=True, exist_ok=True)
             used.add(seer.render(bound, sigil, seer.view([bound], seer.spec(bound, ('sigil', None)), sigil_size, True)))
-            files['sigil'] = 'illuminations/sigil.png'
-            note(sigil, 'the sigil (thumbnail) of the bound form')
+            files['sigil'] = L.THUMBNAIL
+            note(sigil, 'thumbnail of the assembled part')
         if rubric.wants('illuminations'):
             for name, solid in talismans.items():
                 scene = scrying.one(name, solid, rubric.tincture(name), None)
-                png = folder('illuminations/talismans') / f'{slug(name)}.png'
+                png = folder(L.PART_IMAGES) / f'{slug(name)}.png'
                 spec = seer.spec(scene, ('talisman', name))
                 used.add(seer.render(scene, png, seer.view([scene], spec, sigil_size, True)))
                 files['talismans'][name]['png'] = str(png.relative_to(tmp))
-                note(png, f'{name}: illumination')
+                note(png, f'{name}: picture')
         p.done(f'scrying {"/".join(sorted(used)) or "-"}')
 
     if wants['rites']:
@@ -352,17 +354,18 @@ def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, au
         if rubric.wants('rites'):
             for n, s in enumerate(scenes, start=1):
                 spec = specs[s.key]
-                png = folder('illuminations/rites') / f'{n:02d}-{slug(s.key)}.png'
+                png = folder(L.STEP_IMAGES) / f'{n:02d}-{slug(s.key)}.png'
                 seer.render(s, png, frames[(spec.camera, spec.zoom, spec.center)])
                 files['rites'][s.key] = str(png.relative_to(tmp))
-                note(png, f'exploded view of rite {n}')
+                note(png, f'exploded view of step {n}')
         if scenes and rubric.wants('unveiling'):
             unveiling = ritual.unveiling(unveiling_explode(rubric, ritual), rite_factors(rubric))
-            png = folder('illuminations') / 'unveiling.png'
+            png = tmp / L.EXPLODED
+            png.parent.mkdir(parents=True, exist_ok=True)
             spec = seer.spec(unveiling, ('unveiling', None))
             seer.render(unveiling, png, seer.view([unveiling], spec, size))
-            files['unveiling'] = 'illuminations/unveiling.png'
-            note(png, 'the unveiling: exploded view of all rites')
+            files['unveiling'] = L.EXPLODED
+            note(png, 'exploded view of all the steps')
         p.done(f'{len(scenes)} rites')
 
     slice_info, layer = None, None
@@ -372,13 +375,13 @@ def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, au
         p.stage(f'manifestation with the familiar ({helper.label})')
         if pauses and m['orient']:
             m['orient'] = False
-            warnings.append('the familiar did not turn the talismans to a print orientation, because the pauses for '
+            warnings.append('the slicer did not turn the printed parts to a print orientation, because the pauses for '
                             'the entrapped items need the orientation of the model')
         stls = [tmp / files['talismans'][name]['stl'] for name in talismans]
         stops = {Path(files['talismans'][name]['stl']).name: [(h, label) for h, label, _ in items]
                  for name, items in pauses.items()}
-        project = folder('manifestation') / f'{slug(rubric.name)}.3mf'
-        gcode = folder('manifestation') / f'{slug(rubric.name)}.gcode.3mf' if m['slice'] else None
+        project = folder(L.PRINT) / f'{slug(rubric.name)}.3mf'
+        gcode = folder(L.PRINT) / f'{slug(rubric.name)}.gcode.3mf' if m['slice'] else None
         slice_info = familiar.manifest(helper, stls, project, gcode, m, stops)
         note(project, f'{helper.label} project for {m["printer"]}')
         if gcode:
@@ -392,14 +395,14 @@ def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, au
         if pauses:
             layer = familiar.layers(helper.profiles(), m)
     elif pauses:
-        warnings.append('the entrapped items need a pause in the print, but the cast made no print file; '
+        warnings.append('the entrapped items need a pause in the print, but the build made no print file; '
                         'turn on [manifestation]')
 
     if pauses:
         p_files = files['printing'] = []
         lift = 0.6 * explode_distance(rubric, ritual)
         for n, step in enumerate(printing_steps(talismans, pauses, layer), start=1):
-            png = folder('illuminations/printing') / f'{n:02d}-{slug(step["talisman"])}.png'
+            png = folder(L.PAUSE_IMAGES) / f'{n:02d}-{slug(step["talisman"])}.png'
             if rubric.wants('rites'):
                 scene = printing_scene(rubric, talismans, step, lift)
                 spec = ViewSpec(camera=PRINTING_CAMERA).over(rubric.default_view())
@@ -411,28 +414,28 @@ def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, au
     needed = reagents.gather(ritual, rubric)
     if wants['reagents']:
         p.stage('reagents (BOM)')
-        needed.write_csv(tmp / 'reagents.csv')
-        needed.write_json(tmp / 'reagents.json')
-        (tmp / 'reagents.md').write_text(f'# Reagents: {rubric.title}\n\n' + needed.markdown())
-        for name, what in (('reagents.csv', 'reagent list (BOM) as CSV'), ('reagents.json', 'reagent list as JSON'),
-                           ('reagents.md', 'reagent list as Markdown')):
+        needed.write_csv(tmp / L.BOM_CSV)
+        needed.write_json(tmp / L.BOM_JSON)
+        (tmp / L.BOM_MD).write_text(f'# Bill of materials: {rubric.title}\n\n' + needed.markdown())
+        for name, what in ((L.BOM_CSV, 'bill of materials as CSV'), (L.BOM_JSON, 'bill of materials as JSON'),
+                           (L.BOM_MD, 'bill of materials as Markdown')):
             note(tmp / name, what)
         p.done(f'${needed.total:.2f}' + (f', no price: {", ".join(needed.unpriced)}' if needed.unpriced else ''))
 
     if wants['text']:
         p.stage('page text and colophon')
         note(tmp / 'README.md', 'the page text (documentation)')
-    note(tmp / 'colophon.json', 'the colophon: seal, cameras, warnings, and file checksums')
+    note(tmp / L.RECORD, 'the build record: build hash, cameras, warnings, and file checksums')
     if wants['text']:
         (tmp / 'README.md').write_text(page.text(rubric, aspect, ritual, needed, files, key, slice_info))
     colophon = {
-        'name': rubric.name, 'version': rubric.version, 'aspect': aspect, 'seal': key,
+        'name': rubric.name, 'version': rubric.version, 'variant': aspect, 'build_hash': key,
         'author': rubric.chapter['author'], 'license': rubric.chapter['license'],
         'part-grimoire': __version__, 'auto': auto, 'cameras': seer.used, 'warnings': warnings, 'slice': slice_info,
         'files': {rel: hashlib.md5((tmp / rel).read_bytes()).hexdigest()
-                  for rel, _ in files['list'] if rel != 'colophon.json'},
+                  for rel, _ in files['list'] if rel != L.RECORD},
     }
-    (tmp / 'colophon.json').write_text(json.dumps(colophon, indent=2) + '\n')
+    (tmp / L.RECORD).write_text(json.dumps(colophon, indent=2) + '\n')
     if wants['text']:
         p.done()
 
@@ -451,7 +454,7 @@ def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, au
 
 
 def spell_path(page_dir):
-    return page_dir.with_name(page_dir.name + '.spell.zip')
+    return page_dir.with_name(page_dir.name + L.ZIP)
 
 
 def write_spell(page_dir, spell):

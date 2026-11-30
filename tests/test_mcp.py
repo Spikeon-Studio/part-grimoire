@@ -50,19 +50,19 @@ def test_cast_gives_a_summary_and_a_sigil_then_read_page_and_view_read_the_page(
     summary = json.loads(text_of(result)[0])
     [page] = summary['pages']
     assert page['page'].endswith('test-box--size-10') and page['warnings'] == []
-    assert page['spell'].endswith('test-box--size-10.spell.zip')
+    assert page['spell'].endswith('test-box--size-10.zip')
     assert set(page['pictures']) == {'sigil', 'unveiling', 'talisman:shell', 'talisman:lid', 'rite:lid'}
     images = [c for c in result.content if c.type == 'image']
     assert len(images) == 1 and images[0].mime_type == 'image/png'
 
     read = data(call('read_page', page=str(chapter), parts=['colophon', 'reagents', 'files']))
     [entry] = read['pages']
-    assert 'files' not in entry['colophon'] and entry['colophon']['aspect'] == {'size': 10}
+    assert 'files' not in entry['colophon'] and entry['colophon']['variant'] == {'size': 10}
     assert entry['reagents']['unpriced'] == ['washer A']
-    assert 'illuminations/rites/01-lid.png' in entry['files']
+    assert 'images/steps/01-lid.png' in entry['files']
 
     seen = call('view', page=page['page'], picture='rite:lid', max_px=64)
-    assert text_of(seen)[0].endswith('illuminations/rites/01-lid.png')
+    assert text_of(seen)[0].endswith('images/steps/01-lid.png')
     assert [c.type for c in seen.content] == ['text', 'image']
 
     missing = call('view', page=page['page'], picture='rite:nothing')

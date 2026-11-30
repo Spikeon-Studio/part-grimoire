@@ -3,6 +3,13 @@ import json
 import math
 from dataclasses import asdict, dataclass, field
 
+# The words that the output files show for the kinds of items. The kind names inside the code stay.
+KIND_WORDS = {'talisman': 'printed', 'reagent': 'hardware'}
+
+
+def kind_word(kind):
+    return KIND_WORDS.get(kind, kind)
+
 
 @dataclass
 class Line:
@@ -41,11 +48,11 @@ class ReagentList:
         return sum(line.grams * line.qty for line in self.lines if line.grams is not None)
 
     def rows(self):
-        return [dict(asdict(line), cost=line.cost, packs=line.packs) for line in self.lines]
+        return [dict(asdict(line), kind=kind_word(line.kind), cost=line.cost, packs=line.packs) for line in self.lines]
 
     def write_json(self, path):
         path.write_text(json.dumps({'lines': self.rows(), 'total': round(self.total, 2),
-                                    'talisman_grams': round(self.talisman_grams, 1), 'unpriced': self.unpriced},
+                                    'printed_grams': round(self.talisman_grams, 1), 'unpriced': self.unpriced},
                                    indent=2) + '\n')
 
     def write_csv(self, path):
@@ -53,7 +60,7 @@ class ReagentList:
             w = csv.writer(f)
             w.writerow(['name', 'kind', 'qty', 'used_in', 'unit_price', 'cost', 'pack', 'packs', 'grams', 'url'])
             for line in self.lines:
-                w.writerow([line.name, line.kind, line.qty, ' '.join(line.used_in), _money(line.unit_price),
+                w.writerow([line.name, kind_word(line.kind), line.qty, ' '.join(line.used_in), _money(line.unit_price),
                             _money(line.cost), line.pack, line.packs,
                             '' if line.grams is None else round(line.grams, 1), line.url])
 
@@ -61,7 +68,7 @@ class ReagentList:
         out = ['| Item | Type | Qty | Used in | Unit | Cost |', '| --- | --- | --: | --- | --: | --: |']
         for line in self.lines:
             name = f'[{line.name}]({line.url})' if line.url else line.name
-            kind = f'talisman, {line.grams:.1f} g' if line.grams is not None else line.kind
+            kind = f'printed, {line.grams:.1f} g' if line.grams is not None else kind_word(line.kind)
             out.append(f'| {name} | {kind} | {line.qty} | {", ".join(line.used_in) or "start"} | '
                        f'{_dollars(line.unit_price)} | {_dollars(line.cost)} |')
         out.append(f'| **Total** | | | | | **{_dollars(self.total)}** |')

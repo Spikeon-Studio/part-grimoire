@@ -73,6 +73,8 @@ All distances are in mm, from the face, along `direction`.
 | `Threaded(grip=0)` | Its own thread, in the plastic. | A clearance hole to `recess + grip`, then a pilot hole to the tip. |
 | `HeatSetInsert(mount="front", grip=0)` | A heat-set insert. The insert goes in from the side of the head. Its top is at `recess + grip`. | A clearance hole to the insert, then the hole of the insert. |
 | `HeatSetInsert(mount="back", recess=0)` | A heat-set insert. The insert goes in from the opposite face. Its end is at the tip. | A clearance hole to the insert, then the hole of the insert to the opposite face. |
+| `Through(grip=0)` | An item outside the model, for example a threaded hole in a metal part. The fastener has no end reagent. | A clearance hole to the tip. |
+| `RailNut(style="slide_in", grip=0)` | A T-nut in the slot of an aluminum rail. See [Rails and T-nuts](#rails-and-t-nuts). | A clearance hole to the tip. |
 | `HexNut(recess=0)` | A hex nut. The nut sits at the tip. | A clearance hole to the nut, then a hex pocket to the opposite face. |
 | `SquareNut(recess=0)` | A square nut. The nut sits at the tip. | A clearance hole to the nut, then a square pocket to the opposite face. |
 | `HexNut(entrapped=True)`, `SquareNut(entrapped=True)` | A nut in a closed pocket. The nut sits at the tip. | A clearance hole through the nut, and a closed pocket. See [Entrapped items](#entrapped-items). |
@@ -176,7 +178,7 @@ An entrapped item is in a closed pocket in a talisman. The pocket is the size of
 
 ### The pauses of the print
 
-The cast finds the talisman around each closed pocket. It writes a pause into the print project before the first layer above the pocket. The pause is in `manifestation/<name>.3mf` and in the sliced `.gcode.3mf`. Bambu Studio shows the pause on its layer.
+The cast finds the talisman around each closed pocket. It writes a pause into the print project before the first layer above the pocket. The pause is in `print/<name>.3mf` and in the sliced `.gcode.3mf`. Bambu Studio shows the pause on its layer.
 
 ![The page shows one step for each pause, before rite 1.](assets/figures/pause-step.png)
 
@@ -185,6 +187,49 @@ The cast finds the talisman around each closed pocket. It writes a pause into th
 The page text has a "During the print" section before the ritual. It has one step for each pause. Each step has a picture of the talisman at the pause, and the items to put in. In the reagent list, the "used in" column of an entrapped item says `print`.
 
 If the cast makes no print file, it shows a warning, because the print has no pause.
+
+## Rails and T-nuts
+
+The `partgrimoire.extrusions` module has aluminum T-slot rails and the nuts for their slots. The 2020 series has M3, M4, and M5 nuts.
+
+![A 2020 rail with the three nut styles above its slot: slide-in (gold), drop-in (blue), and rock-in (red).](assets/figures/rail-nuts.png)
+
+*A 2020 rail with the three nut styles above its slot: slide-in (gold), drop-in (blue), and rock-in (red).*
+
+| Style | Name | Installation |
+| --- | --- | --- |
+| `slide_in` | `M5 slide-in T-nut, 2020` | Slide it into the slot from the end of the rail. |
+| `drop_in` | `M5 drop-in T-nut, 2020` | Put it into the slot from the front at any point. It turns into place, and a spring ball holds it. |
+| `rock_in` | `M5 rock-in T-nut, 2020` | Put it into the slot from the front. It turns 90 degrees when you tighten the screw. |
+
+To hold a printed part on a rail, use the `RailNut` end. `grip` is the thickness of the part. The outer face of the rail is at `recess + grip` from the seat:
+
+```python
+from partgrimoire.fasteners import RailNut, install
+
+# An M5x10 screw through a 7 mm flange into a slide-in nut in a rail at x = 50
+screw = install("M5", at=(67, 0, 10), direction=(-1, 0, 0), length=10, end=RailNut("slide_in", grip=7),
+                head="button")
+```
+
+The screw must go past the lips of the slot, and must not touch the bottom of the slot. `install()` gives an error if the screw is too short or too long. For a horizontal screw, the long side of the nut is horizontal, along a horizontal rail. For a rail in a different direction, give `spin=90` to `install()`.
+
+The rail itself is usually not a printed part. Add it to the ritual as a phantom item, or as a reagent with a price:
+
+```python
+from partgrimoire.extrusions import rail_name
+
+r.reagent(rail_name(250), at=(-50, 150, 10), axis=(0, 1, 0), phantom=True)   # "2020 rail, 250 mm"
+```
+
+```toml
+[reagents."2020 rail, 250 mm"]
+kind = "extrusion"
+length = 250
+series = "2020"
+```
+
+The rubric kinds are `extrusion` (`length`, `series`) and `t_nut` (`size`, `style`, `series`). The functions `extrusions.extrusion(length)` and `extrusions.t_nut(style, size)` give the solids for an incantation.
 
 ## Magnets
 

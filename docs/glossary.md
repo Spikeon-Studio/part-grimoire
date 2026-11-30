@@ -38,4 +38,4 @@ part-grimoire names its parts with grimoire terms. This table gives the plain me
 | Page | A leaf of the grimoire | The output folder of one aspect |
 | Spell | The finished work | The zip file of a page |
 | Seal | The wax seal on a document | The digest of the inputs |
-| Colophon | The record at the end of a book: who made it, and how | `colophon.json` |
+| Colophon | The record at the end of a book: who made it, and how | `build.json` |

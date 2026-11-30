@@ -130,8 +130,8 @@ The [rubric reference](rubric.md#manifestation) gives each key.
 
 | File | Contents |
 | --- | --- |
-| `manifestation/<name>.3mf` | The Bambu Studio project: the talismans on the plates, with the profiles. Open it in Bambu Studio to check it or to change it. |
-| `manifestation/<name>.gcode.3mf` | The sliced plates, ready to send to the printer. Only if `slice = true`. |
+| `print/<name>.3mf` | The Bambu Studio project: the talismans on the plates, with the profiles. Open it in Bambu Studio to check it or to change it. |
+| `print/<name>.gcode.3mf` | The sliced plates, ready to send to the printer. Only if `slice = true`. |
 
 ![The tool paths of the sliced plate of the cable-clip example.](https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/docs/assets/figures/plate.png)
 

@@ -29,7 +29,9 @@ class NotExact(ValueError):
 
 
 def stl(solid, path):
-    solid.stl(str(path))
+    import numpy as np
+    with np.errstate(invalid='ignore', divide='ignore'):     # a triangle with no area has no normal
+        solid.stl(str(path))
     return Path(path)
 
 

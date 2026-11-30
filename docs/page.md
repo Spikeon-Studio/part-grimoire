@@ -6,19 +6,19 @@ A cast writes one page for each aspect. A page is a folder in `<chapter>/pages/`
 
 ```
 pages/
-├── cable-clip--cable-8.spell.zip     the spell: the page as one zip file
+├── cable-clip--cable-8.zip           the spell: the page as one zip file
 └── cable-clip--cable-8/              the page
     ├── README.md                     the page text
-    ├── colophon.json                 the seal, cameras, warnings, slice data, file checksums
-    ├── reagents.csv  reagents.json  reagents.md
-    ├── talismans/       base.stl  base.step  latch.stl  latch.step
-    ├── glyphs/          base.dxf  latch.dxf
-    ├── ritual/          cable-clip.stl  cable-clip.3mf  cable-clip.step
-    ├── illuminations/   sigil.png  unveiling.png
-    │   ├── talismans/   base.png  latch.png
-    │   ├── printing/    01-base.png        (pauses of the print, with entrapped items)
-    │   └── rites/       01-magnet.png  02-latch.png
-    └── manifestation/   cable-clip.3mf  cable-clip.gcode.3mf
+    ├── build.json                    the build hash, cameras, warnings, slice data, file checksums
+    ├── bom.csv  bom.json  bom.md     the bill of materials
+    ├── parts/       base.stl  base.step  latch.stl  latch.step
+    ├── outlines/    base.dxf  latch.dxf
+    ├── assembly/    cable-clip.stl  cable-clip.3mf  cable-clip.step
+    ├── images/      thumbnail.png  exploded.png
+    │   ├── parts/   base.png  latch.png
+    │   ├── pauses/  01-base.png        (pauses of the print, with entrapped items)
+    │   └── steps/   01-magnet.png  02-latch.png
+    └── print/       cable-clip.3mf  cable-clip.gcode.3mf
 ```
 
 ![The page of the my-box chapter.](assets/figures/term-page-tree.png)
@@ -31,20 +31,20 @@ pages/
 
 | Output | Files |
 | --- | --- |
-| `stl` | `talismans/<name>.stl` |
-| `step` | `talismans/<name>.step` (exact solids only) |
-| `glyphs` | `glyphs/<name>.dxf` |
-| `bound` | `ritual/<name>.stl`, `.3mf`, `.step`: the bound form (assembled part) |
-| `sigil` | `illuminations/sigil.png` |
-| `illuminations` | `illuminations/talismans/<name>.png` |
-| `rites` | `illuminations/rites/NN-<key>.png`, and `illuminations/printing/NN-<talisman>.png` for each pause of the print |
-| `unveiling` | `illuminations/unveiling.png` |
-| `manifestation` | `manifestation/<name>.3mf` and `.gcode.3mf` |
-| `reagents` | `reagents.csv`, `reagents.json`, `reagents.md` |
+| `stl` | `parts/<name>.stl` |
+| `step` | `parts/<name>.step` (exact solids only) |
+| `glyphs` | `outlines/<name>.dxf` |
+| `bound` | `assembly/<name>.stl`, `.3mf`, `.step`: the bound form (assembled part) |
+| `sigil` | `images/thumbnail.png` |
+| `illuminations` | `images/parts/<name>.png` |
+| `rites` | `images/steps/NN-<key>.png`, and `images/pauses/NN-<talisman>.png` for each pause of the print |
+| `unveiling` | `images/exploded.png` |
+| `manifestation` | `print/<name>.3mf` and `.gcode.3mf` |
+| `reagents` | `bom.csv`, `bom.json`, `bom.md` |
 | `text` | `README.md` |
-| `spell` | `<page>.spell.zip` next to the page |
+| `spell` | `<page>.zip` next to the page |
 
-The page always has `colophon.json`. The manifestation uses the STL files. Thus the cast makes them for the familiar, also if `stl` is not in the list.
+The page always has `build.json`. The manifestation uses the STL files. Thus the cast makes them for the familiar, also if `stl` is not in the list.
 
 ## The glyphs
 
@@ -66,13 +66,13 @@ The glyph of a talisman is a DXF file in millimetres, in the x-y frame of the ta
 
 ## The colophon
 
-`colophon.json` records how the cast made the page:
+`build.json` records how the cast made the page:
 
 | Key | Meaning |
 | --- | --- |
-| `name`, `version`, `aspect` | The part, its version, and the aspect values of this page. |
+| `name`, `version`, `variant` | The part, its version, and the aspect values of this page. |
 | `author`, `license` | From `[chapter]`. |
-| `seal` | The digest of the inputs (see below). |
+| `build_hash` | The seal: the digest of the inputs (see below). |
 | `part-grimoire` | The version of part-grimoire. |
 | `auto` | The `auto` mode of the cast. |
 | `cameras` | The camera, zoom, and center that each view used. |

@@ -1,0 +1,204 @@
+{
+  "lines": [
+    {
+      "name": "lower-left",
+      "kind": "printed",
+      "qty": 1,
+      "used_in": [
+        "join"
+      ],
+      "unit_price": 4.451667528756309,
+      "pack": 1,
+      "url": "",
+      "grams": 222.58337643781545,
+      "cost": 4.451667528756309,
+      "packs": 1
+    },
+    {
+      "name": "lower-left-cover",
+      "kind": "printed",
+      "qty": 1,
+      "used_in": [
+        "covers"
+      ],
+      "unit_price": 0.7489644004341272,
+      "pack": 1,
+      "url": "",
+      "grams": 37.448220021706355,
+      "cost": 0.7489644004341272,
+      "packs": 1
+    },
+    {
+      "name": "right",
+      "kind": "printed",
+      "qty": 1,
+      "used_in": [
+        "start"
+      ],
+      "unit_price": 6.760877027204124,
+      "pack": 1,
+      "url": "",
+      "grams": 338.0438513602062,
+      "cost": 6.760877027204124,
+      "packs": 1
+    },
+    {
+      "name": "right-cover",
+      "kind": "printed",
+      "qty": 1,
+      "used_in": [
+        "covers"
+      ],
+      "unit_price": 1.1011373013145658,
+      "pack": 1,
+      "url": "",
+      "grams": 55.05686506572829,
+      "cost": 1.1011373013145658,
+      "packs": 1
+    },
+    {
+      "name": "treble-horn",
+      "kind": "printed",
+      "qty": 1,
+      "used_in": [
+        "horn"
+      ],
+      "unit_price": 3.8095747193585843,
+      "pack": 1,
+      "url": "",
+      "grams": 190.47873596792923,
+      "cost": 3.8095747193585843,
+      "packs": 1
+    },
+    {
+      "name": "upper-left",
+      "kind": "printed",
+      "qty": 1,
+      "used_in": [
+        "start"
+      ],
+      "unit_price": 6.95278302198189,
+      "pack": 1,
+      "url": "",
+      "grams": 347.6391510990945,
+      "cost": 6.95278302198189,
+      "packs": 1
+    },
+    {
+      "name": "upper-left-cover",
+      "kind": "printed",
+      "qty": 1,
+      "used_in": [
+        "covers"
+      ],
+      "unit_price": 0.8386306028432405,
+      "pack": 1,
+      "url": "",
+      "grams": 41.931530142162025,
+      "cost": 0.8386306028432405,
+      "packs": 1
+    },
+    {
+      "name": "M3x20 button head screw, self-tapping",
+      "kind": "hardware",
+      "qty": 5,
+      "used_in": [
+        "straps",
+        "horn"
+      ],
+      "unit_price": 0.1598,
+      "pack": 50,
+      "url": "",
+      "grams": null,
+      "cost": 0.7989999999999999,
+      "packs": 1
+    },
+    {
+      "name": "M4 heat-set insert",
+      "kind": "hardware",
+      "qty": 2,
+      "used_in": [
+        "inserts"
+      ],
+      "unit_price": 0.1998,
+      "pack": 50,
+      "url": "",
+      "grams": null,
+      "cost": 0.3996,
+      "packs": 1
+    },
+    {
+      "name": "M4x12 socket head screw",
+      "kind": "hardware",
+      "qty": 2,
+      "used_in": [
+        "join"
+      ],
+      "unit_price": 0.1398,
+      "pack": 50,
+      "url": "",
+      "grams": null,
+      "cost": 0.2796,
+      "packs": 1
+    },
+    {
+      "name": "M5 slide-in T-nut, 2020",
+      "kind": "hardware",
+      "qty": 7,
+      "used_in": [
+        "rails"
+      ],
+      "unit_price": 0.17980000000000002,
+      "pack": 50,
+      "url": "",
+      "grams": null,
+      "cost": 1.2586000000000002,
+      "packs": 1
+    },
+    {
+      "name": "M5x10 button head screw",
+      "kind": "hardware",
+      "qty": 7,
+      "used_in": [
+        "rails"
+      ],
+      "unit_price": 0.1598,
+      "pack": 50,
+      "url": "",
+      "grams": null,
+      "cost": 1.1186,
+      "packs": 1
+    },
+    {
+      "name": "Output jack",
+      "kind": "hardware",
+      "qty": 1,
+      "used_in": [
+        "jack"
+      ],
+      "unit_price": 3.5,
+      "pack": 1,
+      "url": "",
+      "grams": null,
+      "cost": 3.5,
+      "packs": 1
+    },
+    {
+      "name": "Strap button",
+      "kind": "hardware",
+      "qty": 2,
+      "used_in": [
+        "straps"
+      ],
+      "unit_price": 3.995,
+      "pack": 2,
+      "url": "",
+      "grams": null,
+      "cost": 7.99,
+      "packs": 1
+    }
+  ],
+  "total": 40.01,
+  "printed_grams": 1233.2,
+  "unpriced": []
+}

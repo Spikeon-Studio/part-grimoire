@@ -30,6 +30,7 @@ import tempfile
 import traceback
 from pathlib import Path
 
+from . import layout as L
 from . import rubric as rubric_mod
 from . import scrying, visions
 from .cast import (_key_text, make_ritual, make_talismans, read_incantation, rite_explode, rite_factors, rite_hidden,
@@ -198,14 +199,14 @@ class Oracle:
                                                                   self.rubric.aspect_tag(self.aspect))
         kind, name = key
         if kind == 'sigil':
-            path = page / 'illuminations' / 'sigil.png'
+            path = page / L.THUMBNAIL
         elif kind == 'talisman':
-            path = page / 'illuminations' / 'talismans' / f'{slug(name)}.png'
+            path = page / L.PART_IMAGES / f'{slug(name)}.png'
         elif kind == 'unveiling':
-            path = page / 'illuminations' / 'unveiling.png'
+            path = page / L.EXPLODED
         else:
             n = self.rite_keys.index(name) + 1
-            path = page / 'illuminations' / 'rites' / f'{n:02d}-{slug(name)}.png'
+            path = page / L.STEP_IMAGES / f'{n:02d}-{slug(name)}.png'
         return str(path) if path.is_file() else None
 
     def view_row(self, key):
@@ -456,23 +457,23 @@ class Oracle:
             files['list'] = re.findall(r'^\| \[([^\]]+)\]\([^)]+\) \| (.*) \|$', part, re.M)
         for name, solid in self.talismans.items():
             entry = files['talismans'][name] = {'size': page.size(solid.bounding_box())}
-            for kind, rel in (('stl', f'talismans/{slug(name)}.stl'), ('step', f'talismans/{slug(name)}.step'),
-                              ('dxf', f'glyphs/{slug(name)}.dxf'), ('png', f'illuminations/talismans/{slug(name)}.png')):
+            for kind, rel in (('stl', f'{L.PARTS}/{slug(name)}.stl'), ('step', f'{L.PARTS}/{slug(name)}.step'),
+                              ('dxf', f'{L.OUTLINES}/{slug(name)}.dxf'), ('png', f'{L.PART_IMAGES}/{slug(name)}.png')):
                 if (dest / rel).is_file():
                     entry[kind] = rel
         for n, key in enumerate(self.rite_keys, start=1):
-            rel = f'illuminations/rites/{n:02d}-{slug(key)}.png'
+            rel = f'{L.STEP_IMAGES}/{n:02d}-{slug(key)}.png'
             if (dest / rel).is_file():
                 files['rites'][key] = rel
-        for key, rel in (('sigil', 'illuminations/sigil.png'), ('unveiling', 'illuminations/unveiling.png')):
+        for key, rel in (('sigil', L.THUMBNAIL), ('unveiling', L.EXPLODED)):
             if (dest / rel).is_file():
                 files[key] = rel
         colophon = {}
-        if (dest / 'colophon.json').is_file():
-            colophon = json.loads((dest / 'colophon.json').read_text())
+        if (dest / L.RECORD).is_file():
+            colophon = json.loads((dest / L.RECORD).read_text())
         needed = reagents.gather(self.ritual, self.rubric)
         from .cast import seal
-        text = page.text(self.rubric, self.aspect, self.ritual, needed, files, colophon.get('seal', ''),
+        text = page.text(self.rubric, self.aspect, self.ritual, needed, files, colophon.get('build_hash', ''),
                          colophon.get('slice'))
         pictures = []
         if 'sigil' in files:
@@ -484,7 +485,7 @@ class Oracle:
             pictures.append({'key': f'rite:{key}', 'label': self.label(('rite', key)), 'path': str(dest / rel)})
         if 'unveiling' in files:
             pictures.append({'key': 'unveiling', 'label': 'The unveiling', 'path': str(dest / files['unveiling'])})
-        current = bool(colophon) and colophon.get('seal') == seal(self.rubric, colophon.get('auto') or
+        current = bool(colophon) and colophon.get('build_hash') == seal(self.rubric, colophon.get('auto') or
                                                                    self.rubric.scrying['auto'])
         return {'folder': str(dest), 'text': text, 'pictures': pictures, 'cast': bool(colophon), 'current': current,
                 'warnings': colophon.get('warnings', [])}

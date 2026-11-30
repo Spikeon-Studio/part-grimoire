@@ -1,7 +1,7 @@
-"""Makes the sample pages of the examples (examples/<chapter>/sample-page/) from real casts.
+"""Makes the sample pages of the examples (examples/<chapter>/output/) from real casts.
 
 Each sample page is one complete page, as the cast writes it. The script also writes the terminal
-output of `scry` and `cast` to examples/<chapter>/sample-page/terminal/, so the example READMEs can
+output of `scry` and `cast` to examples/<chapter>/output/terminal/, so the example READMEs can
 show real output.
 
 Run: python scripts/make_samples.py [chapter ...]
@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SAMPLES = {
     'cable-clip': 'cable-clip--cable-6',
     'demo': 'demo',
+    'mantis': 'mantis',
 }
 
 
@@ -37,11 +38,11 @@ def make(chapter, page):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         shutil.copytree(ROOT / 'examples' / chapter, tmp / chapter,
-                        ignore=shutil.ignore_patterns('sample-page', 'pages', '__pycache__', 'README.md'))
+                        ignore=shutil.ignore_patterns('output', 'pages', '__pycache__', 'README.md'))
         # The cast prints absolute paths. Remove the temporary folder from them.
         scry = run(['scry', chapter], tmp).replace(f'{tmp.resolve()}/', '')
         cast = run(['cast', chapter], tmp).replace(f'{tmp.resolve()}/', '')
-        out = ROOT / 'examples' / chapter / 'sample-page'
+        out = ROOT / 'examples' / chapter / 'output'
         shutil.rmtree(out, ignore_errors=True)
         shutil.copytree(tmp / chapter / 'pages' / page, out)
     terminal = out / 'terminal'

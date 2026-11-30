@@ -13,29 +13,29 @@ The chapter is 33 lines of Python and 26 lines of TOML:
 
 The cast wrote this page. Nobody edited it.
 
-| The sigil | Rite 1: Attach the cap | The unveiling |
+| Thumbnail | Step 1: Attach the cap | Exploded view |
 | :-: | :-: | :-: |
-| <img src="sample-page/illuminations/sigil.png" width="240" alt="The assembled box"> | <img src="sample-page/illuminations/rites/01-screws.png" width="240" alt="The cap and the four screws above the base"> | <img src="sample-page/illuminations/unveiling.png" width="240" alt="All the items, exploded"> |
+| <img src="output/images/thumbnail.png" width="240" alt="The assembled box"> | <img src="output/images/steps/01-screws.png" width="240" alt="The cap and the four screws above the base"> | <img src="output/images/exploded.png" width="240" alt="All the items, exploded"> |
 
-The page text is [`sample-page/README.md`](sample-page/README.md). These tables come from it:
+The page text is [`output/README.md`](output/README.md). These tables come from it:
 
 | Property | Value |
 | --- | --- |
 | Overall size | 40.0 × 40.0 × 18.0 mm |
-| Talismans (printed pieces) | 2 |
+| Printed parts | 2 |
 | Filament (PLA, solid volume, 100 % infill) | 29.4 g |
-| Cost of the reagents | $0.87 |
+| Cost of the parts | $0.87 |
 | Print time (Bambu Lab P1S 0.4 nozzle) | 0 h 19 min |
-| Filament from the familiar | 12.3 g |
+| Filament from the slicer | 12.3 g |
 
 | Item | Type | Qty | Used in | Unit | Cost |
 | --- | --- | --: | --- | --: | --: |
-| base | talisman, 23.5 g | 1 | start | $0.47 | $0.47 |
-| cap | talisman, 5.8 g | 1 | screws | $0.12 | $0.12 |
-| M3x10 screw | reagent | 4 | screws | $0.07 | $0.28 |
+| base | printed, 23.5 g | 1 | start | $0.47 | $0.47 |
+| cap | printed, 5.8 g | 1 | screws | $0.12 | $0.12 |
+| M3x10 screw | hardware | 4 | screws | $0.07 | $0.28 |
 | **Total** | | | | | **$0.87** |
 
-The page also has an STL, a STEP, and a DXF file of each talisman. It also has the assembled part, a Bambu Studio project, and a sliced plate. The [cable clip example](../cable-clip/README.md#what-one-cast-makes) gives the contents of each folder.
+The page also has an STL, a STEP, and a DXF file of each printed part. It also has the assembled part, a Bambu Studio project, and a sliced plate. The [cable clip example](../cable-clip/README.md#what-one-cast-makes) gives the contents of each folder.
 
 ## Cast it
 
@@ -73,9 +73,9 @@ Demo v1.0 → demo/pages/demo
 [8/11] manifestation with the familiar (Bambu Studio) — 2.3 s  docker, 0 h 19 min, 12.3 g
 [9/11] reagents (BOM) — 0.0 s  $0.87
 [10/11] page text and colophon — 0.0 s
-[11/11] the spell (zip of the page) — 0.0 s  demo.spell.zip
+[11/11] the spell (zip of the page) — 0.0 s  demo.zip
 page: demo/pages/demo
-spell: demo/pages/demo.spell.zip
+spell: demo/pages/demo.zip
 ```
 
 If the computer has no familiar, add `--no-manifest`. The page then has no print time and no Bambu Studio files.

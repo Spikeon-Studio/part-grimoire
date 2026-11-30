@@ -42,6 +42,6 @@ def test_files(chapter, tmp_path):
     data = json.loads((tmp_path / 'r.json').read_text())
     assert data['total'] == pytest.approx(6.36) and data['unpriced'] == ['spacer']
     rows = (tmp_path / 'r.csv').read_text().splitlines()
-    assert rows[0].startswith('name,kind,qty') and 'M2 screw,reagent,51,s,0.10,5.10,50,2' in rows[3]
+    assert rows[0].startswith('name,kind,qty') and 'M2 screw,hardware,51,s,0.10,5.10,50,2' in rows[3]
     md = needed.markdown()
-    assert '| **Total** |' in md and '$6.36' in md and '| spacer | reagent | 1 | start | — | — |' in md
+    assert '| **Total** |' in md and '$6.36' in md and '| spacer | hardware | 1 | start | — | — |' in md

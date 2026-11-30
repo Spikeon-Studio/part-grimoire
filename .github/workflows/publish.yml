@@ -29,7 +29,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends libegl1 libgl1 libglu1-mesa libxrender1 libegl-mesa0
           python -m pip install "$(ls dist/*.whl)"
           part-grimoire inscribe /tmp/smoke && part-grimoire cast /tmp/smoke --no-manifest
-          test -f /tmp/smoke/pages/smoke.spell.zip
+          test -f /tmp/smoke/pages/smoke.zip
       - uses: actions/upload-artifact@v7
         with:
           name: dist
