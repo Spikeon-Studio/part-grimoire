@@ -71,9 +71,9 @@ def test_settings_file_and_env(tmp_path, monkeypatch):
     monkeypatch.setattr(familiar, 'SETTINGS', f)
     monkeypatch.delenv('PART_GRIMOIRE_FAMILIAR', raising=False)
     s = familiar.Familiar()
-    assert (s.backend, s.command, str(s._profiles)) == ('native', '/opt/bambu/bambu-studio', '/p')
+    assert (s.backend, s.command, s._profiles) == ('native', '/opt/bambu/bambu-studio', familiar.Path('/p'))
     monkeypatch.setenv('PART_GRIMOIRE_FAMILIAR', 'none')
-    with pytest.raises(familiar.FamiliarError, match='install.sh'):
+    with pytest.raises(familiar.FamiliarError, match='is not installed'):
         familiar.Familiar()
 
 
@@ -136,8 +136,8 @@ def test_the_anycubic_familiar_has_its_own_settings_table(tmp_path, monkeypatch)
     monkeypatch.delenv('PART_GRIMOIRE_FAMILIAR', raising=False)
     assert familiar.settings() == {'backend': 'docker'}
     s = familiar.Familiar(slicer='anycubic')
-    assert (s.label, s.backend, s.command, str(s._profiles)) == ('Anycubic Slicer Next', 'native',
-                                                                 '/usr/bin/AnycubicSlicerNext', '/p')
+    assert (s.label, s.backend, s.command, s._profiles) == ('Anycubic Slicer Next', 'native',
+                                                            '/usr/bin/AnycubicSlicerNext', familiar.Path('/p'))
     with pytest.raises(familiar.FamiliarError, match='no familiar'):
         familiar.Familiar(slicer='cura')
 
@@ -145,7 +145,7 @@ def test_the_anycubic_familiar_has_its_own_settings_table(tmp_path, monkeypatch)
 def test_the_anycubic_familiar_has_no_docker_backend(tmp_path, monkeypatch):
     monkeypatch.setattr(familiar, 'SETTINGS', tmp_path / 'none.toml')
     monkeypatch.setenv('PART_GRIMOIRE_FAMILIAR', 'docker')
-    with pytest.raises(familiar.FamiliarError, match=r'install.sh --anycubic flatpak'):
+    with pytest.raises(familiar.FamiliarError, match=r"not installed \(backend 'docker'\)"):
         familiar.Familiar(slicer='anycubic')
 
 
@@ -200,7 +200,8 @@ def test_find_the_slicer_and_its_profiles_on_macos(tmp_path, monkeypatch, key, a
     binary = _exe(tmp_path / 'Applications' / app / 'Contents' / 'MacOS' / exe)
     assert familiar.find_native(s, 'darwin') == str(binary)
     _vendor(binary.parent.parent / 'Resources' / 'profiles', s.vendor)
-    assert familiar.native_profiles(s, str(binary)) == binary.parent.parent / 'Resources' / 'profiles'
+    # macOS ignores the case of names (resources is Resources), and /var is a link to /private/var
+    assert familiar.native_profiles(s, str(binary)).samefile(binary.parent.parent / 'Resources' / 'profiles')
 
 
 @pytest.mark.parametrize('key, folder, exe', [('bambu', 'Bambu Studio', 'bambu-studio.exe'),
@@ -214,7 +215,7 @@ def test_find_the_slicer_and_its_profiles_on_windows(tmp_path, monkeypatch, key,
     binary = _exe(tmp_path / 'Program Files' / folder / exe)
     assert familiar.find_native(s, 'win32') == str(binary)
     _vendor(binary.parent / 'resources' / 'profiles', s.vendor)
-    assert familiar.native_profiles(s, str(binary)) == binary.parent / 'resources' / 'profiles'
+    assert familiar.native_profiles(s, str(binary)).samefile(binary.parent / 'resources' / 'profiles')
 
 
 @pytest.mark.skipif(familiar.sys.platform == 'win32', reason='a Linux binary has no .exe for the PATH search')
@@ -224,8 +225,8 @@ def test_find_the_slicer_and_its_profiles_on_linux(tmp_path, monkeypatch):
     monkeypatch.setenv('PATH', str(binary.parent))
     assert familiar.find_native(s, 'linux') == str(binary)
     _vendor(tmp_path / 'usr' / 'share' / 'AnycubicSlicerNext' / 'resources' / 'profiles', 'Anycubic')
-    assert familiar.native_profiles(s, 'AnycubicSlicerNext') == \
-        tmp_path / 'usr' / 'share' / 'AnycubicSlicerNext' / 'resources' / 'profiles'
+    assert familiar.native_profiles(s, 'AnycubicSlicerNext').samefile(
+        tmp_path / 'usr' / 'share' / 'AnycubicSlicerNext' / 'resources' / 'profiles')
 
 
 def test_a_command_with_spaces_in_its_path_is_one_word(tmp_path):
