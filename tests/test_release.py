@@ -1,6 +1,7 @@
 """Tests for scripts/release.py. Jev is not called: the tests replace it."""
 
 import importlib.util
+import json
 import pathlib
 import subprocess
 
@@ -37,13 +38,15 @@ def test_forced_level_ignores_the_body_text():
     assert release.forced_level(log) is None
 
 
-def answer(p0, p1, p2):
-    return {"type": "score", "score": p1 + 2 * p2,
-            "confidence": max(p0, p1, p2),
-            "probabilities": {"0": p0, "1": p1, "2": p2}}
+def answer(p1, p2, p3, p0=0.0):
+    """A Jev score answer. p0 is none, p1 revision, p2 minor, p3 major."""
+    return {"type": "score", "score": p1 + 2 * p2 + 3 * p3,
+            "confidence": max(p0, p1, p2, p3),
+            "probabilities": {"0": p0, "1": p1, "2": p2, "3": p3}}
 
 
 def test_level_from_answer():
+    assert release.level_from_answer(answer(0.0, 0.1, 0.0, p0=0.9))[0] == "none"
     assert release.level_from_answer(answer(0.9, 0.1, 0.0))[0] == "revision"
     assert release.level_from_answer(answer(0.1, 0.8, 0.1))[0] == "minor"
     assert release.level_from_answer(answer(0.0, 0.1, 0.9))[0] == "major"
@@ -51,6 +54,12 @@ def test_level_from_answer():
 
 def test_an_unsure_major_becomes_minor():
     assert release.level_from_answer(answer(0.2, 0.3, 0.5))[0] == "minor"
+
+
+def test_forced_level_none_is_the_lowest():
+    log = "Fix the docs\n\nRelease-Level: none\n---\nFix a bug\n\nRelease-Level: revision\n---"
+    assert release.forced_level(log) == "revision"
+    assert release.forced_level("Fix the docs\n\nRelease-Level: none\n---") == "none"
 
 
 @pytest.fixture
@@ -61,9 +70,13 @@ def repo(tmp_path, monkeypatch):
     init = tmp_path / "src" / "partgrimoire" / "__init__.py"
     pyproject.write_text('[project]\nname = "x"\nversion = "0.5.0"\n')
     init.write_text("__version__ = '0.5.0'\n")
+    plugin = tmp_path / "claude" / ".claude-plugin" / "plugin.json"
+    plugin.parent.mkdir(parents=True)
+    plugin.write_text('{\n  "name": "x",\n  "version": "0.2.0",\n  "keywords": []\n}\n')
     monkeypatch.setattr(release, "ROOT", tmp_path)
     monkeypatch.setattr(release, "PYPROJECT", pyproject)
     monkeypatch.setattr(release, "INIT", init)
+    monkeypatch.setattr(release, "PLUGIN", plugin)
 
     def git(*args):
         subprocess.run(["git", *args], cwd=tmp_path, check=True,
@@ -114,6 +127,23 @@ def test_jev_decides(repo, monkeypatch):
     assert "Add the scrying glass" in sent["changes"]
 
 
+def test_only_documentation_gives_no_release(repo, monkeypatch):
+    monkeypatch.setattr(release, "ask_jev",
+                        lambda *a: {"answers": {"level": answer(0.1, 0.0, 0.0, p0=0.9)}})
+    repo("Fix a typo in the docs")
+    result = release.decide(key="k")
+    assert (result["version"], result["level"]) == (None, "none")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    assert release.main(["--apply"]) == 0
+    assert release.current_version() == "0.5.0"
+
+
+def test_a_commit_message_can_skip_the_release(repo, monkeypatch):
+    monkeypatch.setattr(release, "ask_jev", lambda *a: pytest.fail("Jev called"))
+    repo("Fix the docs\n\nRelease-Level: none")
+    assert release.decide(key="k")["version"] is None
+
+
 def test_a_jev_error_gives_a_revision(repo, monkeypatch):
     def fail(changes, key):
         raise release.ReleaseError("HTTP 529")
@@ -134,3 +164,10 @@ def test_write_version(repo):
     release.write_version("1.2.3")
     assert release.current_version() == "1.2.3"
     assert "__version__ = '1.2.3'" in release.INIT.read_text()
+    assert '"version": "1.2.3"' in release.PLUGIN.read_text()
+    assert '"keywords": []' in release.PLUGIN.read_text()
+
+
+def test_the_plugin_has_the_version_of_the_package():
+    plugin = json.loads(release.PLUGIN.read_text())
+    assert plugin["version"] == release.current_version()

@@ -1,7 +1,8 @@
 name: Release
 
 # After the tests pass on main, find the next version, commit it to main,
-# tag it, and start the Publish workflow. This workflow pushes to main
+# tag it, and start the Publish workflow. If the commits change only
+# documentation, tests, or CI, there is no release. This workflow pushes to main
 # directly. It does not open a pull request.
 
 on:
@@ -71,6 +72,16 @@ jobs:
             echo "confidence=$(jq -r '.confidence' <<<"$result")"
             echo "previous=$(jq -r '.previous // empty' <<<"$result")"
           } >> "$GITHUB_OUTPUT"
+
+      # Jev selects "none" if the commits change only documentation, tests,
+      # or CI. Then there is no release. The next release includes them.
+      - name: Report no release
+        if: steps.guard.outputs.skip != 'true' && steps.decide.outputs.version == ''
+        env:
+          LEVEL: ${{ steps.decide.outputs.level }}
+          SOURCE: ${{ steps.decide.outputs.source }}
+        run: |
+          echo "No release: level ${LEVEL:-none}, decision: $SOURCE." | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Commit the version
         if: steps.decide.outputs.version != '' && steps.decide.outputs.level != 'manual'
