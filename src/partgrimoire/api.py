@@ -172,10 +172,11 @@ def augur():
     for key, s in familiar.SLICERS.items():
         required = key == familiar.DEFAULT
         backend = familiar.settings(key).get('backend') or familiar.detect(key)
-        hint = 'run ./install.sh' if required else f'optional: run ./install.sh --{key} flatpak'
+        hint = familiar.install_hint(s)
+        hint = hint[0].lower() + hint[1:] if required else f'optional: {hint[0].lower() + hint[1:]}'
         row(backend != 'none', f'the familiar {key} ({s.label})', backend if backend != 'none' else
             f'not found: {hint}', required)
-        if backend in ('flatpak', 'native') and not xvfb:
+        if backend in ('flatpak', 'native') and not xvfb and sys.platform.startswith('linux'):
             xvfb = True
             row(bool(shutil.which('xvfb-run')), 'xvfb-run (a headless slicer)', '' if shutil.which('xvfb-run') else
                 'install the xvfb package')

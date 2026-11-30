@@ -1,9 +1,13 @@
+import io
 import json
 import math
 import os
 import re
+import shlex
 import shutil
 import subprocess
+import sys
+import tarfile
 import tempfile
 import tomllib
 import zipfile
@@ -18,32 +22,42 @@ SETTINGS = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'p
 CACHE = Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache')) / 'part-grimoire'
 TIMEOUT = 900
 PAUSE_GCODE = 'M400 U1'
+# The profiles folder relative to the folder of the binary or to its parent: Windows has it next to the .exe,
+# macOS in Contents/Resources of the app.
+PROFILE_DIRS = ('resources/profiles', 'Resources/profiles')
 
 
 class Slicer:
     """One slicer that can be the familiar. All of them take the command line of Bambu Studio."""
 
-    def __init__(self, key, label, vendor, flatpak, flatpak_command, native, profile_dirs, docker=False, env=None):
+    def __init__(self, key, label, vendor, flatpak, flatpak_command, linux, mac, windows, profile_dirs=(),
+                 docker=False, env=None, url=''):
         self.key = key
         self.label = label
         self.vendor = vendor                    # the folder of the vendor profiles in the profiles folder
         self.flatpak = flatpak
         self.flatpak_command = flatpak_command
-        self.native = native                    # the command of a system install, found on the PATH
-        self.profile_dirs = profile_dirs        # the profiles folder in a system install or in a Flatpak
+        self.linux = linux                      # the commands of a Linux install, found on the PATH
+        self.mac = mac                          # (the app names, the binary in Contents/MacOS)
+        self.windows = windows                  # (the folder names in Program Files, the .exe)
+        self.profile_dirs = profile_dirs + PROFILE_DIRS
         self.docker = docker
-        self.env = env or {}
+        self.env = env or {}                    # the environment on Linux
+        self.url = url
 
 
 SLICERS = {
-    'bambu': Slicer('bambu', 'Bambu Studio', 'BBL', FLATPAK_APP, 'bambu-studio', None,
-                    ('share/BambuStudio/profiles',), docker=True),
-    # Anycubic Slicer Next is the slicer of Anycubic printers and of Makeronline. Anycubic publishes an Ubuntu .deb,
-    # and the Flatpak is a repack of that .deb. The binary needs a UTF-8 locale.
+    'bambu': Slicer('bambu', 'Bambu Studio', 'BBL', FLATPAK_APP, 'bambu-studio', ('bambu-studio',),
+                    (('BambuStudio.app',), 'BambuStudio'), (('Bambu Studio',), 'bambu-studio.exe'),
+                    ('share/BambuStudio/profiles',), docker=True, url='https://bambulab.com/en/download/studio'),
+    # Anycubic Slicer Next is the slicer of Anycubic printers and of Makeronline. On Linux, Anycubic publishes an
+    # Ubuntu .deb, and the Flatpak is a repack of that .deb. The Linux binary needs a UTF-8 locale.
     'anycubic': Slicer('anycubic', 'Anycubic Slicer Next', 'Anycubic', 'com.anycubic.AnycubicSlicer',
-                       'anycubic-slicer-wrapper', 'AnycubicSlicerNext',
-                       ('share/AnycubicSlicerNext/resources/profiles', 'resources/profiles'),
-                       env={'LC_ALL': 'C.UTF-8'}),
+                       'anycubic-slicer-wrapper', ('AnycubicSlicerNext',),
+                       (('AnycubicSlicerNext.app', 'Anycubic Slicer Next.app'), 'AnycubicSlicerNext'),
+                       (('AnycubicSlicerNext', 'Anycubic Slicer Next'), 'AnycubicSlicerNext.exe'),
+                       ('share/AnycubicSlicerNext/resources/profiles',), env={'LC_ALL': 'C.UTF-8'},
+                       url='https://www.anycubic.com/slicerNextDownload'),
 }
 DEFAULT = 'bambu'
 
@@ -73,6 +87,14 @@ def settings(key=None):
     return out
 
 
+def split_command(command):
+    """The words of a command. A path to a file that exists is one word, also with spaces in it, as in
+    C:\\Program Files\\Bambu Studio\\bambu-studio.exe."""
+    if os.path.isfile(command):
+        return [command]
+    return shlex.split(command, posix=os.name != 'nt')
+
+
 class Familiar:
     def __init__(self, backend=None, command=None, profiles=None, image=None, timeout=TIMEOUT, slicer=None):
         self.slicer = _slicer(slicer)
@@ -80,12 +102,12 @@ class Familiar:
         self.timeout = timeout
         self.backend = backend or s.get('backend') or detect(self.slicer.key)
         self.image = image or s.get('image', DOCKER_IMAGE)
-        self.command = command or s.get('command') or (shutil.which(self.slicer.native) if self.slicer.native else None)
+        self.command = command or s.get('command') or find_native(self.slicer)
         self._profiles = Path(profiles or s['profiles']) if (profiles or s.get('profiles')) else None
         backends = ('docker', 'flatpak', 'native') if self.slicer.docker else ('flatpak', 'native')
         if self.backend not in backends:
             raise FamiliarError(f'the familiar ({self.label}) is not installed (backend {self.backend!r}). '
-                                f'{_install_hint(self.slicer)}, or set [manifestation] enabled = false in the rubric.')
+                                f'{install_hint(self.slicer)}, or set [manifestation] enabled = false in the rubric.')
         if self.backend == 'native' and not self.command:
             raise FamiliarError(f'the native backend needs command = "<path to {self.label}>" in '
                                 f'{_table(self.slicer)} of {SETTINGS}')
@@ -96,17 +118,19 @@ class Familiar:
 
     def run(self, args, workdir):
         workdir = Path(workdir).resolve()
-        env = {**os.environ, **self.slicer.env}
+        env = {**os.environ, **self.slicer.env} if sys.platform.startswith('linux') else None
         if self.backend == 'docker':
-            cmd = ['docker', 'run', '--rm', '-u', f'{os.getuid()}:{os.getgid()}', '-v', f'{workdir}:/work',
-                   '-w', '/work', self.image] + [a.replace(str(workdir), '/work') for a in args]
+            user = ['-u', f'{os.getuid()}:{os.getgid()}'] if hasattr(os, 'getuid') else []
+            cmd = ['docker', 'run', '--rm'] + user + ['-v', f'{workdir}:/work', '-w', '/work', self.image] + \
+                [_in_container(a, workdir) for a in args]
         elif self.backend == 'flatpak':
             cmd = _xvfb() + ['flatpak', 'run', f'--filesystem={workdir}', f'--command={self.slicer.flatpak_command}',
                              self.slicer.flatpak] + args
         else:
-            cmd = _xvfb() + self.command.split() + args
+            cmd = _xvfb() + split_command(self.command) + args
         try:
-            return subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout, cwd=workdir, env=env)
+            return subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace',
+                                  timeout=self.timeout, cwd=workdir, env=env)
         except subprocess.TimeoutExpired as e:
             raise FamiliarError(f'{self.label} did not stop in {self.timeout} s') from e
         except FileNotFoundError as e:
@@ -138,15 +162,59 @@ class Familiar:
                                       '-c', vendor], capture_output=True)
                 if tar.returncode != 0:
                     raise FamiliarError('can not copy the profiles out of the Docker image: ' + tar.stderr.decode()[-400:])
-                subprocess.run(['tar', '-x', '-C', str(dest)], input=tar.stdout, check=True)
+                with tarfile.open(fileobj=io.BytesIO(tar.stdout)) as t:
+                    if hasattr(tarfile, 'data_filter'):   # Python 3.11.4 and later
+                        t.extractall(dest, filter='data')
+                    else:
+                        t.extractall(dest)
             return dest
-        # native: look next to the binary of a system install (/usr/bin/x -> /usr/share/...)
-        prefix = Path(os.path.realpath(self.command.split()[0])).parent.parent
-        for d in self.slicer.profile_dirs:
-            if (prefix / d / vendor).is_dir():
-                return prefix / d
+        found = native_profiles(self.slicer, split_command(self.command)[0])
+        if found:
+            return found
         raise FamiliarError(f'set profiles = "<the profiles folder of {self.label}>" in {_table(self.slicer)} of '
                             f'{SETTINGS}')
+
+
+def _in_container(arg, workdir):
+    """A path in the work folder as the container sees it: /work, with forward slashes also on Windows."""
+    if str(workdir) not in arg:
+        return arg
+    return arg.replace(str(workdir), '/work').replace('\\', '/')
+
+
+def native_profiles(s, command):
+    """The profiles folder of an install, next to the binary or above it: /usr/bin -> /usr/share/..., the folder of
+    the .exe on Windows, Contents/MacOS -> Contents/Resources on macOS."""
+    exe = Path(os.path.realpath(shutil.which(command) or command))
+    for root in (exe.parent, exe.parent.parent):
+        for d in s.profile_dirs:
+            if (root / d / s.vendor).is_dir():
+                return root / d
+    return None
+
+
+def find_native(s, platform=None):
+    """The binary of the slicer in the default install place of this OS, or None."""
+    platform = platform or sys.platform
+    if platform == 'darwin':
+        apps, exe = s.mac
+        for base in (Path('/Applications'), Path.home() / 'Applications'):
+            for app in apps:
+                folder = base / app / 'Contents' / 'MacOS'
+                if (folder / exe).is_file():
+                    return str(folder / exe)
+        return None
+    if platform == 'win32':
+        folders, exe = s.windows
+        bases = [os.environ.get(v) for v in ('ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)')]
+        bases.append(os.path.join(os.environ['LOCALAPPDATA'], 'Programs') if os.environ.get('LOCALAPPDATA') else None)
+        for base in filter(None, bases):
+            for folder in folders:
+                path = Path(base) / folder / exe
+                if path.is_file():
+                    return str(path)
+        return shutil.which(exe)
+    return next(filter(None, (shutil.which(c) for c in s.linux)), None)
 
 
 def _slicer(value):
@@ -157,7 +225,10 @@ def _table(s):
     return '[familiar]' if s.key == DEFAULT else f'[familiar.{s.key}]'
 
 
-def _install_hint(s):
+def install_hint(s, platform=None):
+    platform = platform or sys.platform
+    if not platform.startswith('linux'):
+        return f'Install {s.label} from {s.url}'
     return 'Run ./install.sh' if s.key == DEFAULT else f'Run ./install.sh --{s.key} flatpak'
 
 
@@ -170,13 +241,13 @@ def detect(key=None):
     if shutil.which('flatpak'):
         if subprocess.run(['flatpak', 'info', s.flatpak], capture_output=True).returncode == 0:
             return 'flatpak'
-    if s.native and shutil.which(s.native):
+    if find_native(s):
         return 'native'
     return 'none'
 
 
 def _xvfb():
-    if os.environ.get('DISPLAY') or not shutil.which('xvfb-run'):
+    if not sys.platform.startswith('linux') or os.environ.get('DISPLAY') or not shutil.which('xvfb-run'):
         return []
     return ['xvfb-run', '-a']
 

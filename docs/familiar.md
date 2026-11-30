@@ -25,10 +25,31 @@ part-grimoire can call Bambu Studio with one of three backends:
 | Backend | How it runs Bambu Studio |
 | --- | --- |
 | `docker` | The Docker image `ghcr.io/spikeon/bambu-studio-mcp:latest`. The image has a headless display. |
-| `flatpak` | `com.bambulab.BambuStudio` from Flathub, through `xvfb-run` if the computer has no display. |
-| `native` | A Bambu Studio command that you give. |
+| `flatpak` | `com.bambulab.BambuStudio` from Flathub, through `xvfb-run` if the computer has no display. Linux only. |
+| `native` | Bambu Studio as installed on the computer, or a Bambu Studio command that you give. |
 
-The installer installs the `docker` backend if Docker is on the computer, else the `flatpak` backend. It writes the backend to `~/.config/part-grimoire/settings.toml`:
+## Operating systems
+
+The familiars work on Linux, macOS, and Windows:
+
+| OS | Backends | Where part-grimoire looks for the slicer |
+| --- | --- | --- |
+| Linux | `docker`, `flatpak`, `native` | The Docker image, then the Flatpak, then the command on the `PATH`. |
+| macOS | `docker`, `native` | `/Applications` and `~/Applications`. |
+| Windows | `docker`, `native` | The `Program Files` folders and `%LOCALAPPDATA%\Programs`, then the `PATH`. |
+
+On macOS and Windows, install the slicer from the website of its maker. part-grimoire finds it in the default install folder, and it finds the profiles in that install. A settings file is not necessary:
+
+| Slicer | macOS | Windows |
+| --- | --- | --- |
+| Bambu Studio | `BambuStudio.app` | `Bambu Studio\bambu-studio.exe` |
+| Anycubic Slicer Next | `AnycubicSlicerNext.app` | `AnycubicSlicerNext\AnycubicSlicerNext.exe` |
+
+The `docker` backend also works on macOS and Windows with Docker Desktop. It is for Bambu Studio only.
+
+`install.sh` is for Linux and macOS. On Windows, install part-grimoire with pip, and install the slicer from the website of its maker. On all OSes, the settings file is `.config/part-grimoire/settings.toml` in your home folder.
+
+On Linux, the installer installs the `docker` backend if Docker is on the computer, else the `flatpak` backend. It writes the backend to `~/.config/part-grimoire/settings.toml`:
 
 ```toml
 [familiar]
@@ -36,7 +57,7 @@ backend = "docker"
 image = "ghcr.io/spikeon/bambu-studio-mcp:latest"
 ```
 
-For the `native` backend, give the command and the profiles folder:
+If the slicer is not in its default install folder, use the `native` backend. Give the command and the profiles folder:
 
 ```toml
 [familiar]
@@ -45,7 +66,7 @@ command = "/opt/bambu-studio/bambu-studio"
 profiles = "/opt/bambu-studio/resources/profiles"
 ```
 
-The environment variable `PART_GRIMOIRE_FAMILIAR` overrides the backend. With no settings file, part-grimoire looks for the Docker image, then for the Flatpak app.
+The environment variable `PART_GRIMOIRE_FAMILIAR` overrides the backend. With no settings file, part-grimoire looks for the Docker image, then for the Flatpak app, then for the installed slicer.
 
 ## Profiles (lore)
 

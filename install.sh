@@ -187,7 +187,11 @@ case "$familiar" in
   flatpak) install_familiar_flatpak ;;
   skip) say "The familiar is not installed. Set [manifestation] enabled = false in each rubric, or use --no-manifest." ;;
   auto)
-    if have docker; then install_familiar_docker
+    if [[ "$(uname -s)" == Darwin ]]; then
+      if have docker; then install_familiar_docker
+      else say "Install Bambu Studio from https://bambulab.com/en/download/studio. part-grimoire finds it in /Applications."
+      fi
+    elif have docker; then install_familiar_docker
     elif have flatpak; then install_familiar_flatpak
     elif [[ $system -eq 1 ]]; then install_familiar_flatpak
     else say "Install Docker or Flatpak, then run ./install.sh --familiar docker (or flatpak)."
@@ -219,7 +223,12 @@ install_anycubic_flatpak() {
 }
 
 case "$anycubic" in
-  flatpak) install_anycubic_flatpak ;;
+  flatpak)
+    if [[ "$(uname -s)" == Darwin ]]; then
+      say "Install Anycubic Slicer Next from https://www.anycubic.com/slicerNextDownload. part-grimoire finds it in /Applications."
+    else
+      install_anycubic_flatpak
+    fi ;;
   skip) ;;
   *) echo "--anycubic must be flatpak or skip" >&2; exit 2 ;;
 esac
