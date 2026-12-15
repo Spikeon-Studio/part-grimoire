@@ -263,3 +263,105 @@ def test_the_native_backend_runs_the_command_with_spaces(tmp_path, monkeypatch):
     f = familiar.Familiar(backend='native', command=str(binary), profiles=tmp_path, slicer='anycubic')
     f.run(['--slice', '0'], tmp_path)
     assert seen == {'cmd': [str(binary), '--slice', '0'], 'encoding': 'utf-8'}
+
+
+def test_repair_xml_escapes_the_quote_marks_that_the_cli_writes(tmp_path):
+    import xml.etree.ElementTree as ET
+    import zipfile
+    from partgrimoire.familiar import repair_xml
+    bad = ('<?xml version="1.0" encoding="UTF-8"?>\n<config>\n  <object id="2">\n'
+           '    <metadata key="name" value="end-bracket.stl"/>\n'
+           '    <metadata key="compatible_printers" value=""Bambu Lab P1S 0.4 nozzle""/>\n'
+           '    <metadata key="note" value="a & b"/>\n  </object>\n</config>\n')
+    src, dst = tmp_path / 'bad.3mf', tmp_path / 'good.3mf'
+    with zipfile.ZipFile(src, 'w') as z:
+        z.writestr('Metadata/model_settings.config', bad)
+        z.writestr('3D/Objects/object_1.model', '<model><v x="1"/></model>')
+    repair_xml(src, dst)
+    with zipfile.ZipFile(dst) as z:
+        root = ET.fromstring(z.read('Metadata/model_settings.config'))
+        assert z.read('3D/Objects/object_1.model') == b'<model><v x="1"/></model>'
+    values = {m.get('key'): m.get('value') for m in root.iter('metadata')}
+    assert values == {'name': 'end-bracket.stl', 'compatible_printers': '"Bambu Lab P1S 0.4 nozzle"', 'note': 'a & b'}
+
+
+def _cli_3mf(path):
+    """A 3MF like the one that the Bambu Studio CLI writes without OpenGL: links to plate pictures, but no pictures."""
+    import zipfile
+    cube = [(0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0), (0, 0, 10), (10, 0, 10), (10, 10, 10), (0, 10, 10)]
+    tris = [(0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7), (0, 1, 5), (0, 5, 4),
+            (1, 2, 6), (1, 6, 5), (2, 3, 7), (2, 7, 6), (3, 0, 4), (3, 4, 7)]
+    ns = 'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" ' \
+         'xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06"'
+    obj = (f'<model {ns}><resources><object id="1" type="model"><mesh><vertices>'
+           + ''.join(f'<vertex x="{x}" y="{y}" z="{z}"/>' for x, y, z in cube)
+           + '</vertices><triangles>' + ''.join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in tris)
+           + '</triangles></mesh></object></resources></model>')
+    main = (f'<model {ns}><resources><object id="2" type="model"><components>'
+            '<component p:path="/3D/Objects/object_1.model" objectid="1" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>'
+            '</components></object></resources><build>'
+            '<item objectid="2" transform="1 0 0 0 1 0 0 0 1 128 128 0"/></build></model>')
+    settings = ('<?xml version="1.0" encoding="UTF-8"?>\n<config><object id="2"/><plate>'
+                '<metadata key="plater_id" value="1"/><metadata key="gcode_file" value=""/>'
+                '<model_instance><metadata key="object_id" value="2"/></model_instance></plate></config>')
+    with zipfile.ZipFile(path, 'w') as z:
+        z.writestr('3D/3dmodel.model', main)
+        z.writestr('3D/Objects/object_1.model', obj)
+        z.writestr('Metadata/model_settings.config', settings)
+        z.writestr('Metadata/project_settings.config', json.dumps({'filament_colour': ['#1E1E1E']}))
+        z.writestr('_rels/.rels', '<Relationships><Relationship Target="/Metadata/plate_1.png"/></Relationships>')
+
+
+def test_repair_xml_adds_the_plate_pictures_that_the_cli_leaves_out(tmp_path):
+    import io
+    import xml.etree.ElementTree as ET
+    from PIL import Image
+    from partgrimoire.familiar import repair_xml
+    src, dst = tmp_path / 'cli.3mf', tmp_path / 'out.3mf'
+    _cli_3mf(src)
+    repair_xml(src, dst)
+    with zipfile.ZipFile(dst) as z:
+        names = set(z.namelist())
+        sizes = {n: Image.open(io.BytesIO(z.read(n))).size for n in names if n.endswith('.png')}
+        plate = ET.fromstring(z.read('Metadata/model_settings.config')).find('plate')
+    assert sizes == {'Metadata/plate_1.png': (512, 512), 'Metadata/plate_1_small.png': (128, 128),
+                     'Metadata/plate_no_light_1.png': (512, 512), 'Metadata/top_1.png': (512, 512),
+                     'Metadata/pick_1.png': (512, 512)}
+    meta = {m.get('key'): m.get('value') for m in plate.findall('metadata')}
+    assert meta['thumbnail_file'] == 'Metadata/plate_1.png'
+    assert meta['top_file'] == 'Metadata/top_1.png'
+    assert meta['pick_file'] == 'Metadata/pick_1.png'
+
+
+def test_plate_pictures_are_not_added_twice(tmp_path):
+    from partgrimoire import plates
+    path = tmp_path / 'cli.3mf'
+    _cli_3mf(path)
+    assert len(plates.add(path)) == 5
+    assert plates.add(path) == []
+
+
+def test_trim_object_settings_keeps_only_the_changes(tmp_path):
+    import xml.etree.ElementTree as ET
+    from partgrimoire import plates
+    path = tmp_path / 'cli.3mf'
+    _cli_3mf(path)
+    with zipfile.ZipFile(path) as z:
+        files = {n: z.read(n) for n in z.namelist()}
+    files['Metadata/project_settings.config'] = json.dumps(
+        {'filament_colour': ['#1E1E1E'], 'wall_loops': '3', 'bridge_speed': ['50', '50'], 'pre_start_fan_time': '2'})
+    files['Metadata/model_settings.config'] = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<config><object id="2"><metadata key="name" value="a.stl"/>'
+        '<metadata key="wall_loops" value="3"/><metadata key="bridge_speed" value="50,50"/>'
+        '<metadata key="compatible_printers" value="&quot;Bambu Lab P1S 0.4 nozzle&quot;"/>'
+        '<metadata key="pre_start_fan_time" value="0"/></object><plate><metadata key="plater_id" value="1"/>'
+        '<model_instance><metadata key="object_id" value="2"/></model_instance></plate></config>')
+    with zipfile.ZipFile(path, 'w') as z:
+        for n, d in files.items():
+            z.writestr(n, d)
+    assert sorted(plates.trim_object_settings(path)) == ['bridge_speed', 'compatible_printers', 'wall_loops']
+    with zipfile.ZipFile(path) as z:
+        obj = ET.fromstring(z.read('Metadata/model_settings.config')).find('object')
+    assert {m.get('key'): m.get('value') for m in obj.findall('metadata')} == \
+        {'name': 'a.stl', 'extruder': '1', 'pre_start_fan_time': '0'}
+    assert plates.trim_object_settings(path) == []

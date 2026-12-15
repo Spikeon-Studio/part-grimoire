@@ -4,10 +4,10 @@
   "variant": {
     "cable": 6
   },
-  "build_hash": "d3c816fc1c3eaeba4c3e5fad0067c11ec69c7a30ea460539ccace42f1fc5f920",
+  "build_hash": "3451f4afd1278efc4d8940c79c34d21b131d71b9e87477a487edccb5179dc9ca",
   "author": "part-grimoire examples",
   "license": "CC0-1.0",
-  "part-grimoire": "0.6.0",
+  "part-grimoire": "1.0.1",
   "auto": "off",
   "cameras": {
     "sigil": {
@@ -62,25 +62,25 @@
   },
   "files": {
     "parts/base.stl": "45b122906914d8a2e4185fc9a7400c24",
-    "parts/base.step": "cf0faa1c603015c0fd1840ab1d25a393",
+    "parts/base.step": "dbff98d5efe982b049df039dfe352370",
     "parts/latch.stl": "8a6726a7558783f5abd6280f887bb17e",
-    "parts/latch.step": "af2541d8f340a1e73482a0216d7c2798",
-    "outlines/base.dxf": "5c60b3e9b57d9dbcb0d244f87f4ec113",
-    "outlines/latch.dxf": "fd8dbd7646d4070a07d37ae2f882fdae",
+    "parts/latch.step": "ebb3b0b75450031f7c185ff53c2975ae",
+    "outlines/base.dxf": "a11cbea57e3cf02ff9e99e62ab9e3253",
+    "outlines/latch.dxf": "062cdfdc97afcda02ab62ad26c6b1559",
     "assembly/cable-clip.stl": "4ac5e150e110a4f184b764b8b6b9f7b1",
-    "assembly/cable-clip.3mf": "4cc1c46911e086b3f6bd4b3596b63584",
-    "assembly/cable-clip.step": "52f34c8f9383910d892522e84ff85949",
+    "assembly/cable-clip.3mf": "aed265f43e21b9a8e1fadf4051cfebd3",
+    "assembly/cable-clip.step": "7d8988b83075c582995322afef4d339b",
     "images/thumbnail.png": "ee20e7b2f64b262d1ab8c1727cd7ddf6",
     "images/parts/base.png": "bf5cfb948577b038704091076d89f009",
     "images/parts/latch.png": "fac32ba2b00dd4ed2fb7008984091634",
     "images/steps/01-magnet.png": "a5223854de31916952835265a28eee05",
     "images/steps/02-latch.png": "40d941e1aab80b94d013d71ab418fa01",
     "images/exploded.png": "0105817cecb1fdc38537de04ac0c0adb",
-    "print/cable-clip.3mf": "92eb65dfefdab914c1eb798dea8a45b0",
-    "print/cable-clip.gcode.3mf": "f4713e3178c31e8f62499af6cd05a405",
+    "print/cable-clip.3mf": "faff0d7e2700b16920bbdd8dd53f0345",
+    "print/cable-clip.gcode.3mf": "f6f82a28d121abd6ece0fcec2e13162b",
     "bom.csv": "4e6c18bb18f6854201a7e7d645e1e101",
     "bom.json": "4b6d52c76f904042800a624624d77a4b",
     "bom.md": "a8fe7a07dd2d71c557444a64fb5c1a92",
-    "README.md": "610598a6d150e34402055ae62f34a91d"
+    "README.md": "61313a2eeb15d7c8b1b06f58c04cd37a"
   }
 }
