@@ -60,6 +60,8 @@ def build_parser():
 
     sub.add_parser('mcp', help='start the MCP server for Claude (stdio)')
 
+    sub.add_parser('interfaces', help='list the interface plugins, and the remix files that you must download')
+
     return parser
 
 
@@ -68,14 +70,15 @@ def main(argv=None):
     try:
         return {'cast': cmd_cast, 'divine': cmd_divine, 'gaze': cmd_gaze, 'oracle': cmd_oracle,
                 'scry': cmd_scry, 'inscribe': cmd_inscribe, 'augur': cmd_augur,
-                'lore': cmd_lore, 'mcp': cmd_mcp}[args.command](args) or 0
+                'lore': cmd_lore, 'mcp': cmd_mcp, 'interfaces': cmd_interfaces}[args.command](args) or 0
     except Exception as e:  # noqa: BLE001 - the CLI shows one line, not a traceback, for a known failure
         from .cast import CastError
         from .familiar import FamiliarError
         from .hardware import ReagentError
+        from .interfaces import InterfaceError
         from .ritual import RitualError
         from .rubric import RubricError
-        if isinstance(e, (CastError, FamiliarError, ReagentError, RitualError, RubricError)):
+        if isinstance(e, (CastError, FamiliarError, InterfaceError, ReagentError, RitualError, RubricError)):
             print(f'\nERROR: {e}', file=sys.stderr)
             sys.exit(1)
         raise
@@ -172,6 +175,23 @@ def cmd_lore(args):
     from .api import lore
     for name in lore(args.kind, args.printer, args.familiar):
         print(name)
+
+
+def cmd_interfaces(args):
+    from .interfaces import all_interfaces, library
+    print(f'remix library: {library()}')
+    missing = 0
+    for i in all_interfaces():
+        gone = i.missing()
+        missing += bool(gone)
+        print(f'  [{"ok  " if not gone else "MISS"}] {i.name}{": " + i.title if i.title else ""}')
+        for path in gone:
+            print(f'         missing: {path}')
+        if gone and i.source:
+            print(f'         download "{i.package}" from {i.source}' if i.package else f'         download from {i.source}')
+    if missing:
+        print(f'{missing} interfaces need files. Download only the files of the interfaces that you use.')
+    return 0
 
 
 def cmd_mcp(args):

@@ -125,3 +125,11 @@ Start the mcp server for claude (stdio).
 ```text
 part-grimoire mcp [-h]
 ```
+
+## part-grimoire interfaces
+
+List the interface plugins, and the remix files that you must download.
+
+```text
+part-grimoire interfaces [-h]
+```
