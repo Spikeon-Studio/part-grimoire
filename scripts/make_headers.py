@@ -26,6 +26,7 @@ TITLES = {
     'reagents': 'Reagents',
     'fasteners': 'Fasteners',
     'shells': 'Shells & Outlines',
+    'interfaces': 'Interfaces',
     'familiar': 'The Familiar',
     'page': 'The Page',
     'glossary': 'Glossary',

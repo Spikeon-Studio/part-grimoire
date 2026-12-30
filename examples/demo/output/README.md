@@ -78,4 +78,4 @@ You need:
 | [README.md](README.md) | the page text (documentation) |
 | [build.json](build.json) | the build record: build hash, cameras, warnings, and file checksums |
 
-Made by part-grimoire. Build hash: `39492b885076`.
+Made by part-grimoire. Build hash: `5c1dd7bbd962`.

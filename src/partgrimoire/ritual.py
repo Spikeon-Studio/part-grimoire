@@ -16,6 +16,7 @@ class Rite:
     text: str = ''
     camera: tuple | None = None
     free: bool = False
+    direction: np.ndarray | None = None
 
 
 @dataclass
@@ -61,10 +62,15 @@ class Ritual:
         self.items = []
         self.fasteners = []
 
-    def rite(self, key, title='', text='', camera=None):
+    def rite(self, key, title='', text='', camera=None, free=False, direction=None):
+        """Add a rite. A free rite has no items of its own: it shows all the items at their assembled positions, and
+        the `items` of the rubric move them. Use it for a step that moves parts that are already together, such as
+        an assembly that slides onto the wall. `direction` makes each item of the rite move along that line, not
+        along its own line."""
         if any(r.key == key for r in self.rites):
             raise RitualError(f'rite {key!r} is defined two times')
-        self.rites.append(Rite(str(key), title, text, tuple(camera) if camera else None))
+        self.rites.append(Rite(str(key), title, text, tuple(camera) if camera else None, bool(free),
+                               None if direction is None else _unit(direction)))
         return self
 
     def talisman(self, name, solid, rite=None, direction=(0, 0, 1), explode=1.0, tincture=None, phantom=False):
@@ -176,9 +182,10 @@ class Ritual:
                     focused = moves
                 if focused:
                     focus.append(len(objects))
-                objects.append(self._object(item, move))
+                line = item.direction if rite.direction is None else rite.direction
+                objects.append(self._object(item, move, line))
                 if move > 0 and item.seat is not None:
-                    lines.append((item.seat, item.seat + item.direction * move))
+                    lines.append((item.seat, item.seat + line * move))
             scenes.append(Scene(rite.key, rite.title, rite.camera, objects, lines, focus))
         return scenes
 
@@ -191,8 +198,9 @@ class Ritual:
                 lines.append((item.seat, item.seat + item.direction * move))
         return Scene('unveiling', 'The unveiling', None, objects, lines, list(range(len(objects))))
 
-    def _object(self, item, move):
-        solid = item.solid.move(*(item.direction * move)) if move else item.solid
+    def _object(self, item, move, line=None):
+        line = item.direction if line is None else line
+        solid = item.solid.move(*(line * move)) if move else item.solid
         return SceneObject(item.name, solid, item.tincture)
 
 

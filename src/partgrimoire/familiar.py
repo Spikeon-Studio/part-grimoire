@@ -400,7 +400,7 @@ def manifest(familiar, stls, out_3mf, out_gcode, cfg, pauses=None):
             stops = add_pauses(project, pauses, layers(presets, cfg), presets.pause_gcode(cfg['printer']),
                                familiar.label)
         check_walls(project, familiar.label, work / 'process.json')
-        shutil.copyfile(project, out_3mf)
+        repair_xml(project, out_3mf)
         info = None
         if out_gcode:
             sliced = work / 'sliced.3mf'
@@ -411,7 +411,7 @@ def manifest(familiar, stls, out_3mf, out_gcode, cfg, pauses=None):
             if not sliced.is_file():
                 raise FamiliarError(f'{familiar.label} did not slice the talismans: ' + _errors(r))
             check_walls(sliced, familiar.label, work / 'process.json')
-            shutil.copyfile(sliced, out_gcode)
+            repair_xml(sliced, out_gcode)
             info = slice_info(sliced)
             if info is not None and stops:
                 info['pauses'] = stops
@@ -420,6 +420,38 @@ def manifest(familiar, stls, out_3mf, out_gcode, cfg, pauses=None):
         return info
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+_METADATA = re.compile(r'^(\s*<metadata key="[^"]*" value=")(.*)("\s*/>\s*)$')
+_AMP = re.compile(r'&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)')
+
+
+def _escape_values(text):
+    """Escape the quote marks and the ampersands in the values of the <metadata> lines. The Bambu Studio CLI writes a
+    list value such as compatible_printers with raw quote marks, and the Bambu Studio window then refuses the file."""
+    def fix(m):
+        value = _AMP.sub('&amp;', m.group(2)).replace('"', '&quot;').replace('<', '&lt;')
+        return m.group(1) + value + m.group(3)
+    return ''.join(_METADATA.sub(fix, line) for line in text.splitlines(keepends=True))
+
+
+def repair_xml(src, dst):
+    """Copy the 3MF `src` to `dst`, with valid XML in each settings file that does not parse."""
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename.endswith(('.config', '.model', '.xml', '.rels')) and data.lstrip().startswith(b'<'):
+                try:
+                    ET.fromstring(data)
+                except ET.ParseError:
+                    fixed = _escape_values(data.decode('utf-8')).encode('utf-8')
+                    ET.fromstring(fixed)    # a file that is still not valid is an error, not a silent copy
+                    data = fixed
+            zout.writestr(item, data)
+    from . import plates
+    plates.trim_object_settings(dst)    # MakerWorld can not read the full profile that the CLI puts in each object
+    plates.add(dst)     # the CLI writes no plate pictures without OpenGL, and MakerWorld then refuses the file
+    return Path(dst)
 
 
 def layers(presets, cfg):

@@ -9,3 +9,8 @@ glass/target/
 examples/mantis/output/assembly/mantis.stl
 examples/mantis/output/assembly/mantis.step
 examples/mantis/output/parts/*.step
+
+# The page of the roll holder contains Multiboard geometry. Cast the chapter to make it.
+examples/roll-holder/output/
+# The upload pages of the roll holder contain Multiboard geometry and photos. They stay local.
+examples/roll-holder/pages/
