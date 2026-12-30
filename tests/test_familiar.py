@@ -51,6 +51,98 @@ def test_write_settings(profiles, tmp_path):
     assert proc['compatible_printers'] == ['Printer A'] and proc['from'] == 'User'
 
 
+def _process(profiles, workdir, overrides=None, **preset):
+    """The process settings that `write_settings` writes, with more keys in the system preset."""
+    path = profiles / 'BBL' / 'process' / 'q.json'
+    path.write_text(json.dumps({**json.loads(path.read_text()), **preset}))
+    familiar.write_settings(familiar.Presets(profiles), 'Printer A', '0.20mm Standard @A', 'Brand PLA @A', '#123456',
+                            workdir, overrides)
+    return json.loads((workdir / 'process.json').read_text())
+
+
+@pytest.mark.parametrize('preset, named', [({'wall_generator': 'classic'}, 'wall_generator'),
+                                           ({}, 'wall_generator'), ({'wall_generator': 'arachne'}, '')])
+def test_the_wall_generator_is_arachne(profiles, tmp_path, preset, named):
+    proc = _process(profiles, tmp_path, **preset)
+    assert proc['wall_generator'] == 'arachne'
+    assert proc['different_settings_to_system'] == [named, '', '']
+
+
+def test_the_settings_name_each_change_to_the_system_preset(profiles, tmp_path):
+    proc = _process(profiles, tmp_path, {'wall_loops': 3, 'layer_height': 0.2, 'brim_width': '5'},
+                    wall_generator='classic', wall_loops='2', brim_width='0')
+    assert (proc['wall_loops'], proc['layer_height'], proc['brim_width']) == ('3', '0.2', '5')
+    assert proc['different_settings_to_system'] == ['brim_width;wall_generator;wall_loops', '', '']
+
+
+def test_the_rubric_can_not_change_the_wall_generator(profiles, tmp_path):
+    assert _process(profiles, tmp_path, {'wall_generator': 'arachne'})['wall_generator'] == 'arachne'
+    with pytest.raises(familiar.FamiliarError, match="wall_generator = 'classic'.*remove the key from the rubric"):
+        _process(profiles, tmp_path, {'wall_generator': 'classic'})
+
+
+class FakeSlicer:
+    """A slicer that copies the process settings into the print file, with `changes`. It changes only the files whose
+    name is in `files`."""
+    label = 'Fake Slicer'
+
+    def __init__(self, profiles, changes=None, files=('project.3mf', 'sliced.3mf')):
+        self.presets, self.changes, self.files = familiar.Presets(profiles), changes or {}, files
+
+    def profiles(self):
+        return self.presets
+
+    def run(self, args, workdir):
+        out = familiar.Path(args[args.index('--export-3mf') + 1])
+        config = json.loads((workdir / 'process.json').read_text())
+        if out.name in self.files:
+            config.update(self.changes)
+        with zipfile.ZipFile(out, 'w') as z:
+            z.writestr('Metadata/model_settings.config', MODEL_SETTINGS)
+            if config.get('wall_generator') != 'no config':
+                z.writestr('Metadata/project_settings.config', json.dumps(config))
+        return familiar.subprocess.CompletedProcess(args, 0, '', '')
+
+
+def _manifest(slicer, tmp_path, pauses=None):
+    stl = tmp_path / 'base.stl'
+    stl.write_text('solid')
+    project, gcode = tmp_path / 'p.3mf', tmp_path / 'p.gcode.3mf'
+    cfg = {'printer': 'Printer A', 'process': '0.20mm Standard @A', 'filament': 'Brand PLA @A', 'tincture': '#123456'}
+    familiar.manifest(slicer, [stl], project, gcode, cfg, pauses)
+    return project, gcode
+
+
+@pytest.mark.parametrize('pauses', [None, {'base.stl': [(1.0, 'magnet')]}])
+def test_the_print_files_use_arachne(profiles, tmp_path, pauses):
+    for path in _manifest(FakeSlicer(profiles), tmp_path, pauses):
+        with zipfile.ZipFile(path) as z:
+            config = json.loads(z.read('Metadata/project_settings.config'))
+        assert config['wall_generator'] == 'arachne'
+        assert config['different_settings_to_system'] == ['wall_generator', '', '']
+
+
+@pytest.mark.parametrize('changes, message', [
+    ({'wall_generator': 'classic'}, "Fake Slicer wrote a print file with wall_generator = 'classic', not 'arachne'"),
+    ({'wall_generator': None}, 'wall_generator = None'),
+    ({'wall_generator': 'no config'}, 'can not read the settings in the print file'),
+    ({'different_settings_to_system': ['', '', '']}, 'does not name wall_generator'),
+    ({'different_settings_to_system': None}, 'does not name wall_generator'),
+])
+@pytest.mark.parametrize('file, made', [('project.3mf', []), ('sliced.3mf', ['p.3mf'])])
+def test_a_print_file_with_a_different_wall_generator_stops_the_cast(profiles, tmp_path, changes, message, file, made):
+    with pytest.raises(familiar.FamiliarError, match=message):
+        _manifest(FakeSlicer(profiles, changes, (file,)), tmp_path)
+    assert sorted(p.name for p in tmp_path.glob('*.3mf')) == made
+
+
+def test_a_system_preset_with_arachne_needs_no_name_in_the_print_file(profiles, tmp_path):
+    path = profiles / 'BBL' / 'process' / 'q.json'
+    path.write_text(json.dumps({**json.loads(path.read_text()), 'wall_generator': 'arachne'}))
+    slicer = FakeSlicer(profiles, {'different_settings_to_system': ['', '', '']})
+    assert all(p.is_file() for p in _manifest(slicer, tmp_path))
+
+
 def test_empty_profiles(tmp_path):
     with pytest.raises(familiar.FamiliarError, match='no BBL profiles'):
         familiar.Presets(tmp_path)

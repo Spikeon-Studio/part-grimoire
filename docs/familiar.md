@@ -124,6 +124,16 @@ If a profile does not fit the printer, part-grimoire uses the profile with the s
 
 The [rubric reference](rubric.md#manifestation) gives each key.
 
+### The wall generator
+
+Each print file uses the wall generator Arachne (`wall_generator = "arachne"`), also if the process profile has a different value. This applies to the two familiars and to all printers.
+
+You can not change this value in the rubric. If `[manifestation.settings]` has a different `wall_generator`, the cast stops at the manifestation stage with a message.
+
+part-grimoire writes the name of each changed key of the process profile to `different_settings_to_system` in the print file. The slicer uses this key to know which settings are not the same as in the system profile.
+
+After the slicer writes a print file, part-grimoire reads the settings from the file. If the wall generator is not Arachne, the cast stops with a message, and part-grimoire does not keep that file.
+
 ## The files
 
 | File | Contents |
