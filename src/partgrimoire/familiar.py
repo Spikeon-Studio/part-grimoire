@@ -322,11 +322,19 @@ class Presets:
         return (v[0] if isinstance(v, list) else v).strip() or PAUSE_GCODE
 
 
+def setting_text(value):
+    """An override from the rubric in the form of the profile files: text, with `1` and `0` for a boolean. The slicer
+    reads the text `True` as `0`. In a list, this changes only the booleans and the numbers."""
+    if isinstance(value, list):
+        return [setting_text(v) if isinstance(v, (bool, int, float)) else v for v in value]
+    return str(int(value)) if isinstance(value, bool) else str(value)
+
+
 def write_settings(presets, printer, process, filament, color, workdir, overrides=None):
     """Write the settings files for the slicer, and return the arguments that load them. The wall generator is always
     Arachne. `different_settings_to_system` names the process settings that are not the same as in the system preset,
     in the form that the slicer uses in a project: one string for the process, the filament, and the machine."""
-    changes = {k: v if isinstance(v, list) else str(v) for k, v in (overrides or {}).items()}
+    changes = {k: setting_text(v) for k, v in (overrides or {}).items()}
     if changes.setdefault('wall_generator', WALLS) != WALLS:
         raise FamiliarError(f'[manifestation.settings] wall_generator = {changes["wall_generator"]!r}: each print file '
                             f'uses {WALLS!r}; remove the key from the rubric')
