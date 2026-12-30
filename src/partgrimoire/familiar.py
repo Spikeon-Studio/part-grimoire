@@ -22,6 +22,7 @@ SETTINGS = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'p
 CACHE = Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache')) / 'part-grimoire'
 TIMEOUT = 900
 PAUSE_GCODE = 'M400 U1'
+WALLS = 'arachne'         # the wall generator of each print file
 # The profiles folder relative to the folder of the binary or to its parent: Windows has it next to the .exe,
 # macOS in Contents/Resources of the app.
 PROFILE_DIRS = ('resources/profiles', 'Resources/profiles')
@@ -322,13 +323,22 @@ class Presets:
 
 
 def write_settings(presets, printer, process, filament, color, workdir, overrides=None):
+    """Write the settings files for the slicer, and return the arguments that load them. The wall generator is always
+    Arachne. `different_settings_to_system` names the process settings that are not the same as in the system preset,
+    in the form that the slicer uses in a project: one string for the process, the filament, and the machine."""
+    changes = {k: v if isinstance(v, list) else str(v) for k, v in (overrides or {}).items()}
+    if changes.setdefault('wall_generator', WALLS) != WALLS:
+        raise FamiliarError(f'[manifestation.settings] wall_generator = {changes["wall_generator"]!r}: each print file '
+                            f'uses {WALLS!r}; remove the key from the rubric')
     process = presets.pick('process', process, printer)
     filament = presets.pick('filament', filament, printer)
     machine = presets.flat('machine', printer)
     machine['from'] = 'system'
     proc = presets.flat('process', process)
-    proc.update({k: v if isinstance(v, list) else str(v) for k, v in (overrides or {}).items()})
-    proc.update({'from': 'User', 'compatible_printers': [printer], 'compatible_printers_condition': ''})
+    changed = sorted(k for k, v in changes.items() if proc.get(k) != v)
+    proc.update(changes)
+    proc.update({'from': 'User', 'compatible_printers': [printer], 'compatible_printers_condition': '',
+                 'different_settings_to_system': [';'.join(changed), '', '']})
     fil = presets.flat('filament', filament)
     fil.update({'from': 'system', 'compatible_printers': [printer], 'compatible_printers_condition': '',
                 'filament_colour': [color], 'default_filament_colour': [color]})
@@ -337,6 +347,25 @@ def write_settings(presets, printer, process, filament, color, workdir, override
         files[key] = Path(workdir) / f'{key}.json'
         files[key].write_text(json.dumps(data, indent=1))
     return ['--load-settings', f'{files["machine"]};{files["process"]}', '--load-filaments', str(files['filament'])]
+
+
+def check_walls(path, label, process):
+    """Make sure that a print file from the slicer uses Arachne. `process` is the process settings file that the
+    slicer read. If it names `wall_generator` as a change to the system preset, the print file must name it too."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            written = json.loads(z.read('Metadata/project_settings.config'))
+    except (KeyError, ValueError, zipfile.BadZipFile) as e:
+        raise FamiliarError(f'can not read the settings in the print file from {label}: {e}') from e
+    walls = written.get('wall_generator')
+    if walls != WALLS:
+        raise FamiliarError(f'{label} wrote a print file with wall_generator = {walls!r}, not {WALLS!r}')
+
+    def names(settings):
+        return (settings.get('different_settings_to_system') or [''])[0].split(';')
+    if 'wall_generator' in names(json.loads(Path(process).read_text())) and 'wall_generator' not in names(written):
+        raise FamiliarError(f'{label} wrote a print file that does not name wall_generator in '
+                            'different_settings_to_system')
 
 
 def manifest(familiar, stls, out_3mf, out_gcode, cfg, pauses=None):
@@ -362,6 +391,7 @@ def manifest(familiar, stls, out_3mf, out_gcode, cfg, pauses=None):
         if pauses:
             stops = add_pauses(project, pauses, layers(presets, cfg), presets.pause_gcode(cfg['printer']),
                                familiar.label)
+        check_walls(project, familiar.label, work / 'process.json')
         shutil.copyfile(project, out_3mf)
         info = None
         if out_gcode:
@@ -372,6 +402,7 @@ def manifest(familiar, stls, out_3mf, out_gcode, cfg, pauses=None):
                 r = familiar.run(common + ['--slice', '0', '--export-3mf', str(sliced)] + [str(p) for p in local], work)
             if not sliced.is_file():
                 raise FamiliarError(f'{familiar.label} did not slice the talismans: ' + _errors(r))
+            check_walls(sliced, familiar.label, work / 'process.json')
             shutil.copyfile(sliced, out_gcode)
             info = slice_info(sliced)
             if info is not None and stops:
