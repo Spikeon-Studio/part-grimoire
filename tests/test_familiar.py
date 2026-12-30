@@ -75,6 +75,23 @@ def test_the_settings_name_each_change_to_the_system_preset(profiles, tmp_path):
     assert proc['different_settings_to_system'] == ['brim_width;wall_generator;wall_loops', '', '']
 
 
+@pytest.mark.parametrize('value, written', [
+    (True, '1'), (False, '0'), (3, '3'), (0.2, '0.2'), ('15%', '15%'),
+    ([True, False, 2, 0.5, '15%'], ['1', '0', '2', '0.5', '15%']),
+])
+def test_the_slicer_gets_each_override_as_text(profiles, tmp_path, value, written):
+    assert _process(profiles, tmp_path, {'key': value})['key'] == written
+
+
+@pytest.mark.parametrize('value, preset, named', [
+    (True, '1', False), (True, '0', True), (False, '0', False), (False, '1', True),
+    ([True, False], ['1', '0'], False), ([True, False], ['1', '1'], True),
+])
+def test_a_boolean_is_a_change_only_if_the_system_preset_is_different(profiles, tmp_path, value, preset, named):
+    proc = _process(profiles, tmp_path, {'enable_support': value}, enable_support=preset, wall_generator='arachne')
+    assert proc['different_settings_to_system'] == ['enable_support' if named else '', '', '']
+
+
 def test_the_rubric_can_not_change_the_wall_generator(profiles, tmp_path):
     assert _process(profiles, tmp_path, {'wall_generator': 'arachne'})['wall_generator'] == 'arachne'
     with pytest.raises(familiar.FamiliarError, match="wall_generator = 'classic'.*remove the key from the rubric"):
@@ -217,6 +234,8 @@ def test_layers_come_from_the_process_and_its_overrides(profiles):
     cfg = {'printer': 'Printer A', 'process': '0.20mm Standard @A'}
     assert familiar.layers(presets, cfg) == (0.2, 0.2)
     cfg['settings'] = {'layer_height': 0.12, 'initial_layer_print_height': '0.3'}
+    assert familiar.layers(presets, cfg) == (0.3, 0.12)
+    cfg['settings'] = {'enable_support': True, 'layer_height': [0.12], 'initial_layer_print_height': ['0.3']}
     assert familiar.layers(presets, cfg) == (0.3, 0.12)
 
 
