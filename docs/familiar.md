@@ -108,7 +108,7 @@ sparse_infill_density = "15%"
 wall_loops = 3
 ```
 
-If a profile does not fit the printer, part-grimoire uses the profile with the same first name for that printer. The first name is the text before `@`. The `settings` table replaces values of the process profile. Use the names that Bambu Studio uses in its profile files.
+If a profile does not fit the printer, part-grimoire uses the profile with the same first name for that printer. The first name is the text before `@`. The `settings` table replaces values of the process profile. Use the names that Bambu Studio uses in its profile files. For a key that is on or off, such as `enable_support`, use `true` or `false`. The profile files have `1` and `0` for these values, and you can also use them.
 
 ![One layer of the sliced plate with three values of sparse_infill_density. Each colour is a type of tool path.](assets/figures/infill.png)
 
