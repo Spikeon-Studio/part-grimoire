@@ -64,7 +64,7 @@ def ritual(talismans):
 
 ## The Ritual methods
 
-### `rite(key, title="", text="", camera=None, shows=None, carries=None)`
+### `rite(key, title="", text="", camera=None, free=False, direction=None, shows=None, carries=None)`
 
 Add a rite (an assembly step). The rites show in the sequence that you add them.
 
@@ -73,6 +73,8 @@ Add a rite (an assembly step). The rites show in the sequence that you add them.
 | `key` | The name of the rite. The items use it, and the rubric can have a `[rites.<key>]` table for it. |
 | `title`, `text` | The heading and the instructions in the page text. `[rites.<key>]` in the rubric overrides them. |
 | `camera` | `(azimuth, elevation)` for the exploded view. A stored camera overrides it. See [Scrying and cameras](scrying.md). |
+| `free` | `True` makes a rite with no items of its own. The picture shows all the items at their assembled positions, and `items` in the rubric moves them. A free rite can not have `shows` or `carries`. |
+| `direction` | Each item of the rite moves along this line in the picture, and not along its own line. |
 | `shows` | The earlier rites that the picture shows. The default is all of them. See [Control the pictures](#control-the-pictures). |
 | `carries` | A move of the items of an earlier rite in the picture. See [Control the pictures](#control-the-pictures). |
 

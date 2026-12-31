@@ -1,4 +1,4 @@
-"""The plates of a print project: the position of each talisman, and the list of the changed settings.
+"""The plates of a print project: the position of each talisman, and the settings that the slicer did not use.
 
 Bambu Studio puts the plates of a project in a grid. The distance between two plates is 1.2 times the size of the bed.
 The transform of a <build> item in 3D/3dmodel.model gives the position of an object in this grid, and the <plate>
@@ -14,6 +14,7 @@ MODEL, CONFIG = '3D/3dmodel.model', 'Metadata/model_settings.config'
 PROJECT = 'Metadata/project_settings.config'
 STRIDE = 1.2
 _OBJECT = re.compile(r'<object id="(\d+)">\s*<metadata key="name" value="([^"]*)"')
+_PICTURE = re.compile(r'Metadata/(plate|plate_no_light|top|pick)_\d+(_small)?\.png')
 _PLATE = re.compile(r'[ \t]*<plate>.*?</plate>[ \t]*\n?', re.S)
 _INSTANCE = re.compile(r'[ \t]*<model_instance>.*?</model_instance>[ \t]*\n?', re.S)
 
@@ -22,12 +23,15 @@ class BedError(ValueError):
     pass
 
 
-def rewrite(path, changes):
-    """Write a zip file again, with new contents for the files in `changes`: {name: text or bytes}."""
+def rewrite(path, changes, drop=None):
+    """Write a zip file again, with new contents for the files in `changes`: {name: text or bytes}, and without the
+    files whose name agrees with the pattern `drop`."""
     tmp = path.with_name(path.name + '.tmp')
     left = dict(changes)
     with zipfile.ZipFile(path) as zin, zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED) as zout:
         for item in zin.infolist():
+            if drop and drop.fullmatch(item.filename):
+                continue
             zout.writestr(item, left.pop(item.filename) if item.filename in left else zin.read(item.filename))
         for name, data in left.items():
             zout.writestr(name, data)
@@ -134,7 +138,7 @@ def lay_out(project, plates, bed):
         new.append(re.sub(r'([ \t]*</plate>)', lambda m: inside + m.group(1), block, count=1))
     start = config.index(old[0])
     config = config[:start] + ''.join(new) + _PLATE.sub('', config[start:])
-    rewrite(project, {MODEL: model, CONFIG: config})
+    rewrite(project, {MODEL: model, CONFIG: config}, _PICTURE)      # the pictures show the positions of the slicer
 
 
 def _plain(value):
@@ -153,23 +157,6 @@ def _plain(value):
 def _agree(a, b):
     a, b = _plain(a), _plain(b)
     return a == b or len(set(a)) == len(set(b)) == 1 and a[0] == b[0]
-
-
-def changed(system, wanted):
-    """The names of the settings whose value is not the value of the system profile."""
-    return sorted(k for k, v in (wanted or {}).items() if k not in system or not _agree(system[k], v))
-
-
-def record_changes(path, keys):
-    """Write the names of the changed process settings into a print project. Bambu Studio shows these settings as
-    changed, and keeps them when the user selects the profile again."""
-    with zipfile.ZipFile(path) as z:
-        config = json.loads(z.read(PROJECT))
-    old = config.get('different_settings_to_system') or ['', '', '']
-    names = sorted({k for k in old[0].split(';') if k} | set(keys))
-    if names and names != old[0].split(';'):
-        config['different_settings_to_system'] = [';'.join(names), *old[1:]]
-        rewrite(path, {PROJECT: json.dumps(config, indent=4)})
 
 
 def ignored(path, wanted):

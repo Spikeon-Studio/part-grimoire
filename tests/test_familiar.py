@@ -51,6 +51,115 @@ def test_write_settings(profiles, tmp_path):
     assert proc['compatible_printers'] == ['Printer A'] and proc['from'] == 'User'
 
 
+def _process(profiles, workdir, overrides=None, **preset):
+    """The process settings that `write_settings` writes, with more keys in the system preset."""
+    path = profiles / 'BBL' / 'process' / 'q.json'
+    path.write_text(json.dumps({**json.loads(path.read_text()), **preset}))
+    familiar.write_settings(familiar.Presets(profiles), 'Printer A', '0.20mm Standard @A', 'Brand PLA @A', '#123456',
+                            workdir, overrides)
+    return json.loads((workdir / 'process.json').read_text())
+
+
+@pytest.mark.parametrize('preset, named', [({'wall_generator': 'classic'}, 'wall_generator'),
+                                           ({}, 'wall_generator'), ({'wall_generator': 'arachne'}, '')])
+def test_the_wall_generator_is_arachne(profiles, tmp_path, preset, named):
+    proc = _process(profiles, tmp_path, **preset)
+    assert proc['wall_generator'] == 'arachne'
+    assert proc['different_settings_to_system'] == [named, '', '']
+
+
+def test_the_settings_name_each_change_to_the_system_preset(profiles, tmp_path):
+    proc = _process(profiles, tmp_path, {'wall_loops': 3, 'layer_height': 0.2, 'brim_width': '5'},
+                    wall_generator='classic', wall_loops='2', brim_width='0')
+    assert (proc['wall_loops'], proc['layer_height'], proc['brim_width']) == ('3', '0.2', '5')
+    assert proc['different_settings_to_system'] == ['brim_width;wall_generator;wall_loops', '', '']
+
+
+@pytest.mark.parametrize('value, written', [
+    (True, '1'), (False, '0'), (3, '3'), (0.2, '0.2'), ('15%', '15%'),
+    ([True, False, 2, 0.5, '15%'], ['1', '0', '2', '0.5', '15%']),
+])
+def test_the_slicer_gets_each_override_as_text(profiles, tmp_path, value, written):
+    assert _process(profiles, tmp_path, {'key': value})['key'] == written
+
+
+@pytest.mark.parametrize('value, preset, named', [
+    (True, '1', False), (True, '0', True), (False, '0', False), (False, '1', True),
+    ([True, False], ['1', '0'], False), ([True, False], ['1', '1'], True),
+])
+def test_a_boolean_is_a_change_only_if_the_system_preset_is_different(profiles, tmp_path, value, preset, named):
+    proc = _process(profiles, tmp_path, {'enable_support': value}, enable_support=preset, wall_generator='arachne')
+    assert proc['different_settings_to_system'] == ['enable_support' if named else '', '', '']
+
+
+def test_the_rubric_can_not_change_the_wall_generator(profiles, tmp_path):
+    assert _process(profiles, tmp_path, {'wall_generator': 'arachne'})['wall_generator'] == 'arachne'
+    with pytest.raises(familiar.FamiliarError, match="wall_generator = 'classic'.*remove the key from the rubric"):
+        _process(profiles, tmp_path, {'wall_generator': 'classic'})
+
+
+class FakeSlicer:
+    """A slicer that copies the process settings into the print file, with `changes`. It changes only the files whose
+    name is in `files`."""
+    label = 'Fake Slicer'
+
+    def __init__(self, profiles, changes=None, files=('project.3mf', 'sliced.3mf')):
+        self.presets, self.changes, self.files = familiar.Presets(profiles), changes or {}, files
+
+    def profiles(self):
+        return self.presets
+
+    def run(self, args, workdir):
+        out = familiar.Path(args[args.index('--export-3mf') + 1])
+        config = json.loads((workdir / 'process.json').read_text())
+        if out.name in self.files:
+            config.update(self.changes)
+        with zipfile.ZipFile(out, 'w') as z:
+            z.writestr('Metadata/model_settings.config', MODEL_SETTINGS)
+            if config.get('wall_generator') != 'no config':
+                z.writestr('Metadata/project_settings.config', json.dumps(config))
+        return familiar.subprocess.CompletedProcess(args, 0, '', '')
+
+
+def _manifest(slicer, tmp_path, pauses=None):
+    stl = tmp_path / 'base.stl'
+    stl.write_text('solid')
+    project, gcode = tmp_path / 'p.3mf', tmp_path / 'p.gcode.3mf'
+    cfg = {'printer': 'Printer A', 'process': '0.20mm Standard @A', 'filament': 'Brand PLA @A', 'tincture': '#123456'}
+    familiar.manifest(slicer, [stl], project, gcode, cfg, pauses)
+    return project, gcode
+
+
+@pytest.mark.parametrize('pauses', [None, {'base.stl': [(1.0, 'magnet')]}])
+def test_the_print_files_use_arachne(profiles, tmp_path, pauses):
+    for path in _manifest(FakeSlicer(profiles), tmp_path, pauses):
+        with zipfile.ZipFile(path) as z:
+            config = json.loads(z.read('Metadata/project_settings.config'))
+        assert config['wall_generator'] == 'arachne'
+        assert config['different_settings_to_system'] == ['wall_generator', '', '']
+
+
+@pytest.mark.parametrize('changes, message', [
+    ({'wall_generator': 'classic'}, "Fake Slicer wrote a print file with wall_generator = 'classic', not 'arachne'"),
+    ({'wall_generator': None}, 'wall_generator = None'),
+    ({'wall_generator': 'no config'}, 'can not read the settings in the print file'),
+    ({'different_settings_to_system': ['', '', '']}, 'does not name wall_generator'),
+    ({'different_settings_to_system': None}, 'does not name wall_generator'),
+])
+@pytest.mark.parametrize('file, made', [('project.3mf', []), ('sliced.3mf', ['p.3mf'])])
+def test_a_print_file_with_a_different_wall_generator_stops_the_cast(profiles, tmp_path, changes, message, file, made):
+    with pytest.raises(familiar.FamiliarError, match=message):
+        _manifest(FakeSlicer(profiles, changes, (file,)), tmp_path)
+    assert sorted(p.name for p in tmp_path.glob('*.3mf')) == made
+
+
+def test_a_system_preset_with_arachne_needs_no_name_in_the_print_file(profiles, tmp_path):
+    path = profiles / 'BBL' / 'process' / 'q.json'
+    path.write_text(json.dumps({**json.loads(path.read_text()), 'wall_generator': 'arachne'}))
+    slicer = FakeSlicer(profiles, {'different_settings_to_system': ['', '', '']})
+    assert all(p.is_file() for p in _manifest(slicer, tmp_path))
+
+
 def test_empty_profiles(tmp_path):
     with pytest.raises(familiar.FamiliarError, match='no BBL profiles'):
         familiar.Presets(tmp_path)
@@ -128,6 +237,8 @@ def test_layers_come_from_the_process_and_its_overrides(profiles):
     cfg = {'printer': 'Printer A', 'process': '0.20mm Standard @A'}
     assert familiar.layers(presets, cfg) == (0.2, 0.2)
     cfg['settings'] = {'layer_height': 0.12, 'initial_layer_print_height': '0.3'}
+    assert familiar.layers(presets, cfg) == (0.3, 0.12)
+    cfg['settings'] = {'enable_support': True, 'layer_height': [0.12], 'initial_layer_print_height': ['0.3']}
     assert familiar.layers(presets, cfg) == (0.3, 0.12)
 
 
@@ -266,3 +377,105 @@ def test_the_native_backend_runs_the_command_with_spaces(tmp_path, monkeypatch):
     f = familiar.Familiar(backend='native', command=str(binary), profiles=tmp_path, slicer='anycubic')
     f.run(['--slice', '0'], tmp_path)
     assert seen == {'cmd': [str(binary), '--slice', '0'], 'encoding': 'utf-8'}
+
+
+def test_repair_xml_escapes_the_quote_marks_that_the_cli_writes(tmp_path):
+    import xml.etree.ElementTree as ET
+    import zipfile
+    from partgrimoire.familiar import repair_xml
+    bad = ('<?xml version="1.0" encoding="UTF-8"?>\n<config>\n  <object id="2">\n'
+           '    <metadata key="name" value="end-bracket.stl"/>\n'
+           '    <metadata key="compatible_printers" value=""Bambu Lab P1S 0.4 nozzle""/>\n'
+           '    <metadata key="note" value="a & b"/>\n  </object>\n</config>\n')
+    src, dst = tmp_path / 'bad.3mf', tmp_path / 'good.3mf'
+    with zipfile.ZipFile(src, 'w') as z:
+        z.writestr('Metadata/model_settings.config', bad)
+        z.writestr('3D/Objects/object_1.model', '<model><v x="1"/></model>')
+    repair_xml(src, dst)
+    with zipfile.ZipFile(dst) as z:
+        root = ET.fromstring(z.read('Metadata/model_settings.config'))
+        assert z.read('3D/Objects/object_1.model') == b'<model><v x="1"/></model>'
+    values = {m.get('key'): m.get('value') for m in root.iter('metadata')}
+    assert values == {'name': 'end-bracket.stl', 'compatible_printers': '"Bambu Lab P1S 0.4 nozzle"', 'note': 'a & b'}
+
+
+def _cli_3mf(path):
+    """A 3MF like the one that the Bambu Studio CLI writes without OpenGL: links to plate pictures, but no pictures."""
+    import zipfile
+    cube = [(0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0), (0, 0, 10), (10, 0, 10), (10, 10, 10), (0, 10, 10)]
+    tris = [(0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7), (0, 1, 5), (0, 5, 4),
+            (1, 2, 6), (1, 6, 5), (2, 3, 7), (2, 7, 6), (3, 0, 4), (3, 4, 7)]
+    ns = 'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" ' \
+         'xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06"'
+    obj = (f'<model {ns}><resources><object id="1" type="model"><mesh><vertices>'
+           + ''.join(f'<vertex x="{x}" y="{y}" z="{z}"/>' for x, y, z in cube)
+           + '</vertices><triangles>' + ''.join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in tris)
+           + '</triangles></mesh></object></resources></model>')
+    main = (f'<model {ns}><resources><object id="2" type="model"><components>'
+            '<component p:path="/3D/Objects/object_1.model" objectid="1" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>'
+            '</components></object></resources><build>'
+            '<item objectid="2" transform="1 0 0 0 1 0 0 0 1 128 128 0"/></build></model>')
+    settings = ('<?xml version="1.0" encoding="UTF-8"?>\n<config><object id="2"/><plate>'
+                '<metadata key="plater_id" value="1"/><metadata key="gcode_file" value=""/>'
+                '<model_instance><metadata key="object_id" value="2"/></model_instance></plate></config>')
+    with zipfile.ZipFile(path, 'w') as z:
+        z.writestr('3D/3dmodel.model', main)
+        z.writestr('3D/Objects/object_1.model', obj)
+        z.writestr('Metadata/model_settings.config', settings)
+        z.writestr('Metadata/project_settings.config', json.dumps({'filament_colour': ['#1E1E1E']}))
+        z.writestr('_rels/.rels', '<Relationships><Relationship Target="/Metadata/plate_1.png"/></Relationships>')
+
+
+def test_repair_xml_adds_the_plate_pictures_that_the_cli_leaves_out(tmp_path):
+    import io
+    import xml.etree.ElementTree as ET
+    from PIL import Image
+    from partgrimoire.familiar import repair_xml
+    src, dst = tmp_path / 'cli.3mf', tmp_path / 'out.3mf'
+    _cli_3mf(src)
+    repair_xml(src, dst)
+    with zipfile.ZipFile(dst) as z:
+        names = set(z.namelist())
+        sizes = {n: Image.open(io.BytesIO(z.read(n))).size for n in names if n.endswith('.png')}
+        plate = ET.fromstring(z.read('Metadata/model_settings.config')).find('plate')
+    assert sizes == {'Metadata/plate_1.png': (512, 512), 'Metadata/plate_1_small.png': (128, 128),
+                     'Metadata/plate_no_light_1.png': (512, 512), 'Metadata/top_1.png': (512, 512),
+                     'Metadata/pick_1.png': (512, 512)}
+    meta = {m.get('key'): m.get('value') for m in plate.findall('metadata')}
+    assert meta['thumbnail_file'] == 'Metadata/plate_1.png'
+    assert meta['top_file'] == 'Metadata/top_1.png'
+    assert meta['pick_file'] == 'Metadata/pick_1.png'
+
+
+def test_plate_pictures_are_not_added_twice(tmp_path):
+    from partgrimoire import plates
+    path = tmp_path / 'cli.3mf'
+    _cli_3mf(path)
+    assert len(plates.add(path)) == 5
+    assert plates.add(path) == []
+
+
+def test_trim_object_settings_keeps_only_the_changes(tmp_path):
+    import xml.etree.ElementTree as ET
+    from partgrimoire import plates
+    path = tmp_path / 'cli.3mf'
+    _cli_3mf(path)
+    with zipfile.ZipFile(path) as z:
+        files = {n: z.read(n) for n in z.namelist()}
+    files['Metadata/project_settings.config'] = json.dumps(
+        {'filament_colour': ['#1E1E1E'], 'wall_loops': '3', 'bridge_speed': ['50', '50'], 'pre_start_fan_time': '2'})
+    files['Metadata/model_settings.config'] = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<config><object id="2"><metadata key="name" value="a.stl"/>'
+        '<metadata key="wall_loops" value="3"/><metadata key="bridge_speed" value="50,50"/>'
+        '<metadata key="compatible_printers" value="&quot;Bambu Lab P1S 0.4 nozzle&quot;"/>'
+        '<metadata key="pre_start_fan_time" value="0"/></object><plate><metadata key="plater_id" value="1"/>'
+        '<model_instance><metadata key="object_id" value="2"/></model_instance></plate></config>')
+    with zipfile.ZipFile(path, 'w') as z:
+        for n, d in files.items():
+            z.writestr(n, d)
+    assert sorted(plates.trim_object_settings(path)) == ['bridge_speed', 'compatible_printers', 'wall_loops']
+    with zipfile.ZipFile(path) as z:
+        obj = ET.fromstring(z.read('Metadata/model_settings.config')).find('object')
+    assert {m.get('key'): m.get('value') for m in obj.findall('metadata')} == \
+        {'name': 'a.stl', 'extruder': '1', 'pre_start_fan_time': '0'}
+    assert plates.trim_object_settings(path) == []

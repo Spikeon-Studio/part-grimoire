@@ -215,7 +215,8 @@ def test_the_print_table_comes_from_the_sliced_file(guided, monkeypatch):
     assert seen['plates'] == [{'shell.stl': (20, 20, 0)}, {'lid.stl': (20, 20, 0)}]
     assert 'Printed parts 2, on 2 plates' in text and '0 h 3 min, 7 g of PLA' in text
     assert '1 The shell 0 h 1 min 5 g 2 lid 0 h 2 min 2 g' in text
-    assert 'Settings: 0.2 mm layers, 3 walls.' in text and 'in Fake Slicer. The file has the 2 plates' in text
+    assert 'Settings: 0.2 mm layers, 3 walls, wall generator Arachne.' in text
+    assert 'in Fake Slicer. The file has the 2 plates' in text
 
 
 def test_a_figure_must_exist(guided):

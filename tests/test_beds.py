@@ -9,6 +9,9 @@ from badcad import cube, cylinder
 from partgrimoire import beds, familiar
 
 BED = (0.0, 0.0, 200.0, 100.0)
+NAMESPACES = ('xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
+              'xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06"')
+TRIANGLES = '<triangles><triangle v1="0" v2="2" v3="6"/><triangle v1="1" v2="5" v3="7"/></triangles>'
 VERTICES = [(x, y, z) for x in (0, 10) for y in (0, 20) for z in (0, 5)]     # a box of 10 x 20 x 5 mm
 
 
@@ -20,7 +23,8 @@ def write_project(path, names, settings=None):
         for k, name in enumerate(names):
             oid = 2 * k + 2
             z.writestr(f'3D/Objects/object_{k + 1}.model',
-                       f'<model><resources><object id="{oid - 1}" type="model"><mesh><vertices>{mesh}</vertices></mesh>'
+                       f'<model {NAMESPACES}><resources><object id="{oid - 1}" type="model"><mesh><vertices>{mesh}'
+                       f'</vertices>{TRIANGLES}</mesh>'
                        '</object></resources></model>')
             objects += (f'<object id="{oid}" type="model"><components><component p:path="/3D/Objects/object_{k + 1}.model" '
                         f'objectid="{oid - 1}" transform="1 0 0 0 1 0 0 0 1 -5 -10 -2.5"/></components></object>\n')
@@ -28,7 +32,8 @@ def write_project(path, names, settings=None):
             config += f'  <object id="{oid}">\n    <metadata key="name" value="{name}"/>\n  </object>\n'
             instances += (f'    <model_instance>\n      <metadata key="object_id" value="{oid}"/>\n'
                           '    </model_instance>\n')
-        z.writestr(beds.MODEL, f'<model><resources>\n{objects}</resources>\n<build>\n{items}</build></model>')
+        z.writestr(beds.MODEL, f'<model {NAMESPACES}><resources>\n{objects}</resources>\n'
+                               f'<build>\n{items}</build></model>')
         z.writestr(beds.CONFIG, f'<config>\n{config}  <plate>\n    <metadata key="plater_id" value="1"/>\n{instances}'
                                 '  </plate>\n  <assemble>\n  </assemble>\n</config>\n')
         z.writestr(beds.PROJECT, json.dumps(settings or {}))
@@ -106,18 +111,25 @@ def test_the_bed_comes_from_the_machine_profile():
         beds.bed_of(Profiles(), 'Q')
 
 
-def test_the_changed_settings(tmp_path):
-    system = {'wall_loops': '2', 'speed': ['200', '200'], 'infill': '15%', 'layer_height': '0.2'}
-    wanted = {'wall_loops': 4, 'speed': '200', 'infill': '15%', 'layer_height': 0.20, 'new': 'x', 'brim': True}
-    assert beds.changed(system, wanted) == ['brim', 'new', 'wall_loops']
-    assert beds.changed(system, None) == []
+def test_the_settings_that_the_print_file_does_not_have(tmp_path):
     project = tmp_path / 'p.3mf'
-    write_project(project, ['a.stl'], {'wall_loops': '4', 'brim': '1', 'different_settings_to_system': ['speed', 'f', 'm']})
-    beds.record_changes(project, ['wall_loops', 'brim'])
+    write_project(project, ['a.stl'], {'wall_loops': '4', 'brim': '1', 'layer_height': '0.2', 'speed': ['200', '200']})
+    assert beds.ignored(project, {'wall_loops': 4, 'brim': True, 'layer_height': 0.20, 'speed': '200'}) == {}
+    assert beds.ignored(project, {'wall_loop': 4, 'speed': 9}) == {'wall_loop': None, 'speed': ['200', '200']}
+    assert beds.ignored(project, None) == {}
+
+
+def test_lay_out_removes_the_pictures_of_the_old_positions(tmp_path):
+    project = tmp_path / 'p.3mf'
+    write_project(project, ['a.stl'])
+    pictures = {f'Metadata/{n}.png' for n in ('plate_1', 'plate_1_small', 'plate_no_light_1', 'top_1', 'pick_1')}
+    with zipfile.ZipFile(project, 'a') as z:
+        for name in pictures:
+            z.writestr(name, 'old')
+        z.writestr('Metadata/logo.png', 'keep')
+    beds.lay_out(project, [{'a.stl': (20, 20, 0)}], BED)
     with zipfile.ZipFile(project) as z:
-        assert json.loads(z.read(beds.PROJECT))['different_settings_to_system'] == ['brim;speed;wall_loops', 'f', 'm']
-    assert beds.ignored(project, {'wall_loops': 4, 'brim': True, 'wall_loop': 4, 'speed': 9}) == {'wall_loop': None,
-                                                                                                 'speed': None}
+        assert not pictures & set(z.namelist()) and 'Metadata/logo.png' in z.namelist()
 
 
 @pytest.fixture
@@ -141,15 +153,17 @@ def slicer(tmp_path):
             self.calls.append(args)
             target = work / args[args.index('--export-3mf') + 1]
             names = [a.replace('\\', '/').split('/')[-1] for a in args if a.endswith('.stl')]
+            process = json.loads((work / 'process.json').read_text())
+            kept = {k: process[k] for k in ('wall_loops', 'wall_generator', 'different_settings_to_system')}
             if '--slice' not in args:
-                write_project(target, names, {'wall_loops': '3'})
+                write_project(target, names, kept)
                 return None
             source = next(a for a in args if a.endswith('project.3mf'))
             plates = {}
             for name, (plate, *_) in positions(source).items():
                 if name != self.lose:
                     plates.setdefault(plate, []).append(name)
-            write_project(target, [], {'wall_loops': '3'})
+            write_project(target, [], kept)
             with zipfile.ZipFile(target, 'a') as z:
                 z.writestr('Metadata/slice_info.config', '<config>' + ''.join(
                     '<plate><metadata key="prediction" value="60"/><metadata key="weight" value="1"/>' +
@@ -176,7 +190,9 @@ def test_the_manifest_keeps_the_plates_and_records_the_settings(slicer, tmp_path
     assert {name: spot[0] for name, spot in positions(project).items()} == {'b.stl': 1, 'a.stl': 2}
     assert [p['files'] for p in info['each']] == [['b.stl'], ['a.stl']] and info['plates'] == 2 and 'ignored' not in info
     for path in (project, gcode):
-        assert settings(path)['different_settings_to_system'][0] == 'wall_loops'
+        assert settings(path)['different_settings_to_system'][0] == 'wall_generator;wall_loops'
+    with zipfile.ZipFile(project) as z:
+        assert {'Metadata/plate_1.png', 'Metadata/plate_2.png'} <= set(z.namelist())
     second = slicer.calls[1]
     assert second[second.index('--arrange') + 1] == '0' and second[second.index('--orient') + 1] == '0'
 

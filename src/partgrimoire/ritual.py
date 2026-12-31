@@ -21,6 +21,7 @@ class Rite:
     free: bool = False
     shows: tuple | None = None                      # the earlier rites in the picture; None = all of them
     carries: dict = field(default_factory=dict)     # earlier rite: the move of its items in the picture
+    direction: np.ndarray | None = None
 
 
 @dataclass
@@ -70,18 +71,25 @@ class Ritual:
         self.fasteners = []
         self.wirings = {}
 
-    def rite(self, key, title='', text='', camera=None, shows=None, carries=None):
+    def rite(self, key, title='', text='', camera=None, free=False, direction=None, shows=None, carries=None):
         """Add a rite: a step of the assembly.
+
+        A free rite has no items of its own: it shows all the items at their assembled positions, and the `items` of
+        the rubric move them. Use it for a step that moves parts that are already together, such as an assembly that
+        slides onto the wall. `direction` makes each item of the rite move along that line, not along its own line.
 
         Without `shows`, the picture of the rite shows the items of all the earlier rites. `shows` is a list of rite
         keys: then the picture shows only the items of these rites, the items of this rite, and the items that are
         there from the start. Use it for sub-assemblies. `carries` moves the items of an earlier rite in the picture:
         {rite key: (x, y, z) in mm, or a function that gets a solid and returns the moved solid}. The key "start"
-        moves the items that are there from the start."""
+        moves the items that are there from the start. A free rite can not have `shows` or `carries`."""
         if any(r.key == key for r in self.rites):
             raise RitualError(f'rite {key!r} is defined two times')
-        self.rites.append(Rite(str(key), title, text, tuple(camera) if camera else None,
-                               shows=None if shows is None else tuple(shows), carries=dict(carries or {})))
+        if free and (shows is not None or carries):
+            raise RitualError(f'rite {key!r}: a free rite shows all the items, so it can not have shows or carries')
+        self.rites.append(Rite(str(key), title, text, tuple(camera) if camera else None, bool(free),
+                               None if shows is None else tuple(shows), dict(carries or {}),
+                               None if direction is None else _unit(direction)))
         return self
 
     def talisman(self, name, solid, rite=None, direction=(0, 0, 1), explode=1.0, tincture=None, phantom=False,
@@ -235,9 +243,10 @@ class Ritual:
                 if focused:
                     focus.append(len(objects))
                 carry = None if moves else rite.carries.get(item.rite or START)
-                objects.append(self._object(item, move) if carry is None else self._carried(item, carry))
+                line = item.direction if rite.direction is None else rite.direction
+                objects.append(self._object(item, move, line) if carry is None else self._carried(item, carry))
                 if move > 0 and item.seat is not None and item.line:
-                    lines.append((item.seat, item.seat + item.direction * move))
+                    lines.append((item.seat, item.seat + line * move))
             scenes.append(Scene(rite.key, rite.title, rite.camera, objects, lines, focus))
         return scenes
 
@@ -272,8 +281,9 @@ class Ritual:
                 lines.append((item.seat, item.seat + item.direction * move))
         return Scene('unveiling', 'The unveiling', None, objects, lines, list(range(len(objects))))
 
-    def _object(self, item, move):
-        solid = item.solid.move(*(item.direction * move)) if move else item.solid
+    def _object(self, item, move, line=None):
+        line = item.direction if line is None else line
+        solid = item.solid.move(*(line * move)) if move else item.solid
         return SceneObject(item.name, solid, item.tincture)
 
     @staticmethod

@@ -27,7 +27,7 @@ The cast also writes the instructions. This is part of the page text that it wro
 > | --- | --- |
 > | Overall size | 26.0 × 14.0 × 19.8 mm |
 > | Print time (Bambu Lab P1S 0.4 nozzle) | 0 h 14 min |
-> | Filament from the slicer | 4.1 g |
+> | Filament from the slicer | 4.0 g |
 > | Cost of the parts | $0.42 |
 >
 > **Bill of materials**
@@ -46,7 +46,7 @@ The cast also writes the instructions. This is part of the page text that it wro
 >
 > You need: 1 × 6x3 magnet
 
-Read [the full page](https://github.com/Spikeon-Studio/part-grimoire/blob/main/examples/cable-clip/output/README.md) as the cast wrote it. The [demo example](https://github.com/Spikeon-Studio/part-grimoire/blob/main/examples/demo/README.md) shows a smaller part. The [Mantis example](https://github.com/Spikeon-Studio/part-grimoire/blob/main/examples/mantis/README.md) shows a large part: the body wings of a guitar, with seven printed pieces, clip covers, and 2020 rails.
+Read [the full page](https://github.com/Spikeon-Studio/part-grimoire/blob/main/examples/cable-clip/output/README.md) as the cast wrote it. The [demo example](https://github.com/Spikeon-Studio/part-grimoire/blob/main/examples/demo/README.md) shows a smaller part. The [Mantis example](https://github.com/Spikeon-Studio/part-grimoire/blob/main/examples/mantis/README.md) shows a large part: the body wings of a guitar, with seven printed pieces, clip covers, and 2020 rails. The [roll holder example](https://github.com/Spikeon-Studio/part-grimoire/blob/main/examples/roll-holder/README.md) attaches to a Multiboard wall with a rail from the Multiboard remix files.
 
 ## What a cast makes
 
@@ -171,6 +171,7 @@ part-grimoire divine my-box
 | `part-grimoire inscribe <folder>` | Make a chapter with an example part. |
 | `part-grimoire augur` | Check that the computer has all the dependencies. |
 | `part-grimoire lore <machine\|process\|filament>` | List the Bambu Studio profiles. |
+| `part-grimoire interfaces` | List the interface plugins, and the remix files that you must download. |
 
 The [command reference](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/cli.md) gives all the options.
 
@@ -305,6 +306,7 @@ The plugin is in [`claude/`](https://github.com/Spikeon-Studio/part-grimoire/tre
 | [Scrying and cameras](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/scrying.md) | The pictures, the stored cameras, `divine`, and Jev |
 | [Reagents](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/reagents.md) | Hardware items, prices, and the reagent list |
 | [Fasteners](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/fasteners.md) | Screws, nuts, washers, and inserts, and the holes that install them |
+| [Interfaces](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/interfaces.md) | Connection shapes from STEP remix files, for example the Multiboard rails, and plugins for your own |
 | [The familiar](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/familiar.md) | Bambu Studio and Anycubic Slicer Next: backends, profiles, and print settings |
 | [The guide](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/guide.md) | The assembly guide as a PDF file: part numbers, warnings, wires, figures, and more pages |
 | [The page](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/page.md) | The outputs, the glyphs, the colophon, and the seal |

@@ -1,0 +1,59 @@
+[chapter]
+name = "roll-holder"
+title = "Multiboard Roll Holder"
+version = "1.0"
+description = "Two end brackets hold two 3/4 in wooden dowels on a Multiboard tile. A row of 5 in toilet paper rolls lies on the dowels, away from the wall. Print the bracket two times."
+incantation = "holder.py"
+author = "part-grimoire examples"
+license = "Remix of Multiboard (MultiBuild) parts. Personal use only, under the MultiBuild licence."
+
+[tinctures]
+default = "#3f8f5a"
+
+[reagents."3/4 in wooden dowel"]
+kind = "rod"
+d = 19.05
+length = 586
+tincture = "#c79a5b"
+
+[rites.dowels]
+title = "Put the dowels in the brackets"
+text = "Cut the two dowels to the distance between the bracket centers plus 36 mm. The pictures show 586 mm dowels for brackets 22 grid units (550 mm) apart. Push each dowel through the two brackets, so that 5 mm comes out at each end."
+
+[rites.points]
+title = "Install the Fix-Points"
+text = "Install three Lite Fix-Points in a vertical line on the Multiboard wall, 25 mm apart, for each bracket. Put the two lines at the same height. The distance between the lines must be the distance between the bracket centers."
+hide = ["end bracket", "3/4 in wooden dowel"]
+
+[rites.hang]
+title = "Slide the brackets onto the Fix-Points"
+text = "Hold the brackets with the dowels above the Fix-Points, one bracket at each line. Push the brackets down until the top Fix-Point stops at the closed end of each channel."
+hide = ["roll of toilet paper"]
+items = { "end bracket" = 0.4, "3/4 in wooden dowel" = 0.4 }
+
+[rites.rolls]
+title = "Put the rolls on the dowels"
+text = "Put the rolls on the two dowels last, with their holes along the wall. A roll touches the two dowels and stays 15 mm in front of the brackets."
+
+[materia]
+name = "PETG"
+density = 1.27
+price_per_kg = 22.0
+
+[scrying]
+camera = [55, 25]
+size = 1000
+
+[manifestation]
+printer = "Bambu Lab P1S 0.4 nozzle"
+process = "0.20mm Standard @BBL X1C"
+filament = "Bambu PETG Basic @BBL X1C"
+bed_type = "Textured PEI Plate"
+
+[manifestation.settings]
+sparse_infill_density = "25%"
+wall_loops = 3
+enable_support = "1"
+support_type = "tree(auto)"
+support_style = "tree_slim"
+support_on_build_plate_only = "1"

@@ -26,7 +26,7 @@ The page text is [`output/README.md`](output/README.md). These tables come from 
 | Filament (PLA, solid volume, 100 % infill) | 29.4 g |
 | Cost of the parts | $0.87 |
 | Print time (Bambu Lab P1S 0.4 nozzle) | 0 h 19 min |
-| Filament from the slicer | 12.3 g |
+| Filament from the slicer | 12.2 g |
 
 | Item | Type | Qty | Used in | Unit | Cost |
 | --- | --- | --: | --- | --: | --: |
@@ -70,7 +70,7 @@ Demo v1.0 → demo/pages/demo
 [5/11] the bound form — 0.1 s
 [6/11] sigil and illuminations — 0.6 s  scrying gl
 [7/11] rites (exploded views) — 1.9 s  1 rites
-[8/11] manifestation with the familiar (Bambu Studio) — 2.3 s  docker, 0 h 19 min, 12.3 g
+[8/11] manifestation with the familiar (Bambu Studio) — 2.3 s  docker, 0 h 19 min, 12.2 g
 [9/11] reagents (BOM) — 0.0 s  $0.87
 [10/11] page text and colophon — 0.0 s
 [11/11] the spell (zip of the page) — 0.0 s  demo.zip

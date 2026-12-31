@@ -25,6 +25,7 @@ SETTINGS = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'p
 CACHE = Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache')) / 'part-grimoire'
 TIMEOUT = 900
 PAUSE_GCODE = 'M400 U1'
+WALLS = 'arachne'         # the wall generator of each print file
 # The profiles folder relative to the folder of the binary or to its parent: Windows has it next to the .exe,
 # macOS in Contents/Resources of the app.
 PROFILE_DIRS = ('resources/profiles', 'Resources/profiles')
@@ -324,15 +325,31 @@ class Presets:
         return (v[0] if isinstance(v, list) else v).strip() or PAUSE_GCODE
 
 
+def setting_text(value):
+    """An override from the rubric in the form of the profile files: text, with `1` and `0` for a boolean. The slicer
+    reads the text `True` as `0`. In a list, this changes only the booleans and the numbers."""
+    if isinstance(value, list):
+        return [setting_text(v) if isinstance(v, (bool, int, float)) else v for v in value]
+    return str(int(value)) if isinstance(value, bool) else str(value)
+
+
 def write_settings(presets, printer, process, filament, color, workdir, overrides=None):
+    """Write the settings files for the slicer, and return the arguments that load them. The wall generator is always
+    Arachne. `different_settings_to_system` names the process settings that are not the same as in the system preset,
+    in the form that the slicer uses in a project: one string for the process, the filament, and the machine."""
+    changes = {k: setting_text(v) for k, v in (overrides or {}).items()}
+    if changes.setdefault('wall_generator', WALLS) != WALLS:
+        raise FamiliarError(f'[manifestation.settings] wall_generator = {changes["wall_generator"]!r}: each print file '
+                            f'uses {WALLS!r}; remove the key from the rubric')
     process = presets.pick('process', process, printer)
     filament = presets.pick('filament', filament, printer)
     machine = presets.flat('machine', printer)
     machine['from'] = 'system'
     proc = presets.flat('process', process)
-    proc.update({k: v if isinstance(v, list) else str(int(v) if isinstance(v, bool) else v)
-                 for k, v in (overrides or {}).items()})
-    proc.update({'from': 'User', 'compatible_printers': [printer], 'compatible_printers_condition': ''})
+    changed = sorted(k for k, v in changes.items() if proc.get(k) != v)
+    proc.update(changes)
+    proc.update({'from': 'User', 'compatible_printers': [printer], 'compatible_printers_condition': '',
+                 'different_settings_to_system': [';'.join(changed), '', '']})
     fil = presets.flat('filament', filament)
     fil.update({'from': 'system', 'compatible_printers': [printer], 'compatible_printers_condition': '',
                 'filament_colour': [color], 'default_filament_colour': [color]})
@@ -341,6 +358,25 @@ def write_settings(presets, printer, process, filament, color, workdir, override
         files[key] = Path(workdir) / f'{key}.json'
         files[key].write_text(json.dumps(data, indent=1))
     return ['--load-settings', f'{files["machine"]};{files["process"]}', '--load-filaments', str(files['filament'])]
+
+
+def check_walls(path, label, process):
+    """Make sure that a print file from the slicer uses Arachne. `process` is the process settings file that the
+    slicer read. If it names `wall_generator` as a change to the system preset, the print file must name it too."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            written = json.loads(z.read('Metadata/project_settings.config'))
+    except (KeyError, ValueError, zipfile.BadZipFile) as e:
+        raise FamiliarError(f'can not read the settings in the print file from {label}: {e}') from e
+    walls = written.get('wall_generator')
+    if walls != WALLS:
+        raise FamiliarError(f'{label} wrote a print file with wall_generator = {walls!r}, not {WALLS!r}')
+
+    def names(settings):
+        return (settings.get('different_settings_to_system') or [''])[0].split(';')
+    if 'wall_generator' in names(json.loads(Path(process).read_text())) and 'wall_generator' not in names(written):
+        raise FamiliarError(f'{label} wrote a print file that does not name wall_generator in '
+                            'different_settings_to_system')
 
 
 def manifest(familiar, stls, out_3mf, out_gcode, cfg, pauses=None):
@@ -365,16 +401,14 @@ def manifest(familiar, stls, out_3mf, out_gcode, cfg, pauses=None):
         r = familiar.run(common + ['--export-3mf', str(project)] + [str(p) for p in local], work)
         if not project.is_file():
             raise FamiliarError(f'{familiar.label} did not make the print 3MF: ' + _errors(r))
-        system = presets.flat('process', presets.pick('process', cfg['process'], cfg['printer']))
-        changes = beds.changed(system, cfg.get('settings'))
         if plates:
             beds.lay_out(project, plates, beds.bed_of(presets, cfg['printer']))
-        beds.record_changes(project, changes)
         stops = []
         if pauses:
             stops = add_pauses(project, pauses, layers(presets, cfg), presets.pause_gcode(cfg['printer']),
                                familiar.label)
-        shutil.copyfile(project, out_3mf)
+        check_walls(project, familiar.label, work / 'process.json')
+        repair_xml(project, out_3mf)
         info = None
         if out_gcode:
             sliced = work / 'sliced.3mf'
@@ -385,8 +419,8 @@ def manifest(familiar, stls, out_3mf, out_gcode, cfg, pauses=None):
                 r = familiar.run(common + ['--slice', '0', '--export-3mf', str(sliced)] + [str(p) for p in local], work)
             if not sliced.is_file():
                 raise FamiliarError(f'{familiar.label} did not slice the talismans: ' + _errors(r))
-            beds.record_changes(sliced, changes)
-            shutil.copyfile(sliced, out_gcode)
+            check_walls(sliced, familiar.label, work / 'process.json')
+            repair_xml(sliced, out_gcode)
             info = slice_info(sliced)
             if plates and info is not None:
                 for k, (want, got) in enumerate(itertools.zip_longest(plates, info['each']), start=1):
@@ -407,12 +441,13 @@ def manifest(familiar, stls, out_3mf, out_gcode, cfg, pauses=None):
 def print_text(presets, cfg):
     """The most important print settings as text, from the process profile and its overrides."""
     proc = presets.flat('process', presets.pick('process', cfg['process'], cfg['printer']))
-    proc.update(cfg.get('settings') or {})
+    proc['wall_generator'] = WALLS
+    proc.update({k: setting_text(v) for k, v in (cfg.get('settings') or {}).items()})
 
     def value(key):
         v = proc.get(key)
         v = v[0] if isinstance(v, list) and v else v
-        return '' if v is None else str(int(v) if isinstance(v, bool) else v)
+        return '' if v is None else str(v)
     out = []
     if value('layer_height'):
         out.append(f'{float(value("layer_height")):g} mm layers')
@@ -425,6 +460,38 @@ def print_text(presets, cfg):
     if value('enable_support'):
         out.append('supports' if value('enable_support') == '1' else 'no supports')
     return ', '.join(out)
+
+
+_METADATA = re.compile(r'^(\s*<metadata key="[^"]*" value=")(.*)("\s*/>\s*)$')
+_AMP = re.compile(r'&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)')
+
+
+def _escape_values(text):
+    """Escape the quote marks and the ampersands in the values of the <metadata> lines. The Bambu Studio CLI writes a
+    list value such as compatible_printers with raw quote marks, and the Bambu Studio window then refuses the file."""
+    def fix(m):
+        value = _AMP.sub('&amp;', m.group(2)).replace('"', '&quot;').replace('<', '&lt;')
+        return m.group(1) + value + m.group(3)
+    return ''.join(_METADATA.sub(fix, line) for line in text.splitlines(keepends=True))
+
+
+def repair_xml(src, dst):
+    """Copy the 3MF `src` to `dst`, with valid XML in each settings file that does not parse."""
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename.endswith(('.config', '.model', '.xml', '.rels')) and data.lstrip().startswith(b'<'):
+                try:
+                    ET.fromstring(data)
+                except ET.ParseError:
+                    fixed = _escape_values(data.decode('utf-8')).encode('utf-8')
+                    ET.fromstring(fixed)    # a file that is still not valid is an error, not a silent copy
+                    data = fixed
+            zout.writestr(item, data)
+    from . import plates
+    plates.trim_object_settings(dst)    # MakerWorld can not read the full profile that the CLI puts in each object
+    plates.add(dst)     # the CLI writes no plate pictures without OpenGL, and MakerWorld then refuses the file
+    return Path(dst)
 
 
 def layers(presets, cfg):

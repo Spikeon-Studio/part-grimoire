@@ -1,15 +1,15 @@
 $ part-grimoire cast sensor-box
 Sensor Box v1.0 → sensor-box/pages/sensor-box
 [1/12] talismans — 1.4 s  base, lid
-[2/12] ritual — 0.3 s  10 items, 3 rites
+[2/12] ritual — 0.4 s  10 items, 3 rites
 [3/12] STL and STEP of each talisman — 0.1 s
 [4/12] glyphs (DXF outlines) — 0.6 s
 [5/12] the bound form — 0.2 s
 [6/12] sigil and illuminations — 0.7 s  scrying gl
-[7/12] rites (exploded views) — 6.5 s  3 rites
-[8/12] manifestation with the familiar (Bambu Studio) — 3.2 s  docker, 0 h 49 min, 31.3 g
+[7/12] rites (exploded views) — 10.9 s  3 rites
+[8/12] manifestation with the familiar (Bambu Studio) — 4.4 s  docker, 0 h 49 min, 31.3 g
 [9/12] reagents (BOM) — 0.0 s  $1.06, no price: M2x6 screw, Sensor board
-[10/12] the guide — 2.4 s  HTML and PDF
+[10/12] the guide — 2.7 s  HTML and PDF
 [11/12] page text and colophon — 0.0 s
 [12/12] the spell (zip of the page) — 0.1 s  sensor-box.zip
 page: sensor-box/pages/sensor-box

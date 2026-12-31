@@ -159,3 +159,19 @@ def test_a_wiring_must_agree_with_the_connector():
         wired([Wire('VCC', 1)], ['nope'])
     with pytest.raises(RitualError, match='two wirings'):
         Ritual().rite('a').wiring('a', [], {}).wiring('a', [], {})
+
+
+def test_a_free_rite_shows_all_the_items():
+    for more in ({'shows': []}, {'carries': {'start': (0, 0, 9)}}):
+        with pytest.raises(RitualError, match='a free rite shows all the items'):
+            Ritual().rite('hang', free=True, **more)
+
+
+def test_the_direction_of_a_rite_and_a_carried_item():
+    r = Ritual().rite('one').rite('two', direction=(0, 1, 0), carries={'one': (0, 0, 50)})
+    r.talisman('a', cube(10, 10, 10), rite='one').talisman('b', cube(10, 10, 10), rite='two', explode=1.0)
+    r.resolve({})
+    scene = r.rite_scenes(lambda key: 20.0)[1]
+    boxes = {o.label: o.solid.bounding_box() for o in scene.objects}
+    assert boxes['a'][2] == pytest.approx(50) and boxes['a'][1] == pytest.approx(0)     # carried up
+    assert boxes['b'][1] == pytest.approx(20) and boxes['b'][2] == pytest.approx(0)     # moves along the rite
