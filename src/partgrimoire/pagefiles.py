@@ -10,7 +10,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from . import cast as cast_mod
 from . import layout as L
 
-PICTURES = 'sigil, unveiling, talisman:<name>, or rite:<key>'
+PICTURES = 'sigil, unveiling, numbered, talisman:<name>, rite:<key>, wiring:<key>, or figure:<name>'
 PARTS = ('colophon', 'reagents', 'readme', 'files')
 
 
@@ -56,11 +56,16 @@ def picture_path(page, picture):
         path = page / L.THUMBNAIL
     elif kind == 'unveiling' and not name:
         path = page / L.EXPLODED
+    elif kind == 'numbered' and not name:
+        path = page / L.NUMBERED
+    elif kind == 'figure' and name:
+        path = page / L.FIGURES / f'{name}.png'
     elif kind == 'talisman' and name:
         path = page / L.PART_IMAGES / f'{name}.png'
-    elif kind == 'rite' and name:
-        found = sorted((page / L.STEP_IMAGES).glob(f'[0-9]*-{name}.png'))
-        path = found[0] if found else page / L.STEP_IMAGES / f'NN-{name}.png'
+    elif kind in ('rite', 'wiring') and name:
+        folder = page / (L.STEP_IMAGES if kind == 'rite' else L.WIRING_IMAGES)
+        found = sorted(folder.glob(f'[0-9]*-{name}.png'))
+        path = found[0] if found else folder / f'NN-{name}.png'
     else:
         raise PageError(f'picture {picture!r}: use {PICTURES}')
     if not path.is_file():
@@ -71,9 +76,12 @@ def picture_path(page, picture):
 def list_pictures(page):
     """The names of all the pictures of a page, in the form that `view` takes."""
     page = Path(page)
-    names = [k for k, rel in (('sigil', L.THUMBNAIL), ('unveiling', L.EXPLODED)) if (page / rel).is_file()]
+    names = [k for k, rel in (('sigil', L.THUMBNAIL), ('unveiling', L.EXPLODED),
+                                 ('numbered', L.NUMBERED)) if (page / rel).is_file()]
     names += [f'talisman:{p.stem}' for p in sorted((page / L.PART_IMAGES).glob('*.png'))]
-    names += [f'rite:{p.stem.split("-", 1)[1]}' for p in sorted((page / L.STEP_IMAGES).glob('*.png')) if '-' in p.stem]
+    for kind, folder in (('rite', L.STEP_IMAGES), ('wiring', L.WIRING_IMAGES)):
+        names += [f'{kind}:{p.stem.split("-", 1)[1]}' for p in sorted((page / folder).glob('*.png')) if '-' in p.stem]
+    names += [f'figure:{p.stem}' for p in sorted((page / L.FIGURES).glob('*.png'))]
     return names
 
 
@@ -96,4 +104,5 @@ def summary(page):
     return {'page': str(page), 'spell': str(spell) if spell.exists() else None, 'aspect': colophon.get('variant'),
             'warnings': colophon.get('warnings', []), 'slice': colophon.get('slice'),
             'reagent_total': reagents.get('total'), 'unpriced': reagents.get('unpriced', []),
+            'guide': next((str(page / g) for g in (L.GUIDE_PDF, L.GUIDE_HTML) if (page / g).is_file()), None),
             'pictures': list_pictures(page)}

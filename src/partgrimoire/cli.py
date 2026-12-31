@@ -71,11 +71,13 @@ def main(argv=None):
                 'lore': cmd_lore, 'mcp': cmd_mcp}[args.command](args) or 0
     except Exception as e:  # noqa: BLE001 - the CLI shows one line, not a traceback, for a known failure
         from .cast import CastError
+        from .beds import BedError
         from .familiar import FamiliarError
+        from .figures import FigureError
         from .hardware import ReagentError
         from .ritual import RitualError
         from .rubric import RubricError
-        if isinstance(e, (CastError, FamiliarError, ReagentError, RitualError, RubricError)):
+        if isinstance(e, (BedError, CastError, FamiliarError, FigureError, ReagentError, RitualError, RubricError)):
             print(f'\nERROR: {e}', file=sys.stderr)
             sys.exit(1)
         raise

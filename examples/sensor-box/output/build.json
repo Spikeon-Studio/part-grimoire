@@ -1,0 +1,108 @@
+{
+  "name": "sensor-box",
+  "version": "1.0",
+  "variant": {},
+  "build_hash": "wires",
+  "author": "",
+  "license": "",
+  "part-grimoire": "1.0.1",
+  "auto": "off",
+  "cameras": {
+    "sigil": {
+      "camera": [
+        -50.0,
+        30.0
+      ],
+      "zoom": 1.0
+    },
+    "talisman:base": {
+      "camera": [
+        -50.0,
+        30.0
+      ],
+      "zoom": 1.0
+    },
+    "talisman:lid": {
+      "camera": [
+        -50.0,
+        30.0
+      ],
+      "zoom": 1.0
+    },
+    "rite:board": {
+      "camera": [
+        -50.0,
+        30.0
+      ],
+      "zoom": 1.0
+    },
+    "rite:wires": {
+      "camera": [
+        -50.0,
+        30.0
+      ],
+      "zoom": 1.0
+    },
+    "rite:lid": {
+      "camera": [
+        -50.0,
+        30.0
+      ],
+      "zoom": 1.0
+    },
+    "unveiling": {
+      "camera": [
+        -50.0,
+        30.0
+      ],
+      "zoom": 1.0
+    }
+  },
+  "warnings": [],
+  "slice": {
+    "seconds": 2924.0,
+    "time": "0 h 49 min",
+    "grams": 31.34,
+    "plates": 1,
+    "each": [
+      {
+        "files": [
+          "base.stl",
+          "lid.stl"
+        ],
+        "seconds": 2924.0,
+        "time": "0 h 49 min",
+        "grams": 31.34
+      }
+    ]
+  },
+  "files": {
+    "parts/base.stl": "27637889e88d9f1d7f83cdb0e071475c",
+    "parts/base.step": "a5dfc97c6782539905fc61e7d7e4cd83",
+    "parts/lid.stl": "e9b3e8c4b152ce735da3bdf8c47d5172",
+    "parts/lid.step": "cf4cd0f6f172041346c9f87b6f7db036",
+    "outlines/base.dxf": "08fb760f755f1450b046c8e213e287e0",
+    "outlines/lid.dxf": "0269b2d3b47435742c5a21668a2b287b",
+    "assembly/sensor-box.stl": "73a904951c09508a4b36bf2f2582d33f",
+    "assembly/sensor-box.3mf": "8568411e400dab200e3344f970550c7a",
+    "assembly/sensor-box.step": "a3f672d54138a313d63b21b2af5b3b79",
+    "images/thumbnail.png": "e01b0a266c4b29c1c64de852d59dc8ba",
+    "images/parts/base.png": "ac43fd4a5dba5ad3b03e4197d55bdcf9",
+    "images/parts/lid.png": "cf2d685479556f5b371ab7bf7e103cd9",
+    "images/steps/01-board.png": "a198f7650c65958784c08ba8745bd4a8",
+    "images/steps/02-wires.png": "507c0b198aacd08f189fd63dd449bf26",
+    "images/steps/03-lid.png": "4a3f600f7b0bcef1b31f3c998c3f72b4",
+    "images/exploded.png": "0766ac56050b383549af0488b9c7f8b7",
+    "images/exploded-numbered.png": "ebb276e70dc458936a3e43f93be2cf9c",
+    "images/wiring/02-wires.png": "ddc5c4a52f773ee34b5ad360bf4a3712",
+    "print/sensor-box.3mf": "df7e1a1c77835471c9a95ac91b8c7e89",
+    "print/sensor-box.gcode.3mf": "fdcb5d6f37ccb93b1a035a9613bbdebc",
+    "bom.csv": "14efa74d195e64a200298b67a28ea07d",
+    "bom.json": "bc2a17a36f5ba06b0be6c4c63084724b",
+    "bom.md": "55e1496ab9c22cc28795d111647ccebd",
+    "images/figures/box.png": "c7b48f45691765959fc4820baa5cfaca",
+    "guide/assembly-guide.pdf": "15a3a87c589a9b24dec49f04d8c2485f",
+    "guide/assembly-guide.html": "538a02016b70da42071e8be91f74aba8",
+    "README.md": "91b532e134940fd827fc0a3b7775bc07"
+  }
+}

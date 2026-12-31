@@ -1,0 +1,98 @@
+[chapter]
+name = "sensor-box"
+title = "Sensor Box"
+version = "1.0"
+description = "A box for a small sensor board, with openings for the air."
+incantation = "sensor_box.py"
+
+[tinctures]
+base = "#59636f"
+lid = "#c77f2a"
+
+[reagents."M3x10 screw"]
+kind = "screw"
+d = 3
+length = 10
+price = 6.99
+pack = 100
+tincture = "#e8590c"
+
+[reagents."M2x6 screw"]
+kind = "screw"
+d = 2
+length = 6
+tincture = "#7048e8"
+
+[reagents.base]
+label = "Base"
+
+[reagents.lid]
+label = "Lid"
+
+[reagents."Sensor board"]
+label = "Sensor board with a 10 pin header"
+
+[rites.board]
+title = "Install the board"
+cautions = ["Do not touch the sensor. Hold the board at its edges."]
+text = """
+1. Put the board on the two posts of the base. The header is at the side that is opposite to the opening for the cable.
+2. Install the two M2x6 screws. Stop when the heads touch the board.
+"""
+
+[rites.wires]
+title = "Connect the wires"
+warnings = ["Disconnect the power before you connect a wire."]
+text = """
+1. Push the four plugs onto the header.
+2. Compare each plug with the table again.
+"""
+
+[rites.lid]
+title = "Close the box"
+text = """
+1. Put the lid on the base.
+2. Install the four M3x10 screws.
+"""
+
+[manifestation]
+printer = "Bambu Lab P1S 0.4 nozzle"
+process = "0.20mm Standard @BBL X1C"
+filament = "Bambu PLA Basic @BBL X1C"
+
+[manifestation.settings]
+wall_loops = 3
+wall_generator = "arachne"
+
+[[manifestation.plates]]
+base = [128, 100]
+lid = [128, 160]
+
+[guide]
+subtitle = "Assembly guide for the box of the sensor board."
+cover = "box"
+facts = [
+    ["Dimensions", "70 x 50 x 25 mm"],
+    ["Supply", "3.3 V"],
+]
+tools = ["Hex key, 2 mm", "Hex key, 1.5 mm"]
+material = [["Jumper wires", "4 pieces, with a female plug"]]
+checks = [["Holes of the board, center to center", "48 mm", "Change `POSTS`"]]
+
+[[guide.pages]]
+title = "Location"
+
+[[guide.pages.blocks]]
+figure = "box"
+beside = true
+text = """
+### Where to put the box
+
+- Put the box in the shade.
+- Keep 20 mm or more of free space above the lid.
+
+| Location | Correct |
+| --- | --- |
+| On a shelf | Yes |
+| Above a heater | **No** |
+"""

@@ -1,11 +1,10 @@
 <h1><img src="assets/headers/index.png" alt="part-grimoire documentation" width="100%"></h1>
 
-part-grimoire turns a part, written as a config file and Python CAD code
+part-grimoire turns a part, written as a config file and Python CAD code, into a folder with everything to make it. It operates in the terminal, on your own computer, one stage after the other.
 
 ![A chapter (left) and some of the files that the cast makes from it (right).](assets/figures/overview.png)
 
 *A chapter (left) and some of the files that the cast makes from it (right).*
-, into a folder with everything to make it. It operates in the terminal, on your own computer, one stage after the other.
 
 ## Start here
 
@@ -23,6 +22,7 @@ part-grimoire turns a part, written as a config file and Python CAD code
 | [Fasteners](fasteners.md) | Metric and imperial screws, nuts, washers, and inserts, rails and T-nuts, and `install()` for their holes |
 | [Shells and outlines](shells.md) | Hollow pieces from a DXF outline, back covers with screws or clips, knockouts, and panel holes |
 | [The familiar](familiar.md) | Bambu Studio: the backends, the profiles, and the print files |
+| [The guide](guide.md) | The assembly guide as a PDF file: part numbers, warnings, wires, figures, and more pages |
 | [The page](page.md) | The output folder, the spell, the colophon, and the seal |
 | [Troubleshooting](troubleshooting.md) | Errors and their causes |
 

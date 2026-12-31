@@ -1,0 +1,6 @@
+name,kind,qty,used_in,unit_price,cost,pack,packs,grams,url,number
+base,printed,1,start,0.56,0.56,1,1,27.9,,1
+lid,printed,1,lid,0.23,0.23,1,1,11.3,,3
+M2x6 screw,hardware,2,board,,,1,2,,,A
+M3x10 screw,hardware,4,lid,0.07,0.28,100,1,,,B
+Sensor board,hardware,1,board,,,1,1,,,2

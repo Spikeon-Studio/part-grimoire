@@ -21,6 +21,7 @@ SAMPLES = {
     'cable-clip': 'cable-clip--cable-6',
     'demo': 'demo',
     'mantis': 'mantis',
+    'sensor-box': 'sensor-box',
 }
 
 

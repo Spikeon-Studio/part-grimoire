@@ -96,7 +96,8 @@ def test_the_manifestation_calls_the_familiar(chapter, monkeypatch):
 
     def fake_manifest(helper, stls, out_3mf, out_gcode, cfg, pauses=None):
         calls.append(([s.name for s in stls], cfg['printer'], cfg['process'], cfg['filament'], cfg['settings']))
-        out_3mf.write_bytes(b'3mf')
+        with zipfile.ZipFile(out_3mf, 'w') as z:
+            z.writestr('Metadata/project_settings.config', '{"wall_loops": "3"}')
         out_gcode.write_bytes(b'gcode')
         return {'seconds': 3720, 'time': '1 h 2 min', 'grams': 7.5, 'plates': 1}
 
@@ -106,6 +107,9 @@ def test_the_manifestation_calls_the_familiar(chapter, monkeypatch):
     assert calls == [('timeout', 60, 'anycubic'), (['shell.stl', 'lid.stl'], 'P', 'Q', 'F', {'wall_loops': 3})]
     assert (page / 'print' / 'test-box.3mf').is_file()
     assert (page / 'print' / 'test-box.gcode.3mf').is_file()
+    with zipfile.ZipFile(page / 'assembly' / 'test-box.3mf') as z:      # the assembly file has the settings too
+        assert json.loads(z.read('Metadata/project_settings.config')) == {'wall_loops': '3'}
+        assert 'name="lid"' in z.read('3D/3dmodel.model').decode()
     assert '| Print time (P) | 1 h 2 min |' in (page / 'README.md').read_text()
     plain = cast.cast(chapter, renderer='soft', log=quiet, aspect_filter={'size': '10'}, manifest=False)[0]
     assert not (plain / 'print').exists()

@@ -108,9 +108,12 @@ timeout = 900
 [manifestation.settings]
 sparse_infill_density = "15%"
 wall_loops = 3
+wall_generator = "arachne"
 ```
 
 If a profile does not fit the printer, part-grimoire uses the profile with the same first name for that printer. The first name is the text before `@`. The `settings` table replaces values of the process profile. Use the names that Bambu Studio uses in its profile files.
+
+Bambu Studio shows these settings as changed settings, and it keeps them if you select the profile again. If the print file does not have a value of the `settings` table, the cast shows a warning. An incorrect name is a possible cause. The same settings are also in `assembly/<name>.3mf`.
 
 ![One layer of the sliced plate with three values of sparse_infill_density. Each colour is a type of tool path.](https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/docs/assets/figures/infill.png)
 
@@ -125,6 +128,29 @@ If a profile does not fit the printer, part-grimoire uses the profile with the s
 *The colour of each type of tool path.*
 
 The [rubric reference](rubric.md#manifestation) gives each key.
+
+## The position of each talisman
+
+The familiar puts the talismans on the plates automatically. To set the positions, add one `[[manifestation.plates]]` table for each plate:
+
+```toml
+[[manifestation.plates]]
+base = [128, 100]
+lid = [128, 160]
+
+[[manifestation.plates]]
+latch = [60, 128, 90]
+```
+
+The first two values are the center of the talisman, in mm from the front left corner of the bed. A third value turns the talisman about the vertical axis, in degrees. The bottom of the talisman in the incantation goes on the bed, so make each talisman in its print orientation.
+
+The cast stops with an error if:
+
+- a talisman has no position,
+- a talisman is not fully on the bed,
+- two talismans are nearer than `gap` (default 1 mm).
+
+The cast knows the dimensions of the bed from the profile of the printer. It does not know the areas that a printer can not use, for example a corner with a cutter. Look at the plates in Bambu Studio before the first print. With `[[manifestation.plates]]`, the cast ignores `arrange` and `orient`.
 
 ## The files
 

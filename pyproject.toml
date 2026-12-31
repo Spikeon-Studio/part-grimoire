@@ -49,7 +49,7 @@ part-grimoire = "partgrimoire.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-partgrimoire = ["viewer.html"]
+partgrimoire = ["guide.css", "viewer.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

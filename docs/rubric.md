@@ -4,7 +4,7 @@
 
 The rubric is `rubric.toml` (or `rubric.json`) in the chapter folder. This page lists each table and each key. If a table or a key is not on this page, part-grimoire stops with an error. It gives the nearest name.
 
-A key that you do not set gets its default value. Only the three keys of `[chapter]` that say **Required** must be in the rubric.
+A key that you do not set gets its default value. A key that says **Required** must be in its table. The rubric must have the table `[chapter]`.
 
 ## [chapter]
 
@@ -99,8 +99,47 @@ What the cast makes, and where.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `outputs` | list of strings | `["stl", "step", "glyphs", "bound", "sigil", "illuminations", "rites", "unveiling", "manifestation", "reagents", "text", "spell"]` | The outputs that the cast makes. Remove an output from the list to skip it. `stl`, `step`, `glyphs`, `bound`, `sigil`, `illuminations`, `rites`, `unveiling`, `manifestation`, `reagents`, `text`, `spell`. |
+| `outputs` | list of strings | `["stl", "step", "glyphs", "bound", "sigil", "illuminations", "rites", "unveiling", "manifestation", "reagents", "text", "guide", "spell"]` | The outputs that the cast makes. Remove an output from the list to skip it. `stl`, `step`, `glyphs`, `bound`, `sigil`, `illuminations`, `rites`, `unveiling`, `manifestation`, `reagents`, `text`, `guide`, `spell`. |
 | `folder` | a string | `"pages"` | The folder for the pages, relative to the chapter. The `--out` option overrides it. |
+| `numbers` | true or false | `false` | Also make the exploded view with a number at each part. The bill of materials shows the same numbers. If the cast makes the guide, it always does this. |
+
+## [guide]
+
+The assembly guide: an HTML file and a PDF file. The page [The guide](guide.md) shows how to use it.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | true or false | `true` | Make the guide. If the rubric has no `[guide]` table, the cast makes no guide. |
+| `subtitle` | a string | `""` | One or two sentences below the title on the cover. The default is the `description` of the chapter. |
+| `cover` | a string | `""` | The name of the figure on the cover, from `figures()` of the incantation. The default is the picture of the assembled part. |
+| `paper` | `"letter"` \| `"a4"` | `"letter"` | The paper of the PDF file. |
+| `facts` | a list of rows with 2 strings | `[]` | The table on the cover: `[["Tilt", "0 to 30 degrees"], ...]`. |
+| `tools` | a list of strings | `[]` | The tools that the reader must have. |
+| `material` | a list of rows with 2 strings | `[]` | Other material that is not in the bill of materials: `[["Foam tape", "1 mm thick, 500 mm long"], ...]`. |
+| `checks` | a list of rows with 3 strings | `[]` | The dimensions that the reader must measure before the print: `[["Thread of the button", "16.0 or less", "Change BUTTON_HOLE"], ...]`. The columns are the dimension, the correct value, and the action for a different value. |
+| `checks_text` | a string | `""` | The text above the table of the dimensions to measure (Markdown). |
+| `notes` | a string | `""` | More text at the end of the page "Before you start" (Markdown). |
+| `pages` | a list of tables | `[]` | More pages. See `[[guide.pages]]` below. |
+
+### [[guide.pages]]
+
+One table for each page that you add to the guide. The pages stay in the sequence of the tables.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `title` | a string | — | The heading of the page. **Required.** |
+| `place` | `"start"` \| `"end"` | `"end"` | `start` puts the page before the steps, and `end` puts it after the steps. |
+| `blocks` | a list of tables | `[]` | The contents: one `[[guide.pages.blocks]]` table for each block. |
+
+### [[guide.pages.blocks]]
+
+One table for each block of the page above it. A block has a figure, a text, or the two.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `figure` | a string | `""` | The name of a figure from `figures()` of the incantation. |
+| `text` | a string | `""` | The text (Markdown): paragraphs, `###` headings, lists, tables, and `**bold**` text. |
+| `beside` | true or false | `false` | Put the figure on the left side of the text, not above it. |
 
 ## [glyphs]
 
@@ -128,6 +167,21 @@ The print files from the familiar (the slicer).
 | `slice` | true or false | `true` | Also slice the plates into a G-code 3MF, with the print time and filament. |
 | `timeout` | a whole number | `900` | The maximum time in seconds for one call of the familiar. |
 | `settings` | a table | `{}` | Process settings that replace the values of the process profile, with the names that the slicer uses, for example `sparse_infill_density = "15%"`. |
+| `plates` | a list of tables of talisman name = position | `[]` | The position of each talisman, with one `[[manifestation.plates]]` table for each plate: `lid = [128, 90]` is the center of the talisman on the plate in mm, and `lid = [128, 90, 45]` also turns it by 45 degrees. Then the familiar does not arrange or orient the talismans. |
+| `gap` | a number | `1` | The smallest gap in mm between two talismans on a plate of `plates`. |
+
+### [[manifestation.plates]]
+
+One table for each plate, with the position of each talisman on it. If you use it, each talisman must have one position. The cast stops if a talisman is not fully on the bed, or if two talismans are nearer than `gap`.
+
+```toml
+[[manifestation.plates]]
+base = [128, 90]
+lid = [128, 170, 45]
+
+[[manifestation.plates]]
+latch = [128, 128]
+```
 
 ## [aspects]
 
@@ -163,6 +217,12 @@ One table for each reagent or talisman name. A table with `kind` gives a reagent
 | `url` | a string | `""` | A link to buy the item. The reagent list links it. |
 | `notes` | a string | `""` | A note for the reagent list. |
 | `tincture` | a colour "#rrggbb" | — | The colour of the reagent in the pictures. |
+| `label` | a string | `""` | The name of the item in the parts list of the guide. The default is the name of the item. |
+| `same_as` | a string | `""` | The name of an item that is the same. The two items get one number and one line in the parts list of the guide. |
+| `fastener` | true or false | — | A fastener gets a letter in the numbered exploded view, and other items get a number. The default comes from `kind`: screws, nuts, washers, and inserts are fasteners. |
+| `row` | `"top"` \| `"bottom"` | — | The row of the number in the numbered exploded view: above or below. In a tall picture, `top` is the left side and `bottom` is the right side. The default is automatic. |
+
+The keys `label`, `same_as`, `fastener`, and `row` also work for a talisman: use its name.
 
 All other keys of a reagent table are the dimensions of its kind, in mm.
 
@@ -198,6 +258,8 @@ One table for each rite key. The key is the key that the incantation gives to `r
 | --- | --- | --- | --- |
 | `title` | a string | `""` | The heading of the rite in the page text. |
 | `text` | a string | `""` | The instructions of the rite, below its exploded view. |
+| `warnings` | a list of strings | `[]` | Warnings above the instructions: a danger for the reader or for the parts. |
+| `cautions` | a list of strings | `[]` | Cautions above the instructions: an error that is easy to make. |
 | `camera` | `[azimuth, elevation]` | — | The camera: `[azimuth, elevation]` in degrees. Azimuth 0 looks from the front (-y), and 90 looks from the right (+x). Elevation 90 looks down from above. |
 | `zoom` | a number | — | The zoom factor. 1 fits the whole view in the picture; 2 shows half the width. |
 | `center` | `[x, y, z]` | — | The point at the center of the picture, `[x, y, z]` in mm. If you do not set it, the view is centered on its contents. |

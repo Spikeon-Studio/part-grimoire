@@ -2,12 +2,13 @@
 
 The incantation is the Python file that makes the solids of a part. The `incantation` key of `[chapter]` names it. It is a [badcad](https://github.com/spikeon/badcad) script.
 
-## The two functions
+## The functions
 
 | Function | Required | Returns |
 | --- | --- | --- |
 | `talismans(**aspect)` | Yes | A dict of name to Solid, or one Solid. Each Solid is a talisman (a printed piece). |
 | `ritual(talismans, **aspect)` | No | A `Ritual`: each item in its bound (assembled) location, and the rites (assembly steps). |
+| `figures(talismans, **aspect)` | No | A dict of name to `Figure`: more pictures for [the guide](guide.md#figures). |
 
 ![The two talismans that talismans() of the example below gives.](assets/figures/talismans.png)
 
@@ -63,7 +64,7 @@ def ritual(talismans):
 
 ## The Ritual methods
 
-### `rite(key, title="", text="", camera=None)`
+### `rite(key, title="", text="", camera=None, shows=None, carries=None)`
 
 Add a rite (an assembly step). The rites show in the sequence that you add them.
 
@@ -72,8 +73,10 @@ Add a rite (an assembly step). The rites show in the sequence that you add them.
 | `key` | The name of the rite. The items use it, and the rubric can have a `[rites.<key>]` table for it. |
 | `title`, `text` | The heading and the instructions in the page text. `[rites.<key>]` in the rubric overrides them. |
 | `camera` | `(azimuth, elevation)` for the exploded view. A stored camera overrides it. See [Scrying and cameras](scrying.md). |
+| `shows` | The earlier rites that the picture shows. The default is all of them. See [Control the pictures](#control-the-pictures). |
+| `carries` | A move of the items of an earlier rite in the picture. See [Control the pictures](#control-the-pictures). |
 
-### `talisman(name, solid, rite=None, direction=(0, 0, 1), explode=1.0, tincture=None, phantom=False)`
+### `talisman(name, solid, rite=None, direction=(0, 0, 1), explode=1.0, tincture=None, phantom=False, absent=(), place=None)`
 
 Add a talisman in its bound location.
 
@@ -86,6 +89,7 @@ Add a talisman in its bound location.
 | `explode` | The distance of the move, as a multiple of the explode distance. |
 | `tincture` | The colour. The default comes from `[tinctures]`. |
 | `phantom` | `True` shows the item in the pictures, but it is not in the reagent list. |
+| `absent`, `place` | See [Control the pictures](#control-the-pictures). |
 
 ![The explode argument multiplies the move of one item. The screw stays the same.](assets/figures/explode-multiple.png)
 
@@ -95,7 +99,7 @@ Add a talisman in its bound location.
 
 *The direction argument sets the line along which the item moves out.*
 
-### `reagent(name, at, axis=(0, 0, 1), rite=None, explode=1.0, direction=None, spin=0, solid=None, tincture=None, phantom=False)`
+### `reagent(name, at, axis=(0, 0, 1), rite=None, explode=1.0, direction=None, spin=0, solid=None, tincture=None, phantom=False, absent=(), place=None, line=True)`
 
 Add a reagent (a hardware item).
 
@@ -111,12 +115,38 @@ Add a reagent (a hardware item).
 | `solid` | A Solid for the reagent, built with its seat at the origin and its axis along +z. |
 | `tincture` | The colour. The default comes from the rubric, then from the kind. |
 | `phantom` | `True` shows the item in the pictures, but it is not in the reagent list. |
+| `absent`, `place`, `line` | See [Control the pictures](#control-the-pictures). |
 
 A dash-dot line connects each reagent that moves to its seat.
 
 ### `fastener(fastener, rite=None, explode=1.0, end_rite=None, end_explode=None)`
 
 Add the reagents of a fastener from `partgrimoire.fasteners.install()` or `install_magnet()`: the screw, the washer, and the nut or the insert, or a magnet. The screw and the washer go on in `rite`. The nut or the insert goes on in `end_rite`. An entrapped item goes in during the print, before the rites. See [Fasteners](fasteners.md).
+
+### `wiring(rite, wires, pins, show=None, camera=None, marks=())`
+
+Add a wire table and a picture of the connector to a rite. See [Wires](guide.md#wires).
+
+## Control the pictures
+
+Without these arguments, the picture of a rite shows all the items of the earlier rites in their bound locations. That is correct for most parts. Use the arguments for a part with sub-assemblies or cables:
+
+| Argument | Where | Use it for |
+| --- | --- | --- |
+| `shows=["board"]` | `rite()` | A sub-assembly. The picture shows only the items of these rites, the items of this rite, and the items that are there from the start. An empty list shows no earlier rites. |
+| `carries={"board": (0, 0, 40)}` | `rite()` | A sub-assembly that moves as one piece. The picture moves all the items of the rite `board` by this distance in mm. The key `"start"` moves the items that are there from the start. The value can also be a function that gets a solid and returns the moved solid, for example to turn it. |
+| `absent=["close"]` | `talisman()`, `reagent()` | An item that the picture of a rite must not show. An example is a cable that has a different shape after the rite. |
+| `place=(0, 0, 90)` | `talisman()`, `reagent()` | The move of the item in the unveiling, in mm. The default is automatic. `False` removes the item from the unveiling. |
+| `place=((0, 0, 60), (0, 0, 20))` | `reagent()` | Two moves. The dash-dot line shows only the second move: from the hole to the screw. |
+| `line=False` | `reagent()` | No dash-dot line. `"rites"` removes the line only from the unveiling. |
+
+```python
+r.rite("board", shows=[])                              # a sub-assembly: no items of the earlier rites
+r.rite("close", carries={"board": (0, 0, 40)})         # the board goes into the box as one piece
+r.reagent("Cable", at=(0, 0, 8), solid=flat_cable(), rite="board", absent=["close"], place=False)
+```
+
+These arguments change only the pictures. The bound form, the STEP file, and the bill of materials stay the same.
 
 ## Engines: exact solids and meshes
 
@@ -125,7 +155,7 @@ Add the reagents of a fastener from `partgrimoire.fasteners.install()` or `insta
 - `occt` (the default) makes exact solids. The STEP files are exact STEP files with exact surfaces.
 - `manifold` makes meshes only. It is faster, but the cast writes no STEP files.
 
-On the `occt` engine, some badcad operations give a mesh, for example `hull()`, `warp()`, and `smooth()`. A talisman that is a mesh stops the cast, because a STEP file from triangles is not a exact STEP file. Use `--allow-mesh` to skip the STEP file of that talisman and show a warning.
+On the `occt` engine, some badcad operations give a mesh, for example `hull()`, `warp()`, and `smooth()`. A talisman that is a mesh stops the cast, because a STEP file from triangles is not an exact STEP file. Use `--allow-mesh` to skip the STEP file of that talisman and show a warning.
 
 ## More Python files
 

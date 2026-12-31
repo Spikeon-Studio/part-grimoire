@@ -27,6 +27,7 @@ TITLES = {
     'fasteners': 'Fasteners',
     'shells': 'Shells & Outlines',
     'familiar': 'The Familiar',
+    'guide': 'The Guide',
     'page': 'The Page',
     'glossary': 'Glossary',
     'troubleshooting': 'Troubleshooting',

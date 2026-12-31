@@ -1,6 +1,7 @@
 from collections import Counter
 
 from . import layout as L
+from .figures import pin_text
 
 
 def size(box):
@@ -28,6 +29,9 @@ def text(rubric, aspect, ritual, reagents, files, seal, slice_info=None):
         out += [c['description'], '']
     if 'sigil' in files:
         out += [f'![{rubric.title}]({files["sigil"]})', '']
+
+    if 'guide' in files:
+        out += [f'Get the [assembly guide]({files["guide"]}) to print.', '']
 
     out += ['## Specifications', '',
             '| Property | Value |', '| --- | --- |',
@@ -76,14 +80,25 @@ def text(rubric, aspect, ritual, reagents, files, seal, slice_info=None):
             out += [f'### Step {n}: {heading}', '']
             if rite.key in files['rites']:
                 out += [f'![Step {n}]({files["rites"][rite.key]})', '']
+            for word, texts in (('Warning', words.warnings if words else ()), ('Caution', words.cautions if words else ())):
+                for t in texts:
+                    out += [f'> **{word}.** {t}', '']
             body = words.text if words and words.text else rite.text
             if body:
                 out += [body.strip(), '']
+            if rite.key in ritual.wirings:
+                if rite.key in files.get('wiring', {}):
+                    out += [f'![The pins and the wires of step {n}]({files["wiring"][rite.key]})', '']
+                out += [f'| Wire | Color | {ritual.wirings[rite.key].column} | Signal |', '| --- | --- | --- | --- |']
+                out += [f'| {name} | {color} | {pin_text(pin)} | {signal} |'
+                        for name, color, pin, signal, _ in ritual.wirings[rite.key].rows()] + ['']
             needed = Counter(i.name for i in ritual.items if i.rite == rite.key and i.in_reagent_list)
             if needed:
                 out += ['You need:', ''] + [f'- {qty} × {name}' for name, qty in sorted(needed.items())] + ['']
-        if 'unveiling' in files:
-            out += ['### Exploded view', '', f'![Exploded view]({files["unveiling"]})', '']
+        if 'unveiling' in files or 'numbered' in files:
+            out += ['### Exploded view', '', f'![Exploded view]({files.get("numbered") or files["unveiling"]})', '']
+            if 'numbered' in files:
+                out += ['The numbers are in the bill of materials.', '']
 
     out += ['## Contents of this page', '', '| File | Contents |', '| --- | --- |']
     for path, what in files['list']:

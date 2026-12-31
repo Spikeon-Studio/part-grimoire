@@ -10,7 +10,7 @@ VISIONS = 'visions.toml'
 DEFAULT_CAMERA = (-50.0, 30.0)
 DEFAULT_TINCTURE = '#8f9296'
 OUTPUTS = ('stl', 'step', 'glyphs', 'bound', 'sigil', 'illuminations', 'rites', 'unveiling', 'manifestation',
-           'reagents', 'text', 'spell')
+           'reagents', 'text', 'guide', 'spell')
 AUTO = ('off', 'fit', 'jev')
 RENDERERS = ('auto', 'gl', 'soft')
 
@@ -89,6 +89,26 @@ SCHEMA = {
                        'list to skip it. ' + ', '.join(f'`{o}`' for o in OUTPUTS) + '.', OUTPUTS),
         'folder': Key('str', 'pages', 'The folder for the pages, relative to the chapter. The `--out` option '
                       'overrides it.'),
+        'numbers': Key('bool', False, 'Also make the exploded view with a number at each part. The bill of materials '
+                       'shows the same numbers. If the cast makes the guide, it always does this.'),
+    },
+    'guide': {
+        'enabled': Key('bool', True, 'Make the guide. If the rubric has no `[guide]` table, the cast makes no guide.'),
+        'subtitle': Key('str', '', 'One or two sentences below the title on the cover. The default is the '
+                        '`description` of the chapter.'),
+        'cover': Key('str', '', 'The name of the figure on the cover, from `figures()` of the incantation. The '
+                     'default is the picture of the assembled part.'),
+        'paper': Key('choice', 'letter', 'The paper of the PDF file.', ('letter', 'a4')),
+        'facts': Key('pairs', [], 'The table on the cover: `[["Tilt", "0 to 30 degrees"], ...]`.'),
+        'tools': Key('list[str]', [], 'The tools that the reader must have.'),
+        'material': Key('pairs', [], 'Other material that is not in the bill of materials: '
+                        '`[["Foam tape", "1 mm thick, 500 mm long"], ...]`.'),
+        'checks': Key('triples', [], 'The dimensions that the reader must measure before the print: '
+                      '`[["Thread of the button", "16.0 or less", "Change BUTTON_HOLE"], ...]`. The columns are the '
+                      'dimension, the correct value, and the action for a different value.'),
+        'checks_text': Key('str', '', 'The text above the table of the dimensions to measure (Markdown).'),
+        'notes': Key('str', '', 'More text at the end of the page "Before you start" (Markdown).'),
+        'pages': Key('guide_pages', [], 'More pages. See `[[guide.pages]]` below.'),
     },
     'glyphs': {
         'bed_lift': Key('float', 0.05, 'The height in mm above the bottom of a talisman of the cut for the `BED` '
@@ -115,6 +135,11 @@ SCHEMA = {
         'timeout': Key('int', 900, 'The maximum time in seconds for one call of the familiar.'),
         'settings': Key('table', {}, 'Process settings that replace the values of the process profile, with the '
                         'names that the slicer uses, for example `sparse_infill_density = "15%"`.'),
+        'plates': Key('plates', [], 'The position of each talisman, with one `[[manifestation.plates]]` table for '
+                      'each plate: `lid = [128, 90]` is the center of the talisman on the plate in mm, and '
+                      '`lid = [128, 90, 45]` also turns it by 45 degrees. Then the familiar does not arrange or '
+                      'orient the talismans.'),
+        'gap': Key('float', 1.0, 'The smallest gap in mm between two talismans on a plate of `plates`.'),
     },
 }
 
@@ -132,11 +157,22 @@ REAGENT_KEYS = {
     'url': Key('str', '', 'A link to buy the item. The reagent list links it.'),
     'notes': Key('str', '', 'A note for the reagent list.'),
     'tincture': Key('color', None, 'The colour of the reagent in the pictures.'),
+    'label': Key('str', '', 'The name of the item in the parts list of the guide. The default is the name of the '
+                 'item.'),
+    'same_as': Key('str', '', 'The name of an item that is the same. The two items get one number and one line in '
+                   'the parts list of the guide.'),
+    'fastener': Key('bool', None, 'A fastener gets a letter in the numbered exploded view, and other items get a '
+                    'number. The default comes from `kind`: screws, nuts, washers, and inserts are fasteners.'),
+    'row': Key('choice', None, 'The row of the number in the numbered exploded view: above or below. In a tall '
+               'picture, `top` is the left side and `bottom` is the right side. The default is automatic.',
+               ('top', 'bottom')),
 }
 
 RITE_KEYS = {
     'title': Key('str', '', 'The heading of the rite in the page text.'),
     'text': Key('str', '', 'The instructions of the rite, below its exploded view.'),
+    'warnings': Key('list[str]', [], 'Warnings above the instructions: a danger for the reader or for the parts.'),
+    'cautions': Key('list[str]', [], 'Cautions above the instructions: an error that is easy to make.'),
     **VIEW_KEYS,
     'explode': Key('float', None, 'The explode distance of this rite in mm.'),
     'after': Key('str', None, 'Makes this rite a free rite of the rubric, after the rite with this key (`"start"`: '
@@ -155,7 +191,21 @@ SCRYING_VIEWS = {
     'talismans': ('One table for each talisman name: the camera of its illumination.', VIEW_KEYS),
 }
 
+GUIDE_PAGE_KEYS = {
+    'title': Key('str', None, 'The heading of the page. **Required.**'),
+    'place': Key('choice', 'end', '`start` puts the page before the steps, and `end` puts it after the steps.',
+                 ('start', 'end')),
+    'blocks': Key('guide_blocks', [], 'The contents: one `[[guide.pages.blocks]]` table for each block.'),
+}
+
+GUIDE_BLOCK_KEYS = {
+    'figure': Key('str', '', 'The name of a figure from `figures()` of the incantation.'),
+    'text': Key('str', '', 'The text (Markdown): paragraphs, `###` headings, lists, tables, and `**bold**` text.'),
+    'beside': Key('bool', False, 'Put the figure on the left side of the text, not above it.'),
+}
+
 PRICE_KEYS = ('price', 'pack', 'url', 'notes')
+PART_KEYS = ('label', 'same_as', 'fastener', 'row')
 
 
 @dataclass(frozen=True)
@@ -168,6 +218,15 @@ class Price:
     @property
     def unit(self):
         return self.price / self.pack
+
+
+@dataclass(frozen=True)
+class PartWords:
+    """How the guide shows an item of the bill of materials."""
+    label: str = ''
+    same_as: str = ''
+    fastener: bool | None = None
+    row: str | None = None
 
 
 @dataclass(frozen=True)
@@ -199,6 +258,8 @@ class RiteText:
     text: str = ''
     after: str | None = None
     hide: tuple = ()
+    warnings: tuple = ()
+    cautions: tuple = ()
 
 
 @dataclass
@@ -219,6 +280,8 @@ class Rubric:
     page: dict = field(default_factory=dict)
     glyphs: dict = field(default_factory=dict)
     manifestation: dict = field(default_factory=dict)
+    guide: dict | None = None
+    part_words: dict = field(default_factory=dict)
 
     @property
     def folder(self):
@@ -255,7 +318,14 @@ class Rubric:
     def wants(self, output):
         if output == 'manifestation' and not self.manifestation['enabled']:
             return False
+        if output == 'guide' and not (self.guide and self.guide['enabled']):
+            return False
         return output in self.page['outputs']
+
+    @property
+    def numbered(self):
+        """True if the parts get numbers: in the numbered exploded view and in the bill of materials."""
+        return self.page['numbers'] or self.wants('guide')
 
     def default_view(self):
         s = self.scrying
@@ -309,7 +379,7 @@ def parse(raw, file):
 
     tinctures = {k: _convert('color', v, file, f'[tinctures] {k}') for k, v in _table(raw, 'tinctures', file).items()}
 
-    prices, kinds, reagent_tinctures = {}, {}, {}
+    prices, kinds, reagent_tinctures, part_words = {}, {}, {}, {}
     for name, row in _table(raw, 'reagents', file).items():
         where = f'[reagents."{name}"]'
         if not isinstance(row, dict):
@@ -324,7 +394,11 @@ def parse(raw, file):
                                  str(row.get('url', '')), str(row.get('notes', '')))
         if 'tincture' in row:
             reagent_tinctures[name] = _convert('color', row['tincture'], file, f'{where} tincture')
-        spec = {k: v for k, v in row.items() if k not in PRICE_KEYS and k != 'tincture'}
+        words = {k: _convert(REAGENT_KEYS[k].kind, row[k], file, f'{where} {k}', REAGENT_KEYS[k].choices)
+                 for k in PART_KEYS if k in row}
+        if words:
+            part_words[name] = PartWords(**words)
+        spec = {k: v for k, v in row.items() if k not in PRICE_KEYS + PART_KEYS and k != 'tincture'}
         if spec:
             if 'kind' not in spec:
                 raise RubricError(f'{file}: {where} has dimensions ({", ".join(spec)}) but no "kind"')
@@ -335,7 +409,8 @@ def parse(raw, file):
         if not isinstance(row, dict):
             raise RubricError(f'{file}: [rites.{key}] must be a table')
         values = _fields(row, RITE_KEYS, file, f'[rites.{key}]')
-        rites[key] = RiteText(values['title'], values['text'], values['after'], tuple(values['hide'] or ()))
+        rites[key] = RiteText(values['title'], values['text'], values['after'], tuple(values['hide'] or ()),
+                              tuple(values['warnings']), tuple(values['cautions']))
         views[('rite', key)] = _view(values)
 
     scrying_raw = dict(_table(raw, 'scrying', file))
@@ -367,6 +442,8 @@ def parse(raw, file):
         page=_fields(_table(raw, 'page', file), SCHEMA['page'], file, '[page]'),
         glyphs=_fields(_table(raw, 'glyphs', file), SCHEMA['glyphs'], file, '[glyphs]'),
         manifestation=_fields(_table(raw, 'manifestation', file), SCHEMA['manifestation'], file, '[manifestation]'),
+        guide=_fields(_table(raw, 'guide', file), SCHEMA['guide'], file, '[guide]') if 'guide' in raw else None,
+        part_words=part_words,
     )
 
 
@@ -463,6 +540,33 @@ def _convert(kind, value, file, where, choices=()):
             if not isinstance(value, dict):
                 raise TypeError
             return dict(value)
+        if kind in ('pairs', 'triples'):
+            n = 2 if kind == 'pairs' else 3
+            if not isinstance(value, list) or not all(isinstance(r, list) and len(r) == n and
+                                                      all(isinstance(v, str) for v in r) for r in value):
+                raise TypeError
+            return [tuple(r) for r in value]
+        if kind == 'plates':
+            if not isinstance(value, list) or not all(isinstance(p, dict) and p for p in value):
+                raise TypeError
+            plates, seen = [], set()
+            for k, plate in enumerate(value, start=1):
+                plates.append({})
+                for name, spot in plate.items():
+                    if not isinstance(spot, list) or len(spot) not in (2, 3):
+                        raise RubricError(f'{file}: {where} {k} "{name}" must be [x, y] or [x, y, turn], not {spot!r}')
+                    if name in seen:
+                        raise RubricError(f'{file}: {where} has "{name}" two times')
+                    seen.add(name)
+                    plates[-1][name] = tuple(_convert('float', v, file, f'{where} {k} "{name}"')
+                                             for v in [*spot, 0.0][:3])
+            return plates
+        if kind in ('guide_pages', 'guide_blocks'):
+            if not isinstance(value, list) or not all(isinstance(r, dict) for r in value):
+                raise TypeError
+            if kind == 'guide_pages':
+                return [_fields(r, GUIDE_PAGE_KEYS, file, '[[guide.pages]]', required=('title',)) for r in value]
+            return [_fields(r, GUIDE_BLOCK_KEYS, file, '[[guide.pages.blocks]]') for r in value]
         if kind == 'factors':
             if not isinstance(value, dict):
                 raise TypeError
@@ -482,6 +586,9 @@ _KIND_TEXT = {
     'bool': 'true or false', 'color': 'a colour "#rrggbb"', 'camera': '[azimuth, elevation]',
     'vec3': '[x, y, z]', 'list[float]': 'a list of numbers', 'list[str]': 'a list of strings', 'choice': 'one of the permitted values',
     'list[choice]': 'a list', 'table': 'a table', 'factors': 'a table of item name = number',
+    'pairs': 'a list of rows with 2 strings', 'triples': 'a list of rows with 3 strings',
+    'plates': 'a list of tables of talisman name = position', 'guide_pages': 'a list of tables',
+    'guide_blocks': 'a list of tables',
 }
 
 

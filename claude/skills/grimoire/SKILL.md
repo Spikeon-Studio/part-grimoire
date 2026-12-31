@@ -77,6 +77,7 @@ A page is in `<chapter>/pages/<name>[--<aspect>]/`. [references/page.md](referen
 | `images/parts/<name>.png` | The picture of each talisman. |
 | `parts/<name>.stl`, `.step` | The files of each talisman. |
 | `print/<name>.gcode.3mf` | The sliced print file from Bambu Studio. |
+| `guide/assembly-guide.pdf` | The assembly guide, only if the rubric has a `[guide]` table. If there is no browser, there is only the `.html` file. |
 
 After a cast, read `build.json`. Tell the user each item in `warnings`. Give the print time and the filament weight from `slice`, and the total from `bom.json`.
 
@@ -105,6 +106,7 @@ Rules:
 - For screws, nuts, washers, and inserts, use `install()` from `partgrimoire.fasteners`. It makes the holes and the reagents. [references/fasteners.md](references/fasteners.md) gives the arguments.
 - On the `occt` engine, `hull()`, `warp()`, and `smooth()` give a mesh. A mesh stops the cast unless you use `--allow-mesh`.
 - The incantation can import other `.py` files from the chapter folder.
+- For assembly instructions, a PDF guide, a wire table, or a labelled picture, use the `[guide]` table, `wiring()`, and `figures()`. Do not write a different document. [references/guide.md](references/guide.md) shows how.
 
 ## When a command fails
 

@@ -14,6 +14,12 @@ def manifold_engine():
     set_engine('manifold')
 
 
+@pytest.fixture(autouse=True)
+def no_browser(monkeypatch):
+    """A test must not start a browser for the PDF file of a guide."""
+    monkeypatch.setenv('PART_GRIMOIRE_BROWSER', 'none')
+
+
 @pytest.fixture
 def few_cameras(monkeypatch):
     from partgrimoire import visions
