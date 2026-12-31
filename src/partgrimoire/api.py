@@ -163,6 +163,11 @@ def augur():
     except Exception as e:  # noqa: BLE001
         row(False, 'headless OpenGL (EGL)', f'{str(e).splitlines()[0]} — scrying uses the slow CPU renderer', False)
 
+    from .guide import find_browser
+    browser = find_browser()
+    row(browser is not None, 'a browser (the PDF file of the guide)', browser if browser else
+        'not found: install Chrome or Chromium, or set PART_GRIMOIRE_BROWSER', False)
+
     glass = glass_path()
     row(glass is not None, 'the scrying glass (part-grimoire gaze)', str(glass) if glass else
         'not built: run ./install.sh, or cargo install --path glass --root ~/.local', False)

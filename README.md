@@ -62,6 +62,7 @@ You write a **chapter**: a **rubric** (`rubric.toml`) and an **incantation** (a 
 - an exploded view of each **rite** (assembly step), and **the unveiling** (an exploded view of all the rites)
 - the **manifestation**: a print project and a sliced plate from Bambu Studio or Anycubic Slicer Next (for Makeronline), with the print time and the filament weight
 - the **reagents** (the bill of materials) as CSV, JSON, and Markdown
+- the **guide**, if the rubric has a `[guide]` table: an assembly guide (PDF) with part numbers, warnings, wire tables, and figures
 - the **colophon** (the build record)
 
 If you change the part, cast it again. The pictures, the instructions, the costs, and the print time change with it.
@@ -245,6 +246,7 @@ Each `[rites.*]` table becomes one illustrated section of the page text. Each `[
 | --- | --- |
 | [`examples/cable-clip`](https://github.com/Spikeon-Studio/part-grimoire/tree/main/examples/cable-clip) | Two talismans, a screw, a magnet, and three aspects. It has a sample page and the terminal output. |
 | [`examples/demo`](https://github.com/Spikeon-Studio/part-grimoire/tree/main/examples/demo) | The smallest useful chapter: a base, a cap, and four screws. It has a sample page and the terminal output. |
+| [`examples/sensor-box`](https://github.com/Spikeon-Studio/part-grimoire/tree/main/examples/sensor-box) | A box for a sensor board, with an assembly guide (PDF): part numbers, wires, a figure, and the position of each piece on the plate. |
 
 ## Cameras
 
@@ -306,6 +308,7 @@ The plugin is in [`claude/`](https://github.com/Spikeon-Studio/part-grimoire/tre
 | [Fasteners](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/fasteners.md) | Screws, nuts, washers, and inserts, and the holes that install them |
 | [Interfaces](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/interfaces.md) | Connection shapes from STEP remix files, for example the Multiboard rails, and plugins for your own |
 | [The familiar](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/familiar.md) | Bambu Studio and Anycubic Slicer Next: backends, profiles, and print settings |
+| [The guide](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/guide.md) | The assembly guide as a PDF file: part numbers, warnings, wires, figures, and more pages |
 | [The page](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/page.md) | The outputs, the glyphs, the colophon, and the seal |
 | [Rubric reference](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/rubric.md) | Each table and key, with its type and default |
 | [Command reference](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/cli.md) | All commands and options |

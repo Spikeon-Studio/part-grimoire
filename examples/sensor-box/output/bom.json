@@ -1,0 +1,85 @@
+{
+  "lines": [
+    {
+      "name": "base",
+      "kind": "printed",
+      "qty": 1,
+      "used_in": [
+        "start"
+      ],
+      "unit_price": 0.5585751405923145,
+      "pack": 1,
+      "url": "",
+      "grams": 27.928757029615724,
+      "number": "1",
+      "cost": 0.5585751405923145,
+      "packs": 1
+    },
+    {
+      "name": "lid",
+      "kind": "printed",
+      "qty": 1,
+      "used_in": [
+        "lid"
+      ],
+      "unit_price": 0.2264500292559828,
+      "pack": 1,
+      "url": "",
+      "grams": 11.32250146279914,
+      "number": "3",
+      "cost": 0.2264500292559828,
+      "packs": 1
+    },
+    {
+      "name": "M2x6 screw",
+      "kind": "hardware",
+      "qty": 2,
+      "used_in": [
+        "board"
+      ],
+      "unit_price": null,
+      "pack": 1,
+      "url": "",
+      "grams": null,
+      "number": "A",
+      "cost": null,
+      "packs": 2
+    },
+    {
+      "name": "M3x10 screw",
+      "kind": "hardware",
+      "qty": 4,
+      "used_in": [
+        "lid"
+      ],
+      "unit_price": 0.0699,
+      "pack": 100,
+      "url": "",
+      "grams": null,
+      "number": "B",
+      "cost": 0.2796,
+      "packs": 1
+    },
+    {
+      "name": "Sensor board",
+      "kind": "hardware",
+      "qty": 1,
+      "used_in": [
+        "board"
+      ],
+      "unit_price": null,
+      "pack": 1,
+      "url": "",
+      "grams": null,
+      "number": "2",
+      "cost": null,
+      "packs": 1
+    }
+  ],
+  "total": 1.06,
+  "printed_grams": 39.3,
+  "unpriced": [
+    "M2x6 screw",
+    "Sensor board"
+  ]
+}

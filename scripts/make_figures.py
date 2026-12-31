@@ -978,6 +978,39 @@ def overview():
     save(sheet, 'overview')
 
 
+SENSOR = WORK / 'sensor-box'
+
+
+def sensor_cast():
+    """The page of the sensor-box example."""
+    if not SENSOR.is_dir():
+        shutil.copytree(ROOT / 'examples' / 'sensor-box', SENSOR, ignore=shutil.ignore_patterns('output', 'pages'))
+        run('cast', 'sensor-box')
+    return SENSOR / 'pages' / 'sensor-box'
+
+
+@figure
+def guide_pages():
+    pdf = sensor_cast() / 'guide' / 'assembly-guide.pdf'
+    subprocess.run(['pdftoppm', '-r', '110', '-png', str(pdf), str(WORK / 'guide')], check=True)
+    pages = sorted(WORK.glob('guide-*.png'))
+    names = ['the cover', 'all the parts', 'before you start', 'the steps']
+    panels('guide-pages', [(Image.open(p), n) for p, n in zip(pages, names)], cols=2, cell_h=420, frame=True)
+
+
+@figure
+def guide_pictures():
+    images = sensor_cast() / 'images'
+    for name, file, height in (('guide-numbers', 'exploded-numbered.png', 700), ('guide-figure', 'figures/box.png', 520),
+                               ('guide-wiring', 'wiring/02-wires.png', 560)):
+        img = Image.open(images / file).convert('RGBA')
+        img = img.crop(img.getchannel('A').getbbox())
+        img.thumbnail((WIDTH - 60, height), Image.LANCZOS)
+        sheet = Image.new('RGB', (WIDTH, img.height + 40), CARD)
+        sheet.paste(img, ((WIDTH - img.width) // 2, 20), img)
+        save(sheet, name)
+
+
 def main(names):
     unknown = [n for n in names if n not in FIGURES]
     if unknown:

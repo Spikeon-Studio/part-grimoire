@@ -87,6 +87,10 @@ price = 0.35
 
 A reagent with no price has no cost. The page text, `scry`, and the cast log name each reagent that has no price.
 
+## Numbers
+
+If the chapter makes a [guide](guide.md), or if `[page] numbers` is `true`, each line has a number. The numbered exploded view and the steps of the guide use the same numbers. A fastener has a letter. See [The numbers of the parts](guide.md#the-numbers-of-the-parts).
+
 ## Phantoms
 
 A phantom is an item that shows in the pictures but is not a part of the product. An example is a rail that the part attaches to. Give `phantom=True` to `talisman()` or `reagent()`. A phantom is not in the reagent list.

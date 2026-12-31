@@ -4,16 +4,21 @@ import json
 import re
 import shutil
 import sys
+import tempfile
 import time
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 from badcad import cube
 
-from . import __version__, exports, familiar, fasteners, glyphs, page, reagents, scrying, visions
+from . import (__version__, beds, drawing, exports, familiar, fasteners, glyphs, guide, page, reagents, scrying,
+               visions)
 from . import layout as L
 from . import rubric as rubric_mod
+from .figures import Figure, FigureError
 from .ritual import Ritual, Scene, SceneObject, default
 from .rubric import ViewSpec
 
@@ -99,6 +104,15 @@ def make_ritual(mod, rubric, talismans, aspect):
     return r.resolve(rubric.reagent_kinds)
 
 
+def make_figures(mod, rubric, talismans, aspect):
+    """The figures of the incantation for the guide: a dict of name → Figure."""
+    made = mod.figures(talismans, **aspect) if callable(getattr(mod, 'figures', None)) else {}
+    if not isinstance(made, dict) or not all(isinstance(f, Figure) for f in made.values()):
+        raise CastError(f'{rubric.incantation}: figures() must return a dict of name → partgrimoire.figures.Figure')
+    guide.check_figures(rubric, made)
+    return {name: made[name] for name in guide.used_figures(rubric)}
+
+
 def explode_distance(rubric, ritual):
     if rubric.scrying['explode'] is not None:
         return rubric.scrying['explode']
@@ -159,12 +173,58 @@ class Seer:
     def render(self, scene, path, view):
         return scrying.render(scene, path, view, self.renderer, self.style)
 
+    def draw(self, scene, view):
+        """Render a scene for labels and marks."""
+        with tempfile.TemporaryDirectory(prefix='part-grimoire-draw-') as d:
+            style = replace(self.style, background='transparent')
+            scrying.render(scene, Path(d) / 'scene.png', view, self.renderer, style)
+            with Image.open(Path(d) / 'scene.png') as im:
+                return drawing.Drawing(im.convert('RGBA'))
+
 
 def _key_text(key):
     kind, name = key
     return kind if name is None else f'{kind}:{name}'
 
 
+def draw_numbers(seer, scene, spec, badges, path):
+    """The exploded view with a number at each part. Return the names of the parts that it does not show."""
+    view = seer.view([scene], spec, max(seer.rubric.scrying['size'], NUMBERED_SIZE))
+    picture = seer.draw(scene, view)
+    ids, _ = scrying.object_ids(scene, view, seer.renderer)
+    lost = drawing.number_parts(picture, ids, [o.label for o in scene.objects], badges)
+    picture.save(path)
+    return [badge.names[0] for badge in lost]
+
+
+def draw_wiring(seer, ritual, key, hidden, path):
+    wiring = ritual.wirings[key]
+    scene = ritual.wiring_scene(key, hidden)
+    spec = ViewSpec(camera=wiring.camera or WIRING_CAMERA, zoom=1.0)
+    view = seer.view([scene], spec, FIGURE_SIZE)
+    picture = seer.draw(scene, view)
+    drawing.draw_pins(picture, view, wiring)
+    for mark in wiring.marks:
+        drawing.add_mark(picture, view, mark, 0.03 * view.width)
+    picture.save(path)
+
+
+def draw_figure(seer, name, figure, path):
+    objects = [SceneObject(label, solid, color) for label, solid, color in figure.objects if not solid.is_empty()]
+    if not objects:
+        raise FigureError(f'the figure {name!r} has no objects')
+    scene = Scene(name, '', None, objects, [], list(range(len(objects))))
+    view = scrying.View(scrying.scene_points([scene]), figure.camera, figure.size, figure.margin, False, figure.zoom,
+                        figure.center)
+    picture = seer.draw(scene, view)
+    for mark in figure.marks:
+        drawing.add_mark(picture, view, mark, figure.text_size)
+    picture.save(path)
+
+
+NUMBERED_SIZE = 2400            # the long side of the numbered exploded view: it fills a page of the guide
+FIGURE_SIZE = 1500
+WIRING_CAMERA = (0.0, 90.0)     # from above
 PRINTING_CAMERA = (-35.0, 50.0)
 
 
@@ -237,15 +297,18 @@ STAGES = (('talismans', None), ('ritual', None), ('stl', 'STL and STEP of each t
           ('glyphs', 'glyphs (DXF outlines)'), ('bound', 'the bound form'),
           ('sigil', 'sigil and illuminations'), ('rites', 'rites (exploded views)'),
           ('manifestation', 'manifestation with the familiar'), ('reagents', 'reagents (BOM)'),
-          ('text', 'page text and colophon'), ('spell', 'the spell (zip of the page)'))
+          ('guide', 'the guide'), ('text', 'page text and colophon'), ('spell', 'the spell (zip of the page)'))
 
 
 def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, auto, log):
     wants = {name: rubric.wants(name) for name in rubric_mod.OUTPUTS}
     wants['manifestation'] = wants['manifestation'] and manifest
     wants['stl'] = wants['stl'] or wants['step'] or wants['manifestation']
-    wants['sigil'] = wants['sigil'] or wants['illuminations']
-    wants['rites'] = wants['rites'] or wants['unveiling']
+    thumbnail = wants['sigil'] or (wants['guide'] and not rubric.guide['cover'])     # the guide has it on the cover
+    steps = wants['rites'] or wants['guide']
+    wants['sigil'] = thumbnail or wants['illuminations']
+    numbered = rubric.numbered and (wants['unveiling'] or wants['guide'])
+    wants['rites'] = steps or wants['unveiling'] or numbered
     stages = [s for s in STAGES if s[1] is None or wants.get(s[0])]
     p = Progress(len(stages), log)
     tmp = dest.with_name(f'.{dest.name}.partial')
@@ -282,6 +345,8 @@ def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, au
                  for label in lost]
     p.done(f'{len(ritual.items)} items, {len(ritual.rites)} rites'
            + (f', {sum(len(v) for v in pauses.values())} entrapped' if pauses else ''))
+    needed = reagents.gather(ritual, rubric)
+    figures = make_figures(mod, rubric, talismans, aspect) if wants['guide'] else {}
 
     for name, solid in talismans.items():
         files['talismans'][name] = {'size': page.size(solid.bounding_box())}
@@ -326,7 +391,7 @@ def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, au
     sigil_size = rubric.scrying['sigil_size']
     if wants['sigil']:
         p.stage('sigil and illuminations')
-        if rubric.wants('sigil'):
+        if thumbnail:
             sigil = tmp / L.THUMBNAIL
             sigil.parent.mkdir(parents=True, exist_ok=True)
             used.add(seer.render(bound, sigil, seer.view([bound], seer.spec(bound, ('sigil', None)), sigil_size, True)))
@@ -351,21 +416,36 @@ def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, au
             spec = specs[s.key]
             groups.setdefault((spec.camera, spec.zoom, spec.center), []).append(s)
         frames = {k: seer.view(group, specs[group[0].key], size) for k, group in groups.items()}
-        if rubric.wants('rites'):
+        if steps:
             for n, s in enumerate(scenes, start=1):
                 spec = specs[s.key]
                 png = folder(L.STEP_IMAGES) / f'{n:02d}-{slug(s.key)}.png'
                 seer.render(s, png, frames[(spec.camera, spec.zoom, spec.center)])
                 files['rites'][s.key] = str(png.relative_to(tmp))
                 note(png, f'exploded view of step {n}')
-        if scenes and rubric.wants('unveiling'):
+        if scenes and (rubric.wants('unveiling') or numbered):
             unveiling = ritual.unveiling(unveiling_explode(rubric, ritual), rite_factors(rubric))
-            png = tmp / L.EXPLODED
-            png.parent.mkdir(parents=True, exist_ok=True)
             spec = seer.spec(unveiling, ('unveiling', None))
-            seer.render(unveiling, png, seer.view([unveiling], spec, size))
-            files['unveiling'] = L.EXPLODED
-            note(png, 'exploded view of all the steps')
+            folder(L.IMAGES)
+            if rubric.wants('unveiling'):
+                seer.render(unveiling, tmp / L.EXPLODED, seer.view([unveiling], spec, size))
+                files['unveiling'] = L.EXPLODED
+                note(tmp / L.EXPLODED, 'exploded view of all the steps')
+            if numbered:
+                badges = [part.badge() for part in guide.parts(needed, ritual, rubric)]
+                lost = draw_numbers(seer, unveiling, spec, badges, tmp / L.NUMBERED)
+                files['numbered'] = L.NUMBERED
+                note(tmp / L.NUMBERED, 'exploded view with the number of each part')
+                if lost:
+                    warnings.append(f'the numbered exploded view does not show {", ".join(lost)}, because other parts '
+                                    'are in front; change the camera, or set `place` in the incantation')
+        if steps:
+            for key in ritual.wirings:
+                n = 1 + next(k for k, r in enumerate(ritual.rites) if r.key == key)
+                png = folder(L.WIRING_IMAGES) / f'{n:02d}-{slug(key)}.png'
+                draw_wiring(seer, ritual, key, rite_hidden(rubric), png)
+                files.setdefault('wiring', {})[key] = str(png.relative_to(tmp))
+                note(png, f'the pins and the wires of step {n}')
         p.done(f'{len(scenes)} rites')
 
     slice_info, layer = None, None
@@ -373,7 +453,11 @@ def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, au
         m = dict(rubric.manifestation)
         helper = familiar.Familiar(timeout=m['timeout'], slicer=m['familiar'])
         p.stage(f'manifestation with the familiar ({helper.label})')
-        if pauses and m['orient']:
+        if m['plates']:
+            beds.check(m['plates'], talismans, beds.bed_of(helper.profiles(), m['printer']), m['gap'])
+            m['plates'] = [{Path(files['talismans'][name]['stl']).name: spot for name, spot in plate.items()}
+                           for plate in m['plates']]
+        if pauses and m['orient'] and not m['plates']:
             m['orient'] = False
             warnings.append('the slicer did not turn the printed parts to a print orientation, because the pauses for '
                             'the entrapped items need the orientation of the model')
@@ -384,6 +468,13 @@ def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, au
         gcode = folder(L.PRINT) / f'{slug(rubric.name)}.gcode.3mf' if m['slice'] else None
         slice_info = familiar.manifest(helper, stls, project, gcode, m, stops)
         note(project, f'{helper.label} project for {m["printer"]}')
+        files['print'], files['slicer'] = str(project.relative_to(tmp)), helper.label
+        for key, value in ((slice_info or {}).pop('ignored', None) or {}).items():
+            warnings.append(f'the print file does not have {key} = {m["settings"][key]!r} from [manifestation.settings]'
+                            f' (its value is {value!r}); `part-grimoire lore` and the slicer show the correct names')
+        assembly = tmp / L.ASSEMBLY / f'{slug(rubric.name)}.3mf'
+        if m['settings'] and assembly.is_file():
+            beds.copy_settings(project, assembly)
         if gcode:
             note(gcode, 'sliced plate (G-code 3MF), ready to print')
         done = [helper.backend]
@@ -411,7 +502,6 @@ def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, au
                 step['png'] = str(png.relative_to(tmp))
             p_files.append({k: v for k, v in step.items() if k != 'parts'})
 
-    needed = reagents.gather(ritual, rubric)
     if wants['reagents']:
         p.stage('reagents (BOM)')
         needed.write_csv(tmp / L.BOM_CSV)
@@ -421,6 +511,30 @@ def cast_page(rubric, mod, aspect, dest, key, renderer, allow_mesh, manifest, au
                            (L.BOM_MD, 'bill of materials as Markdown')):
             note(tmp / name, what)
         p.done(f'${needed.total:.2f}' + (f', no price: {", ".join(needed.unpriced)}' if needed.unpriced else ''))
+
+    if wants['guide']:
+        p.stage('the guide')
+        made = {}
+        for name, figure in figures.items():
+            png = folder(L.FIGURES) / f'{slug(name)}.png'
+            draw_figure(seer, name, figure, png)
+            made[name] = figure, png
+            note(png, f'figure of the guide: {name}')
+        notes = familiar.print_text(helper.profiles(), m) if 'print' in files else ''
+        source, target = folder(L.GUIDE) / Path(L.GUIDE_HTML).name, tmp / L.GUIDE_PDF
+        source.write_text(guide.Guide(rubric, aspect, ritual, needed, files, slice_info, tmp, made, notes).html(),
+                          encoding='utf-8')
+        files['guide'] = L.GUIDE_HTML
+        browser = guide.find_browser()
+        problem = guide.to_pdf(source, target, browser) if browser else \
+            'there is no Chrome or Chromium; install one, or set PART_GRIMOIRE_BROWSER to its path'
+        if problem:
+            warnings.append(f'the cast did not make {L.GUIDE_PDF}: {problem}. You can print {L.GUIDE_HTML} from a browser')
+        else:
+            files['guide'] = L.GUIDE_PDF
+            note(target, 'the assembly guide, ready to print')
+        note(source, 'the assembly guide for a browser, in one file')
+        p.done('HTML' if problem else 'HTML and PDF')
 
     if wants['text']:
         p.stage('page text and colophon')

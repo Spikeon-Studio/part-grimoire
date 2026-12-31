@@ -38,6 +38,7 @@ part-grimoire names its parts with grimoire terms. This table gives the plain me
 | Inscribe | To write in a book | `part-grimoire inscribe`: make a new chapter |
 | Cast | To do the spell | `part-grimoire cast`: make the pages |
 | Page | A leaf of the grimoire | The output folder of one aspect |
+| Guide | A person who shows the way | The assembly guide: a PDF file for the person who builds the part |
 | Spell | The finished work | The zip file of a page |
 | Seal | The wax seal on a document | The digest of the inputs |
 | Colophon | The record at the end of a book: who made it, and how | `build.json` |

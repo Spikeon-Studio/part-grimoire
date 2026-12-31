@@ -1,4 +1,5 @@
 import io
+import itertools
 import json
 import math
 import os
@@ -13,7 +14,9 @@ import tomllib
 import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from xml.sax.saxutils import quoteattr
+from xml.sax.saxutils import quoteattr, unescape
+
+from . import beds
 
 DOCKER_IMAGE = 'ghcr.io/spikeon/bambu-studio-mcp:latest'
 DOCKER_PROFILES = '/opt/bambu/squashfs-root/resources/profiles'
@@ -378,7 +381,8 @@ def check_walls(path, label, process):
 
 def manifest(familiar, stls, out_3mf, out_gcode, cfg, pauses=None):
     """Make the print project, and slice it if out_gcode is given. `pauses` maps the file name of an STL to a list of
-    (height, label): the print stops before the first layer above each height, so that you can put in an item."""
+    (height, label): the print stops before the first layer above each height, so that you can put in an item.
+    `cfg["plates"]` gives the position of each STL on its plate: [{file name: (x, y, turn)}, ...]."""
     work = Path(tempfile.mkdtemp(prefix='part-grimoire-bambu-'))
     try:
         local = []
@@ -389,12 +393,16 @@ def manifest(familiar, stls, out_3mf, out_gcode, cfg, pauses=None):
         args = write_settings(presets, cfg['printer'], cfg['process'], cfg['filament'], cfg['tincture'],
                               work, cfg.get('settings'))
         bed = [f'--curr-bed-type={cfg["bed_type"]}'] if cfg.get('bed_type') else []
-        common = args + ['--arrange', '1' if cfg.get('arrange', True) else '0',
-                         '--orient', '1' if cfg.get('orient', True) else '0'] + bed
+        plates = cfg.get('plates') or []
+        # with [[manifestation.plates]], the slicer arranges the parts only to make a valid project
+        common = args + ['--arrange', '1' if plates or cfg.get('arrange', True) else '0',
+                         '--orient', '1' if cfg.get('orient', True) and not plates else '0'] + bed
         project = work / 'project.3mf'
         r = familiar.run(common + ['--export-3mf', str(project)] + [str(p) for p in local], work)
         if not project.is_file():
             raise FamiliarError(f'{familiar.label} did not make the print 3MF: ' + _errors(r))
+        if plates:
+            beds.lay_out(project, plates, beds.bed_of(presets, cfg['printer']))
         stops = []
         if pauses:
             stops = add_pauses(project, pauses, layers(presets, cfg), presets.pause_gcode(cfg['printer']),
@@ -404,8 +412,9 @@ def manifest(familiar, stls, out_3mf, out_gcode, cfg, pauses=None):
         info = None
         if out_gcode:
             sliced = work / 'sliced.3mf'
-            if stops:   # slice the project itself, so that the G-code has the pauses
-                r = familiar.run(args + bed + ['--slice', '0', '--export-3mf', str(sliced), str(project)], work)
+            if stops or plates:   # slice the project itself, so that the G-code has the pauses and the positions
+                keep = ['--arrange', '0', '--orient', '0'] if plates else []
+                r = familiar.run(args + bed + keep + ['--slice', '0', '--export-3mf', str(sliced), str(project)], work)
             else:
                 r = familiar.run(common + ['--slice', '0', '--export-3mf', str(sliced)] + [str(p) for p in local], work)
             if not sliced.is_file():
@@ -413,13 +422,44 @@ def manifest(familiar, stls, out_3mf, out_gcode, cfg, pauses=None):
             check_walls(sliced, familiar.label, work / 'process.json')
             repair_xml(sliced, out_gcode)
             info = slice_info(sliced)
+            if plates and info is not None:
+                for k, (want, got) in enumerate(itertools.zip_longest(plates, info['each']), start=1):
+                    if set(want or ()) != set(got['files'] if got else ()):
+                        raise FamiliarError(f'{familiar.label} did not keep the parts of plate {k}')
             if info is not None and stops:
                 info['pauses'] = stops
         elif stops:
             info = {'pauses': stops}
+        lost = beds.ignored(project, cfg.get('settings'))
+        if lost:
+            info = {**(info or {}), 'ignored': lost}
         return info
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def print_text(presets, cfg):
+    """The most important print settings as text, from the process profile and its overrides."""
+    proc = presets.flat('process', presets.pick('process', cfg['process'], cfg['printer']))
+    proc['wall_generator'] = WALLS
+    proc.update({k: setting_text(v) for k, v in (cfg.get('settings') or {}).items()})
+
+    def value(key):
+        v = proc.get(key)
+        v = v[0] if isinstance(v, list) and v else v
+        return '' if v is None else str(v)
+    out = []
+    if value('layer_height'):
+        out.append(f'{float(value("layer_height")):g} mm layers')
+    if value('wall_loops'):
+        out.append(f'{value("wall_loops")} walls')
+    if value('sparse_infill_density'):
+        out.append(f'{value("sparse_infill_density")} infill ({value("sparse_infill_pattern")})')
+    if value('wall_generator'):
+        out.append(f'wall generator {value("wall_generator").title()}')
+    if value('enable_support'):
+        out.append('supports' if value('enable_support') == '1' else 'no supports')
+    return ', '.join(out)
 
 
 _METADATA = re.compile(r'^(\s*<metadata key="[^"]*" value=")(.*)("\s*/>\s*)$')
@@ -519,11 +559,21 @@ def slice_info(path):
         if 'Metadata/slice_info.config' not in z.namelist():
             return None
         xml = z.read('Metadata/slice_info.config').decode()
-    seconds = sum(float(v) for v in re.findall(r'key="prediction" value="([\d.]+)"', xml))
-    grams = sum(float(v) for v in re.findall(r'key="weight" value="([\d.]+)"', xml))
-    plates = len(re.findall(r'<plate>', xml))
+    each = []
+    for plate in xml.split('<plate>')[1:]:
+        plate = plate.split('</plate>')[0]
+        seconds = sum(float(v) for v in re.findall(r'key="prediction" value="([\d.]+)"', plate))
+        each.append({'files': [unescape(n) for n in re.findall(r'<object [^>]*name="([^"]*)"', plate)],
+                     'seconds': seconds, 'time': clock(seconds),
+                     'grams': sum(float(v) for v in re.findall(r'key="weight" value="([\d.]+)"', plate))})
+    seconds = sum(p['seconds'] for p in each)
+    return {'seconds': seconds, 'time': clock(seconds), 'grams': sum(p['grams'] for p in each), 'plates': len(each),
+            'each': each}
+
+
+def clock(seconds):
     h, m = divmod(round(seconds / 60), 60)
-    return {'seconds': seconds, 'time': f'{h} h {m} min', 'grams': grams, 'plates': plates}
+    return f'{h} h {m} min'
 
 
 def _errors(result):

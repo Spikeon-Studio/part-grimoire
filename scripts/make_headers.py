@@ -28,6 +28,7 @@ TITLES = {
     'shells': 'Shells & Outlines',
     'interfaces': 'Interfaces',
     'familiar': 'The Familiar',
+    'guide': 'The Guide',
     'page': 'The Page',
     'glossary': 'Glossary',
     'troubleshooting': 'Troubleshooting',

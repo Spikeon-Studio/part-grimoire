@@ -16,12 +16,17 @@ pages/
     ├── parts/       base.stl  base.step  latch.stl  latch.step
     ├── outlines/    base.dxf  latch.dxf
     ├── assembly/    cable-clip.stl  cable-clip.3mf  cable-clip.step
-    ├── images/      thumbnail.png  exploded.png
+    ├── images/      thumbnail.png  exploded.png  exploded-numbered.png
     │   ├── parts/   base.png  latch.png
     │   ├── pauses/  01-base.png        (pauses of the print, with entrapped items)
+    │   ├── wiring/  02-wires.png       (rites with wires)
+    │   ├── figures/ box.png            (figures of the guide)
     │   └── steps/   01-magnet.png  02-latch.png
-    └── print/       cable-clip.3mf  cable-clip.gcode.3mf
+    ├── print/       cable-clip.3mf  cable-clip.gcode.3mf
+    └── guide/       assembly-guide.html  assembly-guide.pdf
 ```
+
+`exploded-numbered.png`, `wiring/`, `figures/`, and `guide/` are there only if the chapter uses them. See [The guide](guide.md).
 
 ![The page of the my-box chapter.](https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/docs/assets/figures/term-page-tree.png)
 
@@ -39,14 +44,17 @@ pages/
 | `bound` | `assembly/<name>.stl`, `.3mf`, `.step`: the bound form (assembled part) |
 | `sigil` | `images/thumbnail.png` |
 | `illuminations` | `images/parts/<name>.png` |
-| `rites` | `images/steps/NN-<key>.png`, and `images/pauses/NN-<talisman>.png` for each pause of the print |
+| `rites` | `images/steps/NN-<key>.png`, `images/wiring/NN-<key>.png` for each rite with wires, and `images/pauses/NN-<talisman>.png` for each pause of the print |
 | `unveiling` | `images/exploded.png` |
 | `manifestation` | `print/<name>.3mf` and `.gcode.3mf` |
 | `reagents` | `bom.csv`, `bom.json`, `bom.md` |
 | `text` | `README.md` |
+| `guide` | `guide/assembly-guide.html` and `.pdf`, only if the rubric has a `[guide]` table |
 | `spell` | `<page>.zip` next to the page |
 
-The page always has `build.json`. The manifestation uses the STL files. Thus the cast makes them for the familiar, also if `stl` is not in the list.
+The page always has `build.json`. The manifestation uses the STL files. Thus the cast makes them for the familiar, also if `stl` is not in the list. The cast also makes the pictures that the guide shows, if they are not in the list.
+
+The key `[page] numbers` makes `images/exploded-numbered.png`: the exploded view with the numbers of the bill of materials. The cast always makes it for the guide.
 
 ## The glyphs
 
@@ -79,7 +87,7 @@ The glyph of a talisman is a DXF file in millimetres, in the x-y frame of the ta
 | `auto` | The `auto` mode of the cast. |
 | `cameras` | The camera, zoom, and center that each view used. |
 | `warnings` | The warnings of the cast, for example the talismans with no STEP file. |
-| `slice` | The print time, the filament weight, and the number of plates from the familiar. |
+| `slice` | The print time, the filament weight, and the number of plates from the familiar. `each` gives the time and the filament of each plate. |
 | `files` | The MD5 checksum of each file of the page. |
 
 ![The colophon of the my-box page. The picture shows only the first files of the list.](https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/docs/assets/figures/term-colophon.png)

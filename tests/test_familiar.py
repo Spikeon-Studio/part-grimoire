@@ -169,9 +169,12 @@ def test_slice_info(tmp_path):
     path = tmp_path / 's.3mf'
     with zipfile.ZipFile(path, 'w') as z:
         z.writestr('Metadata/slice_info.config', '<config><plate><metadata key="prediction" value="3000"/>'
-                   '<metadata key="weight" value="4.5"/></plate><plate><metadata key="prediction" value="900"/>'
+                   '<metadata key="weight" value="4.5"/><object identify_id="7" name="lid.stl" skipped="false" />'
+                   '<object identify_id="8" name="A &amp; B.stl" skipped="false" /></plate><plate><metadata key="prediction" value="900"/>'
                    '<metadata key="weight" value="1.25"/></plate></config>')
-    assert familiar.slice_info(path) == {'seconds': 3900, 'time': '1 h 5 min', 'grams': 5.75, 'plates': 2}
+    each = [{'files': ['lid.stl', 'A & B.stl'], 'seconds': 3000, 'time': '0 h 50 min', 'grams': 4.5},
+            {'files': [], 'seconds': 900, 'time': '0 h 15 min', 'grams': 1.25}]
+    assert familiar.slice_info(path) == {'seconds': 3900, 'time': '1 h 5 min', 'grams': 5.75, 'plates': 2, 'each': each}
 
 
 def test_settings_file_and_env(tmp_path, monkeypatch):

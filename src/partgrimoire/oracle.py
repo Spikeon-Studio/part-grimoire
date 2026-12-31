@@ -465,7 +465,11 @@ class Oracle:
             rel = f'{L.STEP_IMAGES}/{n:02d}-{slug(key)}.png'
             if (dest / rel).is_file():
                 files['rites'][key] = rel
-        for key, rel in (('sigil', L.THUMBNAIL), ('unveiling', L.EXPLODED)):
+            rel = f'{L.WIRING_IMAGES}/{n:02d}-{slug(key)}.png'
+            if (dest / rel).is_file():
+                files.setdefault('wiring', {})[key] = rel
+        for key, rel in (('sigil', L.THUMBNAIL), ('unveiling', L.EXPLODED), ('numbered', L.NUMBERED),
+                         ('guide', L.GUIDE_HTML), ('guide', L.GUIDE_PDF)):
             if (dest / rel).is_file():
                 files[key] = rel
         colophon = {}
@@ -485,6 +489,11 @@ class Oracle:
             pictures.append({'key': f'rite:{key}', 'label': self.label(('rite', key)), 'path': str(dest / rel)})
         if 'unveiling' in files:
             pictures.append({'key': 'unveiling', 'label': 'The unveiling', 'path': str(dest / files['unveiling'])})
+        if 'numbered' in files:
+            pictures.append({'key': 'numbered', 'label': 'The unveiling with numbers',
+                             'path': str(dest / files['numbered'])})
+        for key, rel in files.get('wiring', {}).items():
+            pictures.append({'key': f'wiring:{key}', 'label': f'Wiring: {key}', 'path': str(dest / rel)})
         current = bool(colophon) and colophon.get('build_hash') == seal(self.rubric, colophon.get('auto') or
                                                                    self.rubric.scrying['auto'])
         return {'folder': str(dest), 'text': text, 'pictures': pictures, 'cast': bool(colophon), 'current': current,

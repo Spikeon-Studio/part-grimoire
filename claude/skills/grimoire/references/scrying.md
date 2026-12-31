@@ -10,6 +10,9 @@ Scrying makes the pictures of a page:
 | The illumination of each talisman | `talisman:<name>` | `images/parts/<name>.png` |
 | The exploded view of each rite | `rite:<key>` | `images/steps/NN-<key>.png` |
 | The unveiling: the exploded view of all rites | `unveiling` | `images/exploded.png` |
+| The same view with the numbers of the parts, see [The guide](guide.md#the-numbers-of-the-parts) | `[page] numbers`, or `guide` | `images/exploded-numbered.png` |
+| The connector of a rite with wires, see [Wires](guide.md#wires) | `rites` | `images/wiring/NN-<key>.png` |
+| A figure, see [Figures](guide.md#figures) | `guide` | `images/figures/<name>.png` |
 
 ![The four kinds of picture of the cable-clip example.](https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/docs/assets/figures/views.png)
 

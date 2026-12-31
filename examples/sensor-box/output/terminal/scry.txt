@@ -1,0 +1,11 @@
+$ part-grimoire scry sensor-box
+Sensor Box v1.0 (occt engine), incantation sensor_box.py
+
+aspect (default)
+  talisman base: exact, 22.5 cm³
+  talisman lid: exact, 9.1 cm³
+  rite board: 4 items
+  rite wires: 0 items
+  rite lid: 5 items
+  reagent cost $1.06
+  no price in [reagents]: M2x6 screw, Sensor board

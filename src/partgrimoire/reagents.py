@@ -3,8 +3,12 @@ import json
 import math
 from dataclasses import asdict, dataclass, field
 
+from .hardware import ReagentError
+
 # The words that the output files show for the kinds of items. The kind names inside the code stay.
 KIND_WORDS = {'talisman': 'printed', 'reagent': 'hardware'}
+FASTENERS = {'bolt', 'flat_washer', 'heat_set_insert', 'hex_nut', 'insert', 'machine_screw', 'nut', 'screw',
+             'square_nut', 't_nut', 'washer'}
 
 
 def kind_word(kind):
@@ -21,6 +25,7 @@ class Line:
     pack: int = 1
     url: str = ''
     grams: float | None = None
+    number: str = ''            # the number in the numbered exploded view, or a letter for a fastener
 
     @property
     def cost(self):
@@ -47,8 +52,16 @@ class ReagentList:
     def talisman_grams(self):
         return sum(line.grams * line.qty for line in self.lines if line.grams is not None)
 
+    @property
+    def numbered(self):
+        return any(line.number for line in self.lines)
+
     def rows(self):
-        return [dict(asdict(line), kind=kind_word(line.kind), cost=line.cost, packs=line.packs) for line in self.lines]
+        rows = [dict(asdict(line), kind=kind_word(line.kind), cost=line.cost, packs=line.packs) for line in self.lines]
+        if not self.numbered:
+            for row in rows:
+                del row['number']
+        return rows
 
     def write_json(self, path):
         path.write_text(json.dumps({'lines': self.rows(), 'total': round(self.total, 2),
@@ -58,20 +71,25 @@ class ReagentList:
     def write_csv(self, path):
         with path.open('w', newline='') as f:
             w = csv.writer(f)
-            w.writerow(['name', 'kind', 'qty', 'used_in', 'unit_price', 'cost', 'pack', 'packs', 'grams', 'url'])
+            more = ['number'] if self.numbered else []
+            w.writerow(['name', 'kind', 'qty', 'used_in', 'unit_price', 'cost', 'pack', 'packs', 'grams', 'url'] + more)
             for line in self.lines:
                 w.writerow([line.name, kind_word(line.kind), line.qty, ' '.join(line.used_in), _money(line.unit_price),
                             _money(line.cost), line.pack, line.packs,
-                            '' if line.grams is None else round(line.grams, 1), line.url])
+                            '' if line.grams is None else round(line.grams, 1), line.url] +
+                           [line.number for _ in more])
 
     def markdown(self):
         out = ['| Item | Type | Qty | Used in | Unit | Cost |', '| --- | --- | --: | --- | --: | --: |']
+        if self.numbered:
+            out = ['| No. ' + out[0], '| --- ' + out[1]]
         for line in self.lines:
             name = f'[{line.name}]({line.url})' if line.url else line.name
             kind = f'printed, {line.grams:.1f} g' if line.grams is not None else kind_word(line.kind)
-            out.append(f'| {name} | {kind} | {line.qty} | {", ".join(line.used_in) or "start"} | '
+            number = f'| {line.number} ' if self.numbered else ''
+            out.append(f'{number}| {name} | {kind} | {line.qty} | {", ".join(line.used_in) or "start"} | '
                        f'{_dollars(line.unit_price)} | {_dollars(line.cost)} |')
-        out.append(f'| **Total** | | | | | **{_dollars(self.total)}** |')
+        out.append(('| ' if self.numbered else '') + f'| **Total** | | | | | **{_dollars(self.total)}** |')
         return '\n'.join(out) + '\n'
 
 
@@ -94,7 +112,57 @@ def gather(ritual, rubric):
         rite = 'print' if getattr(item, 'printing', False) else (item.rite or 'start')
         if rite not in line.used_in:
             line.used_in.append(rite)
+    if rubric.numbered:
+        number(lines, ritual, rubric)
     return ReagentList(sorted(lines.values(), key=lambda line: (line.kind != 'talisman', line.name)))
+
+
+def is_fastener(name, ritual, rubric):
+    words = rubric.part_words.get(name)
+    if words and words.fastener is not None:
+        return words.fastener
+    installed = {part.name for f in ritual.fasteners for part in f.parts()}
+    return name in installed or rubric.reagent_kinds.get(name, {}).get('kind') in FASTENERS
+
+
+def number(lines, ritual, rubric):
+    """Give each item a number, in the sequence of the rites. A fastener gets a letter. An item with `same_as` gets
+    the number of the other item."""
+    def twin(name):
+        words = rubric.part_words.get(name)
+        other = words.same_as if words else ''
+        if other and (other not in lines or lines[other].kind != lines[name].kind or twin_of(other)):
+            raise ReagentError(f'[reagents."{name}"] same_as = "{other}": the bill of materials has no such item of its '
+                               'own and of the same type')
+        return other or name
+
+    def twin_of(name):
+        words = rubric.part_words.get(name)
+        return words.same_as if words else ''
+    sequence = sorted((i for i in ritual.items if i.name in lines), key=lambda i: ritual.order(i))
+    given, numbers, letters = {}, 0, 0
+    for item in sequence:
+        name = twin(item.name)
+        if name in given:
+            continue
+        if lines[name].kind == 'reagent' and is_fastener(name, ritual, rubric):
+            given[name] = _letters(letters)
+            letters += 1
+        else:
+            numbers += 1
+            given[name] = str(numbers)
+    for name, line in lines.items():
+        line.number = given[twin(name)]
+
+
+def _letters(n):
+    """A, B, ... Z, AA, AB, ..."""
+    out = ''
+    n += 1
+    while n:
+        n, rest = divmod(n - 1, 26)
+        out = chr(65 + rest) + out
+    return out
 
 
 def _money(value):

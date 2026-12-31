@@ -63,6 +63,16 @@ HEAD = '[chapter]\nname = "x"\nversion = "1"\nincantation = "box.py"\n'
     (HEAD + '[reagents]\na = 3\n', 'must be a table'),
     (HEAD + '[rites.a]\ncamera = "front"\n', 'camera must be'),
     (HEAD + '[manifestation]\nsettings = 3\n', 'settings must be a table'),
+    (HEAD + '[rites.a]\ncautions = "Stop."\n', 'cautions must be a list of strings'),
+    (HEAD + '[reagents.a]\nrow = "left"\n', 'row must be one of'),
+    (HEAD + '[[manifestation.plates]]\nlid = [1]\n', '1 "lid" must be [x, y] or [x, y, turn]'),
+    (HEAD + '[[manifestation.plates]]\nlid = [1, 2]\n[[manifestation.plates]]\nlid = [1, 2]\n', '"lid" two times'),
+    (HEAD + '[manifestation]\nplates = 3\n', 'plates must be a list of tables'),
+    (HEAD + '[guide]\nfacts = [["a"]]\n', 'facts must be a list of rows with 2 strings'),
+    (HEAD + '[guide]\nchecks = [["a", "b"]]\n', 'checks must be a list of rows with 3 strings'),
+    (HEAD + '[guide]\npaper = "a5"\n', 'paper must be one of'),
+    (HEAD + '[[guide.pages]]\nplace = "end"\n', 'needs "title"'),
+    (HEAD + '[[guide.pages]]\ntitle = "a"\n[[guide.pages.blocks]]\nfigur = "b"\n', 'did you mean "figure"?'),
     ('name = "x"\n', 'unknown table [name]'),
     ('[chapter\n', 'rubric.toml'),
 ])
@@ -122,3 +132,43 @@ def test_bad_visions_file(chapter):
     (chapter / 'visions.toml').write_text('[mirror]\ncamera = [1, 2]\n')
     with pytest.raises(rubric_mod.RubricError, match=r'unknown table \[mirror\]'):
         rubric_mod.load(chapter)
+
+
+def test_the_guide_is_off_without_its_table(chapter):
+    r = rubric_mod.load(chapter)
+    assert r.guide is None and not r.wants('guide') and not r.numbered
+    file = chapter / 'rubric.toml'
+    text = file.read_text()
+    file.write_text(text + '\n[guide]\n')
+    r = rubric_mod.load(chapter)
+    assert r.wants('guide') and r.numbered and r.guide['paper'] == 'letter' and r.guide['pages'] == []
+    file.write_text(text + '\n[guide]\nenabled = false\n[page]\nnumbers = true\n')
+    r = rubric_mod.load(chapter)
+    assert not r.wants('guide') and r.numbered
+
+
+def test_the_guide_and_the_plates(chapter):
+    file = chapter / 'rubric.toml'
+    file.write_text(file.read_text() + '''
+[[manifestation.plates]]
+shell = [30, 40.5]
+[[manifestation.plates]]
+lid = [50, 60, 90]
+[reagents.shell]
+label = "Shell"
+row = "top"
+fastener = false
+[guide]
+facts = [["Size", "10 mm"]]
+[[guide.pages]]
+title = "Use"
+[[guide.pages.blocks]]
+figure = "front"
+beside = true
+''')
+    r = rubric_mod.load(chapter)
+    assert r.manifestation['plates'] == [{'shell': (30.0, 40.5, 0.0)}, {'lid': (50.0, 60.0, 90.0)}]
+    assert r.part_words['shell'] == rubric_mod.PartWords('Shell', '', False, 'top')
+    assert 'shell' not in r.reagent_kinds and r.guide['facts'] == [('Size', '10 mm')]
+    assert r.guide['pages'] == [{'title': 'Use', 'place': 'end',
+                                 'blocks': [{'figure': 'front', 'text': '', 'beside': True}]}]
