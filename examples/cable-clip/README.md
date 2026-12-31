@@ -29,7 +29,7 @@ The page text is a complete set of instructions: [`output/README.md`](output/REA
 | Cost of the parts | $0.42 |
 | cable | 6 |
 | Print time (Bambu Lab P1S 0.4 nozzle) | 0 h 14 min |
-| Filament from the slicer | 4.1 g |
+| Filament from the slicer | 4.0 g |
 
 | Item | Type | Qty | Used in | Unit | Cost |
 | --- | --- | --: | --- | --: | --: |
@@ -106,7 +106,7 @@ Cable Clip--cable-6 v2.1 → cable-clip/pages/cable-clip--cable-6
 [5/11] the bound form — 0.0 s
 [6/11] sigil and illuminations — 0.5 s  scrying gl
 [7/11] rites (exploded views) — 1.1 s  2 rites
-[8/11] manifestation with the familiar (Bambu Studio) — 2.8 s  docker, 0 h 14 min, 4.1 g
+[8/11] manifestation with the familiar (Bambu Studio) — 2.8 s  docker, 0 h 14 min, 4.0 g
 [9/11] reagents (BOM) — 0.0 s  $0.42
 [10/11] page text and colophon — 0.0 s
 [11/11] the spell (zip of the page) — 0.0 s  cable-clip--cable-6.zip

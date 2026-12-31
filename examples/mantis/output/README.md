@@ -16,8 +16,8 @@ The body wings of the Mantis, a headless ExoGuitar. A long bass horn rises to a 
 | Printed parts | 7 |
 | Filament (PLA, solid volume, 100 % infill) | 1233.2 g |
 | Cost of the parts | $40.01 |
-| Print time (Bambu Lab H2D 0.4 nozzle) | 11 h 32 min |
-| Filament from the slicer | 600.5 g |
+| Print time (Bambu Lab H2D 0.4 nozzle) | 11 h 34 min |
+| Filament from the slicer | 596.7 g |
 
 ## Printed parts
 
@@ -194,4 +194,4 @@ You need:
 | [README.md](README.md) | the page text (documentation) |
 | [build.json](build.json) | the build record: build hash, cameras, warnings, and file checksums |
 
-Made by part-grimoire. Build hash: `b571fc3672ef`.
+Made by part-grimoire. Build hash: `94d990340ba7`.
