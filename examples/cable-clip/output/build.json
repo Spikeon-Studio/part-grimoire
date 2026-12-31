@@ -4,10 +4,10 @@
   "variant": {
     "cable": 6
   },
-  "build_hash": "3451f4afd1278efc4d8940c79c34d21b131d71b9e87477a487edccb5179dc9ca",
+  "build_hash": "7cf08665aa2365d9108e5192e50556b1e974d8df25208c9b892ad6e7b679ecd2",
   "author": "part-grimoire examples",
   "license": "CC0-1.0",
-  "part-grimoire": "1.0.1",
+  "part-grimoire": "1.2.0",
   "auto": "off",
   "cameras": {
     "sigil": {
@@ -55,32 +55,32 @@
   },
   "warnings": [],
   "slice": {
-    "seconds": 863.0,
+    "seconds": 861.0,
     "time": "0 h 14 min",
-    "grams": 4.11,
+    "grams": 4.05,
     "plates": 1
   },
   "files": {
     "parts/base.stl": "45b122906914d8a2e4185fc9a7400c24",
-    "parts/base.step": "dbff98d5efe982b049df039dfe352370",
+    "parts/base.step": "f6b48d5b85b350203c907df5c74a0968",
     "parts/latch.stl": "8a6726a7558783f5abd6280f887bb17e",
-    "parts/latch.step": "ebb3b0b75450031f7c185ff53c2975ae",
-    "outlines/base.dxf": "a11cbea57e3cf02ff9e99e62ab9e3253",
-    "outlines/latch.dxf": "062cdfdc97afcda02ab62ad26c6b1559",
+    "parts/latch.step": "48410efb5932478f0cf5fbf47dfd7723",
+    "outlines/base.dxf": "0f66f5cbfc2f1d30dc791856393aa767",
+    "outlines/latch.dxf": "a016d42bbf267e41abd422480ef4c16c",
     "assembly/cable-clip.stl": "4ac5e150e110a4f184b764b8b6b9f7b1",
-    "assembly/cable-clip.3mf": "aed265f43e21b9a8e1fadf4051cfebd3",
-    "assembly/cable-clip.step": "7d8988b83075c582995322afef4d339b",
+    "assembly/cable-clip.3mf": "1b630274654935b3d92b12607db6510f",
+    "assembly/cable-clip.step": "bca188c88ab3bde659cf77ded6e728fc",
     "images/thumbnail.png": "ee20e7b2f64b262d1ab8c1727cd7ddf6",
     "images/parts/base.png": "bf5cfb948577b038704091076d89f009",
     "images/parts/latch.png": "fac32ba2b00dd4ed2fb7008984091634",
     "images/steps/01-magnet.png": "a5223854de31916952835265a28eee05",
     "images/steps/02-latch.png": "40d941e1aab80b94d013d71ab418fa01",
     "images/exploded.png": "0105817cecb1fdc38537de04ac0c0adb",
-    "print/cable-clip.3mf": "faff0d7e2700b16920bbdd8dd53f0345",
-    "print/cable-clip.gcode.3mf": "f6f82a28d121abd6ece0fcec2e13162b",
+    "print/cable-clip.3mf": "01e6da775afa778534097377ce530f65",
+    "print/cable-clip.gcode.3mf": "820b841dc122a5efa65a1bf3d01f2d65",
     "bom.csv": "4e6c18bb18f6854201a7e7d645e1e101",
     "bom.json": "4b6d52c76f904042800a624624d77a4b",
     "bom.md": "a8fe7a07dd2d71c557444a64fb5c1a92",
-    "README.md": "61313a2eeb15d7c8b1b06f58c04cd37a"
+    "README.md": "097b00e665c398ec7d512782812fa05d"
   }
 }

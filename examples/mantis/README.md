@@ -34,8 +34,8 @@ The page text is [`output/README.md`](output/README.md). These tables come from 
 | Printed parts | 7 |
 | Filament (PLA, solid volume, 100 % infill) | 1233.2 g |
 | Cost of the parts | $40.01 |
-| Print time (Bambu Lab H2D 0.4 nozzle) | 11 h 32 min |
-| Filament from the slicer | 600.5 g |
+| Print time (Bambu Lab H2D 0.4 nozzle) | 11 h 34 min |
+| Filament from the slicer | 596.7 g |
 
 | Item | Type | Qty | Used in | Unit | Cost |
 | --- | --- | --: | --- | --: | --: |
@@ -67,7 +67,7 @@ ExoGuitar Mantis Wing Set v1.6 → mantis/pages/mantis
 [5/11] the bound form — 5.3 s
 [6/11] sigil and illuminations — 1.5 s  scrying gl
 [7/11] rites (exploded views) — 11.8 s  8 rites
-[8/11] manifestation with the familiar (Bambu Studio) — 10.4 s  docker, 11 h 32 min, 600.5 g
+[8/11] manifestation with the familiar (Bambu Studio) — 10.4 s  docker, 11 h 34 min, 596.7 g
 [9/11] reagents (BOM) — 0.0 s  $40.01
 [10/11] page text and colophon — 0.1 s
 [11/11] the spell (zip of the page) — 1.2 s  mantis.zip

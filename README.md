@@ -27,7 +27,7 @@ The cast also writes the instructions. This is part of the page text that it wro
 > | --- | --- |
 > | Overall size | 26.0 × 14.0 × 19.8 mm |
 > | Print time (Bambu Lab P1S 0.4 nozzle) | 0 h 14 min |
-> | Filament from the slicer | 4.1 g |
+> | Filament from the slicer | 4.0 g |
 > | Cost of the parts | $0.42 |
 >
 > **Bill of materials**
