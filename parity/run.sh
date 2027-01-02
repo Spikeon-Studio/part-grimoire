@@ -5,8 +5,7 @@
 # two arguments: run.sh <folder of the Python chapter> <folder of the Blood chapter> [<Python> <Blood> ...]
 # The Python chapter gets the rubric of the Blood chapter, so that the two versions make the same outputs. The compiler
 # runs in the container. The program and the slicer run on this computer.
-# PYTHON is a Python with the packages of part-grimoire, BADCAD is the folder of the badcad repository, and BADBLOODCAD is
-# the folder of the badbloodcad repository.
+# PYTHON is a Python with the packages of part-grimoire, and BADCAD is the folder of the badcad repository.
 # The pages of Python stay in out/parity. The script makes them again only if a chapter or the Python code changes.
 # The first run takes about 5 minutes, because the Python version is slow to make the pictures of mantis and grid.
 set -euo pipefail
@@ -14,9 +13,8 @@ cd "$(dirname "$0")/.."
 python=${PYTHON:-python3}
 parity/python.sh >/dev/null
 old=out/python-1.3.0
-BADBLOODCAD=$(container/library.sh)
-export BADBLOODCAD PYTHONPATH="$BADBLOODCAD/parity:${BADCAD:?set BADCAD to the badcad repository}:$PWD/$old/src"
-export PYTHONDONTWRITEBYTECODE=1
+PYTHONPATH="$(parity/badbloodcad.sh)/parity:${BADCAD:?set BADCAD to the badcad repository}:$PWD/$old/src"
+export PYTHONPATH PYTHONDONTWRITEBYTECODE=1
 "$python" parity/api.py
 container/run.sh 'blood build grimoire_cli.main -o out/grimoire --release'
 chapters=()

@@ -1,6 +1,6 @@
 """Find what a chapter can use in the Python version, and can not use in the Blood version.
 
-    BADBLOODCAD=<folder of badbloodcad> BADCAD=<folder of badcad> <python of part-grimoire> parity/api.py
+    BADCAD=<folder of badcad> <python of part-grimoire> parity/api.py
 
 It compares three things, and the exit code is 0 if there is no open difference:
 - The public functions, the classes, and their parameters. A name has its module before it.
@@ -23,7 +23,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OLD = ROOT / 'out/python-1.3.0'  # parity/python.sh makes it
-sys.path[:0] = [str(OLD / 'src'), os.environ['BADCAD'], str(Path(os.environ['BADBLOODCAD']) / 'tools')]
+SCRIPTS = ROOT / 'out/badbloodcad-parity'  # parity/badbloodcad.sh makes it
+sys.path[:0] = [str(OLD / 'src'), os.environ['BADCAD'], str(SCRIPTS / 'tools')]
 from api import table  # noqa: E402
 
 SKIP = {'self', 'cls', 'args', 'kwargs'}

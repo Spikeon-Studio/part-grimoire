@@ -1,5 +1,5 @@
 name: Native libraries
-description: Get badbloodcad, and its native libraries from the cache. If the cache does not have them, compile them.
+description: Get badbloodcad, and its native libraries from the cache. If the cache does not have them, download them.
 
 runs:
   using: composite
@@ -14,7 +14,7 @@ runs:
         path: out/badbloodcad/lib/vendor
         key: native-${{ hashFiles('out/badbloodcad/container/native.Dockerfile', 'out/badbloodcad/lib/shim/**') }}
 
-    - name: Compile OpenCascade, Manifold, and FreeType
+    - name: Get OpenCascade, Manifold, and FreeType
       if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
       run: out/badbloodcad/container/native.sh

@@ -112,7 +112,7 @@ git clone https://github.com/Spikeon-Studio/part-grimoire.git
 cd part-grimoire && ./install.sh
 ```
 
-The installer then also compiles OpenCascade and part-grimoire, which can take 30 minutes. See [Development](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/development.md).
+The installer then also downloads the compiled OpenCascade, and compiles part-grimoire. This takes some minutes. See [Development](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/development.md).
 
 ### The optional programs
 

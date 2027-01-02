@@ -16,7 +16,7 @@ The script gets these items, and it does nothing for an item that is already the
 
 1. The repository of badbloodcad, at the commit in `container/badbloodcad.commit`. The folder is `out/badbloodcad`. If a folder `badbloodcad` is adjacent to this repository, the script uses that folder. `BADBLOODCAD` selects a different folder.
 2. The Docker image with the Blood compiler.
-3. The native libraries: OpenCascade, Manifold, and FreeType. The script compiles them, which can take 30 minutes.
+3. The native libraries: OpenCascade, Manifold, and FreeType. The script of badbloodcad downloads them as one compiled file, and makes sure that its checksum is correct.
 4. The Blood packages.
 
 After that, only a change of the packages needs the network.
