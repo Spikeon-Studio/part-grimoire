@@ -1,0 +1,67 @@
+/// A place for a slicer that does not touch the installed slicer: a hidden display, an empty home folder, and no network.
+namespace grimoire_tools
+
+pub struct Bench {
+    /// The words that start the slicer. Its options come after them.
+    pub slicer: Vec<str>
+    /// The words that list the windows on the display.
+    pub windows: Vec<str>
+    /// The words that make a picture of the display. The path of the picture comes after them.
+    pub camera: Vec<str>
+}
+
+/// Use a slicer that has settings only for this printer. The slicer can read and write only the files in `folder`.
+pub fn with_bench<R>(slicer: Slicer, printer: str, folder: str, f: (Bench) -> R from {} fails E) -> R needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Error, E } {
+    let temporary = try { std.r#test.TempDir.with_prefix("grimoire-bench")? } catch { e => fail Error { message: "can not make a temporary folder: $e" } }
+    let home = temporary.path()
+    defer (move temporary).close_quiet()
+    write_file("$home/.var/app/${slicer.app}/config/${slicer.config}/${slicer.config}.conf", std.bytes.of_str(first_settings(slicer, printer))[..])?
+    let flatpaks = std.sys.Env.var("FLATPAK_USER_DIR") ?? "${std.sys.Env.var("XDG_DATA_HOME") ?? "${std.sys.Env.var("HOME") ?? "/"}/.local/share"}/flatpak"
+    with_first_line(["Xvfb", "-displayfd", "1", "-screen", "0", "1600x1000x24", "-nolisten", "tcp"], 20, { display => f(bench_of(folder, slicer, home, flatpaks, ":$display"))? })?
+}
+
+priv fn bench_of(folder: str, slicer: Slicer, home: str, flatpaks: str, display: str) -> Bench {
+    Bench {
+        slicer: [
+            "env", "-u", "WAYLAND_DISPLAY", "HOME=$home", "FLATPAK_USER_DIR=$flatpaks", "DISPLAY=$display",
+            "flatpak", "run", "--die-with-parent", "--unshare=network", "--nosocket=wayland", "--socket=x11", "--filesystem=$folder",
+            "--env=LIBGL_ALWAYS_SOFTWARE=1", "--env=LC_ALL=C.UTF-8", slicer.app.clone(),
+        ],
+        windows: ["xwininfo", "-display", display.clone(), "-root", "-tree"],
+        camera: ["import", "-display", display.clone(), "-window", "root"],
+    }
+}
+
+/// The settings file of the slicer. Without it, the slicer shows its setup dialog. Bambu Studio also shows a tip for some printers,
+/// also for a project that it exported itself.
+priv fn first_settings(slicer: Slicer, printer: str) -> str {
+    let model = std.json.encode(model_of(printer))
+    "{\"app\":{\"language\":\"en\",\"region\":\"North America\",\"show_wrapping_detect_dialog\":false},\"firstguide\":{\"finish\":\"1\",\"privacyuse\":false},\"models\":[{\"vendor\":\"${slicer.vendor}\",\"model\":$model,\"nozzle_diameter\":\"0.4\"}]}\n"
+}
+
+/// The words of a command and more words.
+pub fn words_of(start: Vec<str>, more: Vec<str>) -> Vec<str> {
+    let out = start.clone()
+    for w in more { out.push(w.clone()) }
+    out
+}
+
+test "the slicer has its home folder, its display, and only one folder of the computer" {
+    let words = bench_of("/work", slicer_of("bambu")?, "/home", "/flatpaks", ":7").slicer
+    for w in ["HOME=/home", "FLATPAK_USER_DIR=/flatpaks", "DISPLAY=:7", "--filesystem=/work", "--unshare=network"] { assert words.contains(w) }
+    assert words[words.len() - 1] == "com.bambulab.BambuStudio"
+}
+
+test "the other programs use the display of the slicer" {
+    let b = bench_of("/work", slicer_of("bambu")?, "/home", "/flatpaks", ":7")
+    assert b.windows.contains(":7") && b.camera.contains(":7")
+}
+
+test "the settings file has the printer and its manufacturer" {
+    let settings = std.json.Value.parse(first_settings(slicer_of("anycubic")?, "Anycubic Kobra X 0.4 nozzle"))?
+    let printer = settings.get("models")?.at(0)?
+    assert printer.get("vendor")?.as_str() == .Some("Anycubic")
+    assert printer.get("model")?.as_str() == .Some("Anycubic Kobra X")
+}
+
+test "the words of a command come before the other words" { assert words_of(["a", "b"], ["c"]) == ["a", "b", "c"] }

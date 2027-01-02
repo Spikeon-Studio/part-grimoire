@@ -1,0 +1,69 @@
+/// The slicers that the tool examines, and the names of their printers.
+namespace grimoire_tools
+
+pub struct Slicer {
+    /// The name of the slicer in the rubric.
+    pub key: str
+    /// The name of the slicer for a person.
+    pub label: str
+    /// The name of the Flatpak.
+    pub app: str
+    /// The name of the settings file and of its folder.
+    pub config: str
+    /// The name of the manufacturer in the profiles.
+    pub vendor: str
+    /// How the names of the filaments for the check start, the best one first.
+    pub filaments: Vec<str>
+}
+
+/// All the slicers, in the sequence of the columns in README.md.
+pub fn slicers() -> Vec<Slicer> {
+    [
+        Slicer { key: "bambu", label: "Bambu Studio", app: "com.bambulab.BambuStudio", config: "BambuStudio", vendor: "BBL", filaments: ["Bambu PLA Basic", "Generic PLA"] },
+        Slicer { key: "anycubic", label: "Anycubic Slicer Next", app: "com.anycubic.AnycubicSlicer", config: "AnycubicSlicerNext", vendor: "Anycubic", filaments: ["Anycubic PLA @", "Generic PLA"] },
+    ]
+}
+
+/// The slicer with this name in the rubric.
+pub fn slicer_of(key: str) -> Slicer fails { Error } {
+    for s in slicers() { if s.key == key { return s.clone() } }
+    fail Error { message: "unknown slicer $key: use one of ${std.text.join([s.key.clone() for s in slicers()], ", ")}" }
+}
+
+/// The end of the name of each printer profile that the tool examines.
+priv const NOZZLE: str = " 0.4 nozzle"
+
+/// True if the tool examines the printer with this profile.
+pub fn is_examined(printer: str) -> bool { printer.ends_with(NOZZLE) }
+
+/// The name of the printer without its nozzle.
+pub fn model_of(printer: str) -> str { std.text.strip_suffix(printer, NOZZLE) ?? printer.clone() }
+
+/// The name of the files for a printer: small letters, digits, and minus signs.
+pub fn slug_of(printer: str) -> str { std.text.join(groups_of(std.text.ascii_lower_str(model_of(printer)), "[a-z0-9]+", 0), "-") }
+
+/// The first name that starts with one of these texts. If there is none, the first name.
+pub fn select_profile(names: Vec<str>, starts: Vec<str>) -> str fails { Error } {
+    for start in starts { for n in names { if n.starts_with(start) { return n.clone() } } }
+    names.get_cloned(0) ?? fail Error { message: "the slicer has no profile for ${std.text.join(starts, " or ")}" }
+}
+
+test "a slicer has the name that the rubric uses" { assert slicer_of("anycubic")?.label == "Anycubic Slicer Next" }
+
+test "an unknown slicer is an error" { assert message_of(try slicer_of("cura")) == "unknown slicer cura: use one of bambu, anycubic" }
+
+test "the tool examines only the printers with a nozzle of 0.4 mm" { assert is_examined("A 0.4 nozzle") && !is_examined("A 0.2 nozzle") }
+
+test "the model of a printer does not have the nozzle" { assert model_of("Bambu Lab A1 mini 0.4 nozzle") == "Bambu Lab A1 mini" }
+
+test "a name without a nozzle is the model" { assert model_of("Bambu Lab A1") == "Bambu Lab A1" }
+
+test "the name of the files for a printer has no spaces" { assert slug_of("Bambu Lab A1 mini 0.4 nozzle") == "bambu-lab-a1-mini" }
+
+test "the selected profile is the first one with the preferred name" {
+    assert select_profile(["Generic PLA", "Bambu PLA Basic @A", "Bambu PLA Basic @B"], ["Bambu PLA", "Generic"])? == "Bambu PLA Basic @A"
+}
+
+test "without a preferred name the selected profile is the first one" { assert select_profile(["PETG", "ABS"], ["PLA"])? == "PETG" }
+
+test "a slicer without profiles is an error" { assert message_of(try select_profile([], ["PLA", "ABS"])) == "the slicer has no profile for PLA or ABS" }

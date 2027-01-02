@@ -1,0 +1,40 @@
+name: Build
+description: Build part-grimoire and its tools. The caches have the image of the compiler, the native libraries, and the compiled code.
+
+inputs:
+  image:
+    description: The key of the cache with the Docker image of the compiler
+    required: true
+  code:
+    description: The key of the cache with the Blood packages and the compiled code
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/native
+
+    - uses: actions/cache/restore@v6
+      id: image
+      with:
+        path: out/image.tar
+        key: ${{ inputs.image }}
+
+    - uses: actions/cache/restore@v6
+      with:
+        path: ~/.cache/badbloodcad
+        key: ${{ inputs.code }}
+        # the compiled code of a different commit has almost all the packages and functions
+        restore-keys: code-
+
+    # Without a cache, these commands do all the work again.
+    - name: Build part-grimoire and the tools
+      shell: bash
+      run: |
+        mkdir -p "$HOME/.cache/badbloodcad"
+        export BADBLOODCAD_CACHE="$HOME/.cache/badbloodcad"
+        echo "BADBLOODCAD_CACHE=$BADBLOODCAD_CACHE" >> "$GITHUB_ENV"
+        if [ -f out/image.tar ]; then docker load -q -i out/image.tar; fi
+        container/setup.sh
+        container/run.sh 'blood build grimoire_cli.main -o out/grimoire --release'
+        scripts/tools.sh --help > /dev/null

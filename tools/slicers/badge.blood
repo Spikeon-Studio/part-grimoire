@@ -1,0 +1,77 @@
+/// The status badges of the printers. https://shields.io/badges/endpoint-badge describes the files.
+namespace grimoire_tools
+
+/// One badge file.
+@derive(std.Json)
+pub struct Badge {
+    @std.Json(rename: "schemaVersion")
+    pub version: u64 = 1
+    pub label: str
+    pub message: str
+    pub color: str
+}
+
+/// The badge for a printer that the tool examined with this slicer.
+pub fn result_badge(slicer: str, is_correct: bool) -> Badge {
+    Badge { label: slicer.clone(), message: if is_correct { "passing" } else { "failing" }, color: if is_correct { "brightgreen" } else { "red" } }
+}
+
+pub fn write_badge(path: str, b: Badge) needs { std.sys.Fs } fails { Error } { write_file(path, std.bytes.of_str("${std.json.encode(b)}\n")[..])? }
+
+pub fn read_badge(path: str) -> Badge needs { std.sys.Fs } fails { Error } {
+    let b: Option<Badge> = try std.json.decode<Badge>(read_file(path)?)
+    b ?? fail Error { message: "$path is not a badge" }
+}
+
+/// Put the new results into the folder of the badges. A badge without a new result must not show an old result.
+pub fn run_badges(results: str, badges: str) needs { std.sys.Fs } fails { Error } {
+    let new = [f.clone() for f in files_in(results)? if f.ends_with(".json")]
+    let names = [std.path.file_name(f) ?? "" for f in new]
+    for (name, is_folder) in names_in(badges)? {
+        if is_folder || !name.ends_with(".json") || names.contains(name) { continue }
+        write_badge("$badges/$name", Badge { message: "no result", color: "lightgrey", ..read_badge("$badges/$name")? })?
+    }
+    for i in 0..new.len() { write_badge("$badges/${names[i]}", read_badge("$results/${new[i]}")?)? }
+}
+
+test "the badge of a correct print file is green" { let b = result_badge("S 1", true); assert b.label == "S 1" && b.message == "passing" && b.color == "brightgreen" }
+
+test "the badge of an incorrect print file is red" { let b = result_badge("S 1", false); assert b.message == "failing" && b.color == "red" }
+
+test "a badge file has the keys that the service reads" {
+    provide { std.sys.MemFs } {
+        write_badge("/a.json", result_badge("S 1", true))?
+        assert read_file("/a.json")? == "{\"schemaVersion\":1,\"label\":\"S 1\",\"message\":\"passing\",\"color\":\"brightgreen\"}\n"
+    }
+}
+
+test "a file that is not a badge is an error" {
+    provide { std.sys.MemFs } {
+        write_file("/a.json", std.bytes.of_str("[]")[..])?
+        assert message_of(try read_badge("/a.json")) == "/a.json is not a badge"
+    }
+}
+
+/// The label and the message of the badge `a.json` after an update. The old badge is from `S 1`, and `new` is the path of a new one from `S 2`. For the tests.
+priv fn updated_badge(new: str) -> (str, str) fails { Error } {
+    provide { std.sys.MemFs } {
+        write_badge("/badges/a.json", result_badge("S 1", true))?
+        write_badge("/results/$new", result_badge("S 2", false))?
+        run_badges("/results", "/badges")?
+        let b = read_badge("/badges/a.json")?
+        (b.label.clone(), b.message.clone())
+    }
+}
+
+test "a new result replaces the badge" { assert updated_badge("results-bambu-1/a.json")? == ("S 2", "failing") }
+
+test "a badge without a new result does not keep the old result" { assert updated_badge("results-bambu-1/b.json")? == ("S 1", "no result") }
+
+test "a new printer gets a badge" {
+    provide { std.sys.MemFs } {
+        write_badge("/results/b.json", result_badge("S 2", true))?
+        write_file("/badges/README.md", [1])?
+        run_badges("/results", "/badges")?
+        assert files_in("/badges")? == ["README.md", "b.json"]
+    }
+}

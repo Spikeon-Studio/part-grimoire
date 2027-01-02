@@ -22,6 +22,7 @@ pub fn SlicerProgram.compose(p: SlicerProgram, order: grimoire.PrintOrder, folde
     for a in ["--arrange", if order.arrange || !order.plates.is_empty() { "1" } else { "0" }, "--orient", "0", "--export-3mf", raw_path.clone()] { args.push(a.clone()) }
     for n in order.parts { args.push("$folder/$n") }
     let project = p.make_file(args, folder, raw_path, "$label did not make the print 3MF")?
+    project.add_nozzle_stats()?
     project.compose(order, [read_object(o, folder)? for o in order.objects], filaments, s.machine, presets.bed(order.printer)?)?
     let layers = grimoire.print_layers(s.process)
     let pauses: Vec<grimoire.PlatePause> = []
@@ -184,5 +185,14 @@ test "a setting of a filament that the sliced file does not use is in the report
         order.filaments[1].settings.set_text("fan", "9")
         let (r, _) = composed_run(order, "x")?
         assert [(x.key.clone(), x.value.clone()) for x in r.ignored] == [("black: fan", "1")]
+    }
+}
+
+test "the slicer gets the quantity of the nozzles in the project of an order with filaments" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Env.Test } {
+        let folder = work_folder("/tmp")
+        let p = composed_slicer(folder)?
+        assert manifest_stats(p, folder, composed_order(), ["raw.3mf", "print.3mf"])? == [["Standard#1", "Standard#1"], ["Standard#1", "Standard#1"]]
+        remove_folder(folder)?
     }
 }

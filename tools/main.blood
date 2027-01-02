@@ -1,9 +1,9 @@
-/// The program for work on part-grimoire itself: the releases, the documentation, and the pictures of the documentation.
+/// The program for work on part-grimoire itself: the releases, the documentation and its pictures, and the check of the slicers.
 /// It is not in the archive that a user installs. `scripts/tools.sh` builds it and starts it.
 namespace grimoire_tools
 
 pub fn main() -> u8 {
-    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess } {
+    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live } {
         try {
             match cli.parse<Command>(std.os.args())? {
                 .Release(r) => exit_code(try run_release(".", r.apply)),
@@ -12,6 +12,9 @@ pub fn main() -> u8 {
                 .Samples(s) => exit_code(try run_samples(".", s.names)),
                 .Figures(f) => exit_code(try run_figures(".", f.names)),
                 .Headers(h) => exit_code(try run_headers(".", h.names)),
+                .Slicers(s) => exit_code(try run_slicers(".", s.slicer, s.printer, s.part)),
+                .Badges(b) => exit_code(try run_badges(b.results, b.badges)),
+                .Printers => exit_code(try run_printers(".")),
             }
         } catch {
             u => cli.report(u)

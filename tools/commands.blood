@@ -36,6 +36,26 @@ pub struct Headers {
     pub names: Vec<str>
 }
 
+/// Open a print file for each printer in its slicer, and write a status badge for each printer.
+@derive(cli.Command)
+pub struct SlicerCheck {
+    @cli.Command(positional, help: "The slicer: bambu or anycubic")
+    pub slicer: str
+    @cli.Command(help: "The full name of a printer profile. Without it, the tool examines all the printers")
+    pub printer: Vec<str>
+    @cli.Command(help: "Examine only one part of the printers, for example 2/4", default: "")
+    pub part: str
+}
+
+/// Put new results into the folder of the badges.
+@derive(cli.Command)
+pub struct Badges {
+    @cli.Command(positional, help: "The folder with the results")
+    pub results: str
+    @cli.Command(positional, help: "The folder of the badges")
+    pub badges: str
+}
+
 @derive(cli.Command)
 @cli.Command(about: "Tools for work on part-grimoire itself")
 pub enum Command {
@@ -51,6 +71,12 @@ pub enum Command {
     Figures(Figures)
     @cli.Command(help: "Make the title picture of each page of the documentation")
     Headers(Headers)
+    @cli.Command(help: "Open a print file for each printer in its slicer")
+    Slicers(SlicerCheck)
+    @cli.Command(help: "Put new results of the slicers into the folder of the badges")
+    Badges(Badges)
+    @cli.Command(help: "Write the table of the printers in README.md again")
+    Printers
 }
 
 test "the command release reads the option --apply" {
@@ -94,3 +120,21 @@ test "the command headers reads the names of the pages" {
     let .Headers(x) = cli.parse<Command>(["headers", "cli"])? else { assert false }
     assert x.names == ["cli"]
 }
+
+test "the command slicers reads the slicer, the printers, and the part" {
+    let .Slicers(x) = cli.parse<Command>(["slicers", "bambu", "--printer", "a b", "--printer", "c", "--part", "2/4"])? else { assert false }
+    assert x.slicer == "bambu" && x.part == "2/4"
+    assert x.printer == ["a b", "c"]
+}
+
+test "the command slicers without options examines all the printers" {
+    let .Slicers(x) = cli.parse<Command>(["slicers", "anycubic"])? else { assert false }
+    assert x.printer.is_empty() && x.part.is_empty()
+}
+
+test "the command badges reads the two folders" {
+    let .Badges(x) = cli.parse<Command>(["badges", "a", "b"])? else { assert false }
+    assert x.results == "a" && x.badges == "b"
+}
+
+test "the command printers has no options" { assert cli.parse<Command>(["printers"])? is .Printers }

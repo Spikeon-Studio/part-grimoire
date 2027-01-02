@@ -1,0 +1,200 @@
+name: Slicers
+
+# For each printer that part-grimoire knows, make a print file, slice it, and open it in the window of its slicer.
+# On main, the last job writes one status badge for each printer to the branch `badges`. README.md shows the badges.
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - .github/workflows/slicers.yml
+      - .github/actions/**
+      - scripts/tools.sh
+      - tools/*.blood
+      - tools/slicers/**
+      - examples/demo/**
+      - container/**
+      - cli/slicer/**
+      - grimoire/slicer/**
+  pull_request:
+    paths: *paths
+  # A new version of a slicer can find an error in a print file that did not change.
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: slicers-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # This job fills the caches one time. Thus the jobs for the printers do not compile. If the caches are full, it does nothing.
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      image: ${{ steps.keys.outputs.image }}
+      code: ${{ steps.keys.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Calculate the keys of the caches
+        id: keys
+        run: |
+          echo "image=image-${{ hashFiles('workspace.blood', 'container/badbloodcad.commit') }}" >> "$GITHUB_OUTPUT"
+          echo "code=code-${{ hashFiles('*.blood', 'package.lock', 'cli/**', 'container/**', 'examples/demo/**', 'grimoire/**', 'tools/**') }}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v6
+        id: image
+        with:
+          path: out/image.tar
+          key: ${{ steps.keys.outputs.image }}
+          lookup-only: true
+
+      - uses: actions/cache/restore@v6
+        id: code
+        with:
+          path: ~/.cache/badbloodcad
+          key: ${{ steps.keys.outputs.code }}
+          lookup-only: true
+
+      - uses: ./.github/actions/build
+        if: steps.image.outputs.cache-hit != 'true' || steps.code.outputs.cache-hit != 'true'
+        with:
+          image: ${{ steps.keys.outputs.image }}
+          code: ${{ steps.keys.outputs.code }}
+
+      - name: Save the image of the compiler
+        if: steps.image.outputs.cache-hit != 'true'
+        run: docker save -o out/image.tar "$(container/image.sh)"
+      - uses: actions/cache/save@v6
+        if: steps.image.outputs.cache-hit != 'true'
+        with:
+          path: out/image.tar
+          key: ${{ steps.keys.outputs.image }}
+
+      - name: Cast a chapter, because the cache must also have the code of a chapter
+        if: steps.code.outputs.cache-hit != 'true'
+        run: |
+          bin/part-grimoire cast examples/demo --no-manifest --force
+          container/run.sh 'blood cache prune --max-gb 1'
+      - uses: actions/cache/save@v6
+        if: steps.code.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/badbloodcad
+          key: ${{ steps.keys.outputs.code }}
+
+  check:
+    name: ${{ matrix.label }} (${{ matrix.part }} of 4)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        slicer: [bambu, anycubic]
+        # Each part has different printers. Two windows of a slicer on one computer use the same temporary folder, and one of them fails.
+        part: [1, 2, 3, 4]
+        include:
+          - slicer: bambu
+            label: Bambu Studio
+            app: com.bambulab.BambuStudio
+            remote: flathub
+          - slicer: anycubic
+            label: Anycubic Slicer Next
+            app: com.anycubic.AnycubicSlicer
+            remote: anycubic-slicer-next
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/build
+        with:
+          image: ${{ needs.build.outputs.image }}
+          code: ${{ needs.build.outputs.code }}
+
+      - name: Install Flatpak and the hidden display
+        id: flatpak
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends dbus flatpak imagemagick x11-utils xvfb
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak remote-add --user --if-not-exists --from anycubic-slicer-next https://develonrails.github.io/anycubic-slicer-next/anycubic-slicer-next.flatpakrepo
+          echo "commit=$(flatpak remote-info --user --show-commit ${{ matrix.remote }} ${{ matrix.app }})" >> "$GITHUB_OUTPUT"
+
+      # The key has the commit of the slicer. Thus a new version of the slicer is not in the cache, and the next step installs it.
+      - uses: actions/cache/restore@v6
+        id: slicer
+        with:
+          path: ~/.local/share/flatpak
+          key: flatpak-${{ matrix.slicer }}-${{ steps.flatpak.outputs.commit }}
+
+      - name: Install the slicer
+        if: steps.slicer.outputs.cache-hit != 'true'
+        run: flatpak install --user --noninteractive ${{ matrix.remote }} ${{ matrix.app }}
+
+      - uses: actions/cache/save@v6
+        if: matrix.part == 1 && steps.slicer.outputs.cache-hit != 'true'
+        with:
+          path: ~/.local/share/flatpak
+          key: flatpak-${{ matrix.slicer }}-${{ steps.flatpak.outputs.commit }}
+
+      - name: Open a print file for each printer
+        run: dbus-run-session -- out/tools slicers ${{ matrix.slicer }} --part ${{ matrix.part }}/4
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: results-${{ matrix.slicer }}-${{ matrix.part }}
+          path: out/slicers/results
+          if-no-files-found: ignore
+
+      # the print files, and a picture of each window
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: files-${{ matrix.slicer }}-${{ matrix.part }}
+          path: |
+            out/slicers/*/window.png
+            out/slicers/*/demo/pages/demo/print
+          if-no-files-found: ignore
+
+  badges:
+    name: Badges
+    needs: [build, check]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/build
+        with:
+          image: ${{ needs.build.outputs.image }}
+          code: ${{ needs.build.outputs.code }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: results-*
+          path: out/results
+
+      - name: Write the badges to the branch `badges`
+        run: |
+          mkdir -p out/results
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch -q --depth 1 origin badges; then
+            git worktree add -q --detach out/badges FETCH_HEAD
+          else
+            git worktree add -q --orphan -b badges out/badges
+          fi
+          out/tools badges out/results out/badges
+          cd out/badges
+          git add -A
+          git diff --cached --quiet || git commit -qm "Update the badges of the printers"
+          git push -q origin HEAD:refs/heads/badges

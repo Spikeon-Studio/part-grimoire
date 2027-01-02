@@ -2,8 +2,8 @@ Package {
     name: "grimoire_tools"
     src: "."
     entry: "grimoire_tools.main"
-    caps: [.Fs, .Stdio, .Env, .Process]
-    test_caps: [.Fs, .Stdio, .Env, .Process]
+    caps: [.Fs, .Stdio, .Env, .Process, .Clock]
+    test_caps: [.Fs, .Stdio, .Env, .Process, .Clock]
     deps: [
         Dep { name: "image", source: .Blood }
         Dep { name: "regex", source: .Blood }

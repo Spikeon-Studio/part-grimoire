@@ -13,6 +13,8 @@ The function `prints` of an incantation gives the print files. Write it if a pri
 
 If the incantation has no `prints`, or if `prints` gives an empty list, the table `[manifestation]` of the rubric makes one print project. See [The familiar](familiar.md).
 
+Write `prints` in the file that the key `incantation` of the rubric names. part-grimoire does not find it in a different file, and it gives no warning.
+
 Use `prints` only with Bambu Studio. With the familiar `anycubic`, the cast stops with an error.
 
 ## An example

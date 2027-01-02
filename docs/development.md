@@ -67,6 +67,26 @@ container/run.sh 'blood test demo'
 git archive HEAD examples/demo | tar -x -C out && PATH="$PWD/bin:$PATH" cargo run --release --manifest-path glass/check/Cargo.toml -- out/examples/demo
 ```
 
+## Open the print files in the slicers
+
+`scripts/tools.sh slicers` makes a print file for each printer, slices it with the command line of the slicer, and opens it in the window of the slicer. The window is on a hidden display, with an empty home folder and without a network. A dialog is an error. Before you start the tool, install the Flatpak of the slicer, and the packages `xvfb`, `x11-utils`, and `imagemagick`:
+
+```bash
+scripts/tools.sh slicers bambu --printer "Bambu Lab P1S 0.4 nozzle"
+```
+
+Without `--printer`, the tool examines all the printers with a 0.4 mm nozzle. The pictures of the windows and the print files go to `out/slicers`. For the other slicer, write `anycubic`.
+
+The Slicers workflow starts this tool after a change of the code for the slicers, and each week. On `main`, it writes the result of each printer to the branch `badges`. The table in `README.md` shows these results.
+
+The workflow has four jobs for each slicer, and each job examines some of the printers. To examine one part on your computer, write `--part 2/4`. The job `Build` puts the compiler and the compiled code into a cache, and the other jobs use this cache. The slicer also has a cache. A new version of the slicer gets a new cache.
+
+If a slicer gets a new printer, the workflow shows a warning. Then write the table again:
+
+```bash
+scripts/tools.sh printers
+```
+
 ## Change the documentation
 
 `scripts/tools.sh` builds the tools in `tools/` and starts one of them. The Claude plugin has a copy of the pages in `docs/`. After a change in a page, make the copy again:
@@ -112,7 +132,7 @@ PATH="$PWD/bin:$PATH" claude --plugin-dir claude
 | `examples` | The example chapters. `roll-holder` needs the STEP files of Multiboard, which are not in this repository |
 | `glass` | The scrying glass, a window in Rust |
 | `scripts` | The start of the tools, and the script that makes the archive of a release |
-| `tools` | The tools for the releases, the documentation, and the pictures |
+| `tools` | The tools for the releases, the documentation, and the pictures, and the check of the slicers |
 
 ## How a cast runs a chapter
 

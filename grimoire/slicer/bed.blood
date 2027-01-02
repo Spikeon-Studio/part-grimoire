@@ -25,7 +25,8 @@ pub fn Bed.depth(b: Bed) -> f64 { b.y1 - b.y0 }
 pub fn Presets.bed(p: Presets, printer: str) -> Bed fails { Error } {
     let points: Vec<(f64, f64)> = []
     for corner in p.flat("machine", printer)?.texts_of("printable_area") {
-        let v = [std.num.parse_f64(x) ?? std.f64.NAN for x in corner.split("x")]
+        // the profile of the X2D has a space after a corner
+        let v = [std.num.parse_f64(x) ?? std.f64.NAN for x in std.text.trim(corner).split("x")]
         if v.len() != 2 || std.f64.is_nan(v[0]) || std.f64.is_nan(v[1]) { fail Error { message: "the profile of $printer has a wrong corner of the bed: $corner" } }
         points.push((v[0], v[1]))
     }
@@ -104,6 +105,8 @@ test "the bed of a printer comes from its profile" {
     let b = bed_of_corners("\"0x0\", \"256x0\", \"256x200\", \"0x200\"")?
     assert b.width() == 256.0 && b.depth() == 200.0
 }
+
+test "a corner of a bed can have a space at its end" { assert bed_of_corners("\"0x0\", \"256x0\", \"256x256\", \"0x256 \"")?.depth() == 256.0 }
 
 test "the front left corner of a bed can be different from zero" {
     let b = bed_of_corners("\"-10x-20\", \"110x-20\", \"110x100\", \"-10x100\"")?

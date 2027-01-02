@@ -1,0 +1,71 @@
+/// The windows of a slicer on a display.
+namespace grimoire_tools
+
+/// The titles of the windows in the output of `xwininfo -root -tree`. A slicer also has a small window with the name of its program.
+pub fn titles_of(tree: str) -> Vec<str> {
+    [m[1].clone() for m in matches_of(tree, "(?m)^     0x[0-9a-f]+ \"(.*)\": \\(\"(.*?)\" ") if m[1] != m[2]]
+}
+
+/// Why the project is not open. An empty text means that it is open and that there is no dialog.
+pub fn window_error(titles: Vec<str>, project: str) -> str {
+    let dialogs = [t.clone() for t in titles if !t.contains(project)]
+    if !dialogs.is_empty() { return "the slicer shows a dialog: ${std.text.join(dialogs, ", ")}" }
+    if titles.is_empty() { "the slicer did not open the project" } else { "" }
+}
+
+/// Look each second, until `look` gives an empty text for `calm` seconds. After `most` seconds, the last text is an error.
+pub fn wait_until_calm(calm: u64, most: u64, look: () -> str from {} fails E) needs { std.sys.Clock } fails { Error, E } {
+    let (clock, calm_since): (std.time.Timer, Option<u64>) = (std.time.Timer.start(), .None)
+    loop {
+        std.time.sleep(std.time.seconds(1))
+        let text = look()?
+        let now = clock.elapsed_ms()
+        if text.is_empty() {
+            let since = calm_since ?? now
+            if now - since >= calm * 1000 { return }
+            calm_since = .Some(since)
+        } else {
+            calm_since = .None
+        }
+        if now >= most * 1000 { fail Error { message: if text.is_empty() { "the window of the slicer did not stay open" } else { text } } }
+    }
+}
+
+/// The windows of a slicer with a dialog, as `xwininfo` shows them. For the tests.
+priv const TREE: str = """
+  Root window id: 0x50e (the root window) (has no name)
+     4 children:
+     0x2005ad "Setup Wizard": ("bambu-studio" "BambuStudio")  820x660+390+170  +390+170
+     0x200030 "* demo": ("bambu-studio" "BambuStudio")  1200x800+200+100  +200+100
+        0x2000db "a part of the window": ()  689x729+511+71  +711+171
+     0x200031 (has no name): ("bambu-studio" "BambuStudio")  10x10+0+0  +0+0
+     0x200027 "bambu-studio": ("bambu-studio" "BambuStudio")  200x200+0+0  +0+0
+"""
+
+test "the titles are those of the windows of the slicer" { assert titles_of(TREE) == ["Setup Wizard", "* demo"] }
+
+test "a window with the name of the project is open" { for title in ["demo", "* demo", "demo（Personal Mode）"] { assert window_error([title.clone()], "demo").is_empty() } }
+
+test "a dialog is an error" { assert window_error(["demo", "Warning"], "demo") == "the slicer shows a dialog: Warning" }
+
+test "no window is an error" { assert window_error([], "demo") == "the slicer did not open the project" }
+
+/// The result of a wait of 3 seconds, and its time in seconds. `looks` has the text of each second, and the last text stays. For the tests.
+priv fn waited(looks: Vec<str>, most: u64) -> (str, u64) {
+    provide { std.sys.Clock.Test } {
+        let (clock, k): (std.time.Timer, u64) = (std.time.Timer.start(), 0)
+        let result: Result<(), Error> = try wait_until_calm(3, most, { =>
+            k += 1
+            looks[std.num.min(k, looks.len()) - 1].clone()
+        })
+        (message_of(result), clock.elapsed_ms() / 1000)
+    }
+}
+
+test "the wait ends when the project is open for the full time" { assert waited(["no window", ""], 60) == ("ok", 5) }
+
+test "a dialog that appears later starts the time again" { assert waited(["", "", "a dialog", ""], 60) == ("ok", 7) }
+
+test "a dialog that stays is an error at the limit" { assert waited(["", "a dialog"], 10) == ("a dialog", 10) }
+
+test "a window that opens at the limit is an error" { assert waited(["a dialog", "a dialog", ""], 4) == ("the window of the slicer did not stay open", 4) }

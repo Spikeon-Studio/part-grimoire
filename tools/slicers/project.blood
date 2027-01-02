@@ -1,0 +1,126 @@
+/// The checks of one print file: its settings, the command line of the slicer, and the window of the slicer.
+namespace grimoire_tools
+
+priv const PROJECT_SETTINGS: str = "Metadata/project_settings.config"
+
+/// Make sure that the print file is for this printer, and that it has the wall generator Arachne.
+pub fn check_settings(path: str, printer: str) needs { std.sys.Fs } fails { Error } {
+    let bytes = read_bytes(path)?
+    let text: Option<str> = try { zip.Archive.from_bytes(bytes[..])?.bytes(PROJECT_SETTINGS, zip.Options {})?.to_str()? }
+    let settings: Option<std.json.Value> = try std.json.Value.parse(text ?? "")
+    let .Some(all) = settings else { fail Error { message: "the print file has no settings" } }
+    for (key, want) in [("printer_settings_id", printer.clone()), ("wall_generator", "arachne")] {
+        let value = if all.get_view(key) is .Some(v) { v.as_str() ?? "" } else { "" }
+        if value != want { fail Error { message: "$key is '$value', not '$want'" } }
+    }
+}
+
+/// Slice the project with its own settings. The slicer gives a different exit code if it finds an incorrect value or incorrect G-code.
+/// `folder` gets the sliced file.
+pub fn slice_project(b: Bench, project: str, folder: str, seconds: u64 = 300) needs { std.sys.Fs, std.sys.Process } fails { Error } {
+    let r = run_program("/", words_of(b.slicer, ["--slice", "0", "--outputdir", folder.clone(), "--export-3mf", "sliced.gcode.3mf", project.clone()]), seconds)?
+    if r.code != 0 || !(std.sys.Fs.exists("$folder/sliced.gcode.3mf") ?? false) {
+        fail Error { message: "the slicer did not slice the print file (exit code ${r.code}): ${end_of_text("${r.text}${r.errors}", 800)}" }
+    }
+}
+
+/// Open the project in the window of the slicer, and make a picture of the display. The project must be open for `calm` seconds without
+/// a dialog. `most` is the limit in seconds.
+pub fn open_project(b: Bench, project: str, picture: str, calm: u64 = 10, most: u64 = 180) needs { std.sys.Process, std.sys.Clock } fails { Error } {
+    let window = start_program(words_of(b.slicer, [project.clone()]), .Null)?
+    let name = (std.path.file_name(project) ?? "").replace(".3mf", "")
+    let result: Result<(), Error> = try wait_until_calm(calm, most, { =>
+        let end: Option<Option<std.sys.Exit>> = try window.try_wait()
+        if end is .Some(.Some(_)) { fail Error { message: "the slicer stopped" } }
+        window_error(titles_of(run_program("/", b.windows)?.text), name)
+    })
+    let photo = try run_program("/", words_of(b.camera, [picture.clone()]))
+    stop_program(move window)
+    result?
+    let _ = photo?
+}
+
+/// The last part of a text, with about `most` bytes.
+pub fn end_of_text(text: str, most: u64) -> str { if text.len() <= most { text.clone() } else { "…${text[text.floor_char_boundary(text.len() - most)..]}" } }
+
+/// The result of the check for a print file with these settings. For the tests.
+priv fn settings_message(settings: str) -> str fails { Error } {
+    let archive = zip.Archive.new()
+    try { archive.put(PROJECT_SETTINGS, std.bytes.of_str(settings)[..], .Stored)? } catch { e => fail Error { message: "$e" } }
+    provide { std.sys.MemFs } {
+        write_file("/a.3mf", archive.to_bytes()[..])?
+        message_of(try check_settings("/a.3mf", "P 0.4 nozzle"))
+    }
+}
+
+test "a print file for the printer with Arachne is correct" { assert settings_message("{\"printer_settings_id\": \"P 0.4 nozzle\", \"wall_generator\": \"arachne\"}")? == "ok" }
+
+test "a print file for a different printer is an error" {
+    assert settings_message("{\"printer_settings_id\": \"Q\", \"wall_generator\": \"arachne\"}")? == "printer_settings_id is 'Q', not 'P 0.4 nozzle'"
+}
+
+test "a print file with a different wall generator is an error" {
+    assert settings_message("{\"printer_settings_id\": \"P 0.4 nozzle\"}")? == "wall_generator is '', not 'arachne'"
+}
+
+test "a print file with settings that are not JSON is an error" { assert settings_message("x")? == "the print file has no settings" }
+
+test "a file that is not a 3MF file is an error" {
+    provide { std.sys.MemFs } {
+        write_file("/a.3mf", [1])?
+        assert message_of(try check_settings("/a.3mf", "P")) == "the print file has no settings"
+    }
+}
+
+/// The result of a slicer that is this shell script. `$1` to `$7` are the words that it gets. For the tests.
+priv fn slice_message(script: str, seconds: u64 = 20) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let folder = std.r#test.TempDir.with_prefix("grimoire-slice")?
+    let path = folder.path()
+    defer (move folder).close_quiet()
+    message_of(try slice_project(Bench { slicer: ["sh", "-c", script.clone(), "sh"], windows: [], camera: [] }, "/p.3mf", path, seconds))
+}
+
+test "a slicer that writes the sliced file is correct" {
+    provide { Computer } { assert slice_message("[ \"$$7\" = /p.3mf ] && touch \"$$4/$$6\"")? == "ok" }
+}
+
+test "a slicer with a different exit code is an error with its words" {
+    provide { Computer } { assert slice_message("touch \"$$4/$$6\"; echo bad value; exit 9")? == "the slicer did not slice the print file (exit code 9): bad value\n" }
+}
+
+test "a slicer that writes no file is an error" {
+    provide { Computer } { assert slice_message("echo done")? == "the slicer did not slice the print file (exit code 0): done\n" }
+}
+
+test "a slicer that does not stop is an error" {
+    provide { Computer } { assert slice_message("sleep 60", 1)?.starts_with("can not run sh: ") }
+}
+
+test "a long text keeps its end" { assert end_of_text("abcdef", 2) == "…ef" }
+
+test "a text that is not too long keeps its start" { assert end_of_text("ab", 2) == "ab" }
+
+/// The result and the words of the camera for a slicer and for a list of windows that are shell scripts. For the tests.
+priv fn open_message(slicer: str, windows: str, most: u64 = 30) -> (str, str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let folder = std.r#test.TempDir.with_prefix("grimoire-window")?
+    let path = folder.path()
+    defer (move folder).close_quiet()
+    let b = Bench { slicer: ["sh", "-c", slicer.clone(), "sh"], windows: ["sh", "-c", windows.clone()], camera: ["sh", "-c", "echo photo > \"$$1\"", "sh"] }
+    let message = message_of(try open_project(b, "/x/demo.3mf", "$path/window.png", 1, most))
+    (message, read_file("$path/window.png") ?? "")
+}
+
+/// A list of windows with one window that has this title. For the tests.
+priv fn window_script(title: str) -> str { "echo '     0x1 \"$title\": (\"a\" \"A\")  1x1+0+0'" }
+
+test "a slicer that opens the project is correct, and the tool makes a picture" {
+    provide { Computer, std.sys.Clock.Live } { assert open_message("[ \"$$1\" = /x/demo.3mf ] && exec sleep 60", window_script("demo"))? == ("ok", "photo\n") }
+}
+
+test "a slicer with a dialog is an error, and the tool makes a picture" {
+    provide { Computer, std.sys.Clock.Live } { assert open_message("exec sleep 60", window_script("Warning"), 3)? == ("the slicer shows a dialog: Warning", "photo\n") }
+}
+
+test "a slicer that stops is an error" {
+    provide { Computer, std.sys.Clock.Live } { assert open_message("exit 0", window_script("demo"))?.0 == "the slicer stopped" }
+}
