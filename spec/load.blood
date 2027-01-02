@@ -140,12 +140,24 @@ priv fn Code.loop_names(mut c: Code, mut h: Heap, st: std.json.Value) -> u64 fai
 }
 
 /// The bytes of a file, or an error with its path.
-pub fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+priv fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
     std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail .Bad { message: "can not read the file $path" } }
 }
 
-priv fn read_json(path: str) -> std.json.Value needs { std.sys.Fs } fails { Error } {
-    let bytes = read_file(path)?
+/// The bytes of a file. The heap remembers its path.
+pub fn Heap.read(mut h: Heap, path: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    if !h.reads.files.contains(path) { h.reads.files.push(path.clone()) }
+    read_file(path)?
+}
+
+/// The names in a folder. A folder that does not exist is empty.
+pub fn Heap.names_in(mut h: Heap, folder: str) -> Vec<str> needs { std.sys.Fs } {
+    if !h.reads.folders.contains(folder) { h.reads.folders.push(folder.clone()) }
+    [entry.name.clone() for entry in std.sys.Fs.list(folder) ?? []]
+}
+
+pub fn Machine.read_json(mut m: Machine, path: str) -> std.json.Value needs { std.sys.Fs } fails { Error } {
+    let bytes = m.heap.read(path)?
     std.json.Value.parse_bytes(bytes) catch { std.json.Bad { .. } => fail .Bad { message: "$path is not JSON" } }
 }
 
@@ -159,7 +171,7 @@ pub fn Machine.load(mut m: Machine, path: str, preset: Vec<(str, Value)>) -> u64
     let key = path.clone()
     for (name, v) in preset { key.push("\n$name=${m.heap.key([v])}") }
     if m.loaded.lookup_str(key) is .Some(at) { return at }
-    let spec = read_json(path)?
+    let spec = m.read_json(path)?
     if text_of(spec, "name").is_empty() { fail .Bad { message: "the spec $path has no name" } }
     let engine = text_of(spec, "engine")
     if !engine.is_empty() { m.need_engine(engine)? }
@@ -200,7 +212,8 @@ priv fn Machine.add_parts(mut m: Machine, at: u64, spec: std.json.Value, seen: V
             let path = m.plain_file(at, name)?
             let more = seen.clone()
             more.push(name)
-            m.add_parts(at, read_json(path)?, more)?
+            let inner = m.read_json(path)?
+            m.add_parts(at, inner, more)?
         }
     }
     let globals = m.programs[at].globals

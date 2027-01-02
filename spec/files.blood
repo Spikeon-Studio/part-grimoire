@@ -52,21 +52,21 @@ priv fn Machine.json_value(mut m: Machine, v: std.json.Value) -> Value {
 }
 
 /// The newest folder `v1`, `v2`, ... in a folder, or none.
-priv fn newest_version(folder: str) -> Option<str> needs { std.sys.Fs } {
+priv fn Machine.newest_version(mut m: Machine, folder: str) -> Option<str> needs { std.sys.Fs } {
     let best: Option<(u64, str)> = .None
-    for entry in std.sys.Fs.list(folder) ?? [] {
-        if !entry.name.starts_with("v") { continue }
-        let n = std.num.parse_u64(entry.name[1..entry.name.len()]) ?? 0
+    for name in m.heap.names_in(folder) {
+        if !name.starts_with("v") { continue }
+        let n = std.num.parse_u64(name[1..name.len()]) ?? 0
         if n == 0 { continue }
         if best is .Some(b) { if b.0 >= n { continue } }
-        best = .Some((n, entry.name.clone()))
+        best = .Some((n, name.clone()))
     }
     if best is .Some(b) { .Some(b.1) } else { .None }
 }
 
 /// The path of the spec of a different part, for example `acoustic/bridges/plain` or `acoustic/bridges/plain/v2`. The specs
 /// are in `<catalog>/models/<slot>/<part>/<version>/<catalog>_<slot>_<part>__spec.json`.
-priv fn part_path(folder: str, name: str) -> str needs { std.sys.Fs } fails { Error } {
+priv fn Machine.part_path(mut m: Machine, folder: str, name: str) -> str needs { std.sys.Fs } fails { Error } {
     let parts = name.split("/")
     if parts.len() != 3 && parts.len() != 4 { fail .Bad { message: "the part $name must be catalog/slot/part or catalog/slot/part/vN" } }
     for p in parts { if p.is_empty() || p.contains(".") { fail .Bad { message: "the part $name is not correct" } } }
@@ -76,7 +76,7 @@ priv fn part_path(folder: str, name: str) -> str needs { std.sys.Fs } fails { Er
     if at < 2 { fail .Bad { message: "the spec is not in a folder \"models\", so it can not use the part $name" } }
     let root = std.text.join(words.slice(0, at - 2), "/")
     let base = "$root/${parts[0]}/models/${parts[1]}/${parts[2]}"
-    let version: Option<str> = if parts.len() == 4 { .Some(parts[3].clone()) } else { newest_version(base) }
+    let version: Option<str> = if parts.len() == 4 { .Some(parts[3].clone()) } else { m.newest_version(base) }
     let inner = if version is .Some(v) { "$base/$v" } else { base }
     let path = "$inner/${parts[0]}_${parts[1]}_${parts[2]}__spec.json"
     if !file_exists(path) { fail .Missing { name: "the spec of the part $name" } }
@@ -107,8 +107,10 @@ pub fn Machine.file_function(mut m: Machine, name: str, args: Arguments, program
     if name == "with_params" { return .Some(m.with_params(program, args)?) }
     let folder = m.programs[program].folder.clone()
     if name == "meta" {
-        for entry in std.sys.Fs.list(folder) ?? [] {
-            if entry.name.ends_with("__meta.json") { return .Some(m.json_value(read_json(std.path.join(folder, entry.name))?)) }
+        for file in m.heap.names_in(folder) {
+            if !file.ends_with("__meta.json") { continue }
+            let found = m.read_json(std.path.join(folder, file))?
+            return .Some(m.json_value(found))
         }
         fail .Bad { message: "the folder of the part has no meta.json" }
     }
@@ -118,9 +120,15 @@ pub fn Machine.file_function(mut m: Machine, name: str, args: Arguments, program
     .Some(match name {
         "here" => m.heap.text(m.plain_file(program, word)?)
         "exists" => .Flag(file_exists(m.inside(program, word)?))
-        "read_json" => m.json_value(read_json(m.inside(program, word)?)?)
-        "dxf" => .Shape(dxf_shape(read_file(m.listed_file(program, word)?)?)?)
-        "part" => .Program(m.load(part_path(folder, word)?, [])?)
+        "read_json" => {
+            let found = m.read_json(m.inside(program, word)?)?
+            m.json_value(found)
+        }
+        "dxf" => .Shape(dxf_shape(m.heap.read(m.listed_file(program, word)?)?)?)
+        "part" => {
+            let path = m.part_path(folder, word)?
+            .Program(m.load(path, [])?)
+        }
         _ => {
             let path = m.plain_file(program, "${m.programs[program].name}__spec--$word.json")?
             if !file_exists(path) { fail .Bad { message: "there is no spec $path" } }
@@ -138,6 +146,8 @@ test "a part uses the newest version of a different part" {
         let p = load_text(mut m, "/r/c/models/s/a", "a", r#"{"name": "a"}"#)?
         assert answer(mut m, p, "part('c/s/other').N") == "10"
         assert answer(mut m, p, "part('c/s/other/v2').N") == "2"
+        assert m.heap.reads.files == ["/r/c/models/s/a/a__spec.json", "/r/c/models/s/other/v10/c_s_other__spec.json", "/r/c/models/s/other/v2/c_s_other__spec.json"].to_vec()
+        assert m.heap.reads.folders == ["/r/c/models/s/other"].to_vec()
         assert answer(mut m, p, "part('c/s/nothing').N") == "missing: the spec of the part c/s/nothing"
         assert answer(mut m, p, "part('c/../other')").starts_with("bad: ")
     }

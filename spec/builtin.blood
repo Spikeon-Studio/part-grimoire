@@ -2,13 +2,14 @@
 namespace spec
 
 /// The names of the functions. `Machine.builtin` runs them.
-priv const BUILTINS: [str; 77] = [
-    "abs", "acos", "all", "any", "asin", "atan", "atan2", "bool", "both_sides", "ceil", "circle", "copysign", "cos", "degrees",
-    "dict", "dist", "distinct", "dxf", "engine", "enumerate", "exists", "filter", "flatten", "float", "floor", "frozenset", "get",
-    "here", "hypot", "index", "int", "is_plan", "items", "join", "keys", "kind_of", "len", "list", "map", "max", "merge", "meta",
-    "min", "mirror_x", "part", "partial", "polygon", "ptp", "radians", "range", "read_json", "record", "replace", "repr",
-    "reversed", "round", "set", "setitem", "sibling", "sin", "slice", "sorted", "split", "sqrt", "starts", "ends", "str", "sum",
-    "tan", "toward", "tuple", "values", "with_engine", "with_params", "without", "z_slab", "zip",
+priv const BUILTINS: [str; 84] = [
+    "abs", "acos", "all", "along_x", "along_y", "along_z", "any", "asin", "atan", "atan2", "bool", "both_sides", "box2",
+    "ceil", "circle", "copysign", "corner_round", "cos", "degrees", "dict", "dist", "distinct", "dxf", "ends", "engine",
+    "enumerate", "exists", "filter", "flatten", "float", "floor", "frozenset", "get", "here", "hypot", "index", "int",
+    "is_plan", "items", "join", "keys", "kind_of", "len", "list", "map", "max", "merge", "meta", "min", "mirror_x", "part",
+    "partial", "polygon", "ptp", "radians", "range", "read_json", "record", "replace", "repr", "reversed", "round",
+    "rounded_rect", "set", "setitem", "sibling", "sin", "slice", "sorted", "split", "sqrt", "starts", "str", "sum", "tan",
+    "toward", "tuple", "union_all", "values", "with_engine", "with_params", "without", "z_slab", "zip",
 ]
 
 pub fn is_builtin(name: str) -> bool {
@@ -487,6 +488,7 @@ pub fn Machine.builtin(mut m: Machine, name: str, args: Arguments, frame: u64) -
     if m.heap.data(name, args)? is .Some(v) { return v }
     if m.higher(name, args, frame)? is .Some(v) { return v }
     if m.heap.drawing(name, args)? is .Some(v) { return v }
+    if m.heap.sketch(name, args)? is .Some(v) { return v }
     if m.file_function(name, args, m.frames[frame].program)? is .Some(v) { return v }
     fail .Missing { name: name.clone() }
 }

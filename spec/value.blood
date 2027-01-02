@@ -53,15 +53,24 @@ pub fn Error.text(e: Error) -> str {
     }
 }
 
-/// The long values of a program.
+/// The files and the folders that the specs used. A build tool can compare them to know if a part changed.
+pub struct Reads {
+    pub files: Vec<str>
+    pub folders: Vec<str>
+}
+
+/// The long values of a program, and the files that it read.
 pub struct Heap {
+    pub reads: Reads
     priv texts: Vec<str>
     priv places: Map<str, u64>
     priv lists: Vec<Vec<Value>>
     priv tables: Vec<Vec<(Value, Value)>>
 }
 
-pub fn Heap.new() -> Heap { Heap { texts: [], places: Map.new(), lists: [], tables: [] } }
+pub fn Heap.new() -> Heap {
+    Heap { reads: Reads { files: [], folders: [] }, texts: [], places: Map.new(), lists: [], tables: [] }
+}
 
 /// The number of a text. Two equal texts have the same number.
 pub fn Heap.intern(mut h: Heap, text: str) -> u64 {
