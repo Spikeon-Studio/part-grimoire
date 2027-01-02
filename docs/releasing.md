@@ -51,7 +51,7 @@ The release commit records the source of the decision and the confidence.
 
 ## The native libraries
 
-The workflows need the native libraries of badbloodcad. The first run compiles them, and GitHub keeps them in its cache. A change of their source starts a new build, which can take an hour.
+The workflows need the native libraries of badbloodcad. The release `native` of badbloodcad has them as one compiled file. The first run downloads this file, and GitHub keeps the result in its cache. If the pinned commit of badbloodcad changes how it compiles them, and nobody published the new file, the workflow compiles them. This can take 30 minutes.
 
 To use a new version of badbloodcad, write its commit to `container/badbloodcad.commit`.
 

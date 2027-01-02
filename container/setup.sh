@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Get all that the compiler needs: badbloodcad, its native libraries, the Docker image, and the Blood packages.
-# A step that is already complete does nothing. The first run compiles OpenCascade, which can take 30 minutes.
+# A step that is already complete does nothing. The first run takes some minutes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 say() { printf '==> %s\n' "$*"; }
@@ -11,7 +11,7 @@ if ! docker image inspect "$image" >/dev/null 2>&1; then
     docker build -t "$image" "$library/container"
 fi
 if [ ! -f "$library/lib/vendor/lib/libbadbloodcad_shim.a" ]; then
-    say "Making the native libraries. This can take 30 minutes"
+    say "Getting the native libraries"
     "$library/container/native.sh"
 fi
 say "Getting the Blood packages"

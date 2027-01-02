@@ -5,7 +5,7 @@
 #   ./install.sh --uninstall   remove the command and its link
 #
 # In the archive of a release, the script copies the command that is in the archive. In a checkout of the repository, it
-# first builds the command, which can take 30 minutes. It also makes the Docker image with the Blood compiler, and gets
+# first builds the command, which takes some minutes. It also makes the Docker image with the Blood compiler, and gets
 # the Blood packages. You need Docker and a Linux computer with an x86-64 processor.
 #
 # PART_GRIMOIRE_HOME   the folder for the copy, default ~/.local/share/part-grimoire. The copy is in its folder `blood`.
