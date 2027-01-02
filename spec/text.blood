@@ -1,0 +1,160 @@
+/// The methods of a text.
+namespace spec
+
+priv fn is_space(c: u8) -> bool { c == ' ' || (c >= 9 && c <= 13) }
+
+/// The text without the letters of `signs` at its start and its end. No signs: the spaces.
+priv fn stripped(text: str, signs: Option<str>, at_start: bool, at_end: bool) -> str {
+    let (low, high): (u64, u64) = (0, text.len())
+    let set = signs ?? " \t\n\r"
+    while at_start && low < high && set.contains(text[low..low + size_at(text, low)]) { low += size_at(text, low) }
+    while at_end && low < high {
+        let start = std.text.floor_char_boundary(text, high - 1)
+        if !set.contains(text[start..high]) { break }
+        high = start
+    }
+    text[low..high].clone()
+}
+
+/// The number of bytes of the letter at this position.
+priv fn size_at(text: str, at: u64) -> u64 {
+    let end = at + 1
+    while end < text.len() && !std.text.is_char_boundary(text, end) { end += 1 }
+    end - at
+}
+
+/// The parts of a text between the signs. No sign: the words between the spaces. `most` limits the number of cuts, and -1
+/// is no limit.
+pub fn Heap.split(mut h: Heap, text: str, sign: Option<str>, most: i64) -> Value {
+    let parts: Vec<Value> = []
+    if sign is .Some(s) {
+        let rest: u64 = 0
+        while most < 0 || parts.len().to_i64() < most {
+            let at = text.find_from(s, rest) ?? text.len()
+            if at == text.len() { break }
+            parts.push(h.text(text[rest..at].clone()))
+            rest = at + s.len()
+        }
+        parts.push(h.text(text[rest..text.len()].clone()))
+        return h.items(parts)
+    }
+    let at: u64 = 0
+    while true {
+        while at < text.len() && is_space(text.byte(at)) { at += 1 }
+        if at == text.len() { break }
+        let end = at
+        if most >= 0 && parts.len().to_i64() >= most { end = text.len() }
+        while end < text.len() && !is_space(text.byte(end)) { end += 1 }
+        parts.push(h.text(text[at..end].clone()))
+        at = end
+    }
+    h.items(parts)
+}
+
+/// The same as `split`, but the cuts start at the end of the text.
+priv fn Heap.split_end(mut h: Heap, text: str, sign: str, most: i64) -> Value {
+    let all = text.split(sign)
+    let cuts = all.len() - 1
+    let keep: u64 = if most < 0 || most.to_u64() >= cuts { 0 } else { cuts - most.to_u64() }
+    let parts: Vec<Value> = [h.text(std.text.join(all.slice(0, keep + 1), sign))]
+    for i in keep + 1..all.len() { parts.push(h.text(all[i])) }
+    h.items(parts)
+}
+
+/// Each word starts with a capital letter, as `title` of Python.
+priv fn titled(text: str) -> str {
+    let bytes: Vec<u8> = []
+    let is_start = true
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let is_small = c >= 'a' && c <= 'z'
+        let is_large = c >= 'A' && c <= 'Z'
+        bytes.push(if is_small && is_start { c - 32 } else if is_large && !is_start { c + 32 } else { c })
+        is_start = !(is_small || is_large || c >= 128)
+    }
+    bytes.to_str() ?? text.clone()
+}
+
+pub fn Heap.text_method(mut h: Heap, text: str, name: str, args: Arguments) -> Value fails { Error } {
+    let texts: Vec<str> = []
+    for v in args.values { if v is .Text(at) { texts.push(h.text_at(at)) } }
+    let first: Option<str> = if texts.is_empty() { .None } else { .Some(texts[0].clone()) }
+    match name {
+        "title" => h.text(titled(text))
+        "lower" => h.text(std.text.lower(text))
+        "upper" => h.text(std.text.upper(text))
+        "capitalize" => {
+            let size = if text.is_empty() { 0 } else { size_at(text, 0) }
+            h.text("${std.text.upper(text[0..size].clone())}${std.text.lower(text[size..text.len()].clone())}")
+        }
+        "strip" => h.text(stripped(text, first, true, true))
+        "lstrip" => h.text(stripped(text, first, true, false))
+        "rstrip" => h.text(stripped(text, first, false, true))
+        "split" | "rsplit" => {
+            let b = args.bind(name, ["sep", "maxsplit"])?
+            let most = b.whole("maxsplit", -1)?
+            let sign: Option<str> = if b.value("sep").is_some() { .Some(b.text("sep", h)?) } else { .None }
+            if name == "split" { return h.split(text, sign, most) }
+            let .Some(s) = sign else { fail .Missing { name: "rsplit() with no sign" } }
+            h.split_end(text, s, most)
+        }
+        "startswith" | "endswith" => {
+            let wants: Vec<Value> = match args.one(name)? {
+                .Items(at) => h.list_at(at)
+                v => [v].to_vec()
+            }
+            for v in wants {
+                let part = h.str_of(v, "the text of $name()")?
+                if if name == "startswith" { text.starts_with(part) } else { text.ends_with(part) } { return .Flag(true) }
+            }
+            .Flag(false)
+        }
+        "replace" => {
+            if texts.len() != 2 { fail .Bad { message: "replace() takes 2 texts" } }
+            h.text(text.replace(texts[0], texts[1]))
+        }
+        "removeprefix" | "removesuffix" => {
+            let part = first ?? ""
+            let (size, all) = (part.len(), text.len())
+            if name == "removeprefix" && text.starts_with(part) { return h.text(text[size..all].clone()) }
+            if name == "removesuffix" && text.ends_with(part) { return h.text(text[0..all - size].clone()) }
+            h.text(text)
+        }
+        "zfill" => {
+            let width = args.one(name)?.whole("the width of zfill()")?
+            let has_sign = text.starts_with("-") || text.starts_with("+")
+            let (sign, digits) = if has_sign { (text[0..1].clone(), text[1..text.len()].clone()) } else { ("", text.clone()) }
+            let pad = ""
+            while (std.text.char_count(text) + pad.len()).to_i64() < width { pad.push("0") }
+            h.text("$sign$pad$digits")
+        }
+        _ => fail .Bad { message: "a text has no .$name()" }
+    }
+}
+
+// The values come from the interpreter in Python.
+test "the methods of a text give the same values as in Python" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        assert differences([
+            ("'hello world'.title()", "'Hello World'"),
+            ("'Hello'.lower()", "'hello'"),
+            ("'Hello'.upper()", "'HELLO'"),
+            ("'hELLO'.capitalize()", "'Hello'"),
+            ("'  a '.strip()", "'a'"),
+            ("'xxaxx'.strip('x')", "'a'"),
+            ("'xxaxx'.lstrip('x')", "'axx'"),
+            ("'xxaxx'.rstrip('x')", "'xxa'"),
+            ("'a,b,c'.split(',')", "('a', 'b', 'c')"),
+            ("'a,b,c'.split(',', 1)", "('a', 'b,c')"),
+            ("'a,b,c'.rsplit(',', 1)", "('a,b', 'c')"),
+            ("' a b '.split()", "('a', 'b')"),
+            ("'abc'.startswith('a')", "True"),
+            ("'abc'.endswith(('x', 'c'))", "True"),
+            ("'aaa'.replace('a', 'b')", "'bbb'"),
+            ("'pre_x'.removeprefix('pre_')", "'x'"),
+            ("'x_suf'.removesuffix('_suf')", "'x'"),
+            ("'7'.zfill(3)", "'007'"),
+            ("'-7'.zfill(4)", "'-007'"),
+        ])? == ""
+    }
+}

@@ -1,0 +1,223 @@
+/// Read a DXF file with its true arcs and splines. `badbloodcad.dxf` makes lines from them.
+namespace spec
+
+/// The entity types that `dxf_curves` reads.
+priv const DXF_KINDS: [str; 5] = ["LINE", "ARC", "CIRCLE", "SPLINE", "LWPOLYLINE"]
+
+priv struct DxfPart {
+    priv kind: str
+    /// Each group code with its numbers.
+    priv numbers: Map<u64, Vec<f64>>
+}
+
+priv fn dxf_error(message: str) -> Error { .Stop { message: "DXF: $message" } }
+
+priv fn DxfPart.first(part: DxfPart, code: u64) -> f64 fails { Error } {
+    let .Some(list) = part.numbers.lookup(code) else { fail dxf_error("the ${part.kind} has no group code $code") }
+    list[0]
+}
+
+priv fn DxfPart.flag(part: DxfPart) -> bool {
+    let .Some(list) = part.numbers.lookup(70) else { return false }
+    list[0].to_i64() % 2 == 1
+}
+
+priv fn DxfPart.points(part: DxfPart) -> Vec<(f64, f64)> fails { Error } {
+    let (xs, ys) = (part.numbers.lookup(10) ?? [], part.numbers.lookup(20) ?? [])
+    if xs.is_empty() || xs.len() != ys.len() { fail dxf_error("the ${part.kind} has no control points") }
+    [(xs[i], ys[i]) for i in 0..xs.len()]
+}
+
+/// The entities of the file in their order.
+priv fn dxf_parts(data: [u8]) -> Vec<DxfPart> fails { Error } {
+    let text = std.text.from_utf8_lossy(data)
+    let lines = text.lines()
+    let out: Vec<DxfPart> = []
+    let is_inside = false
+    let is_known = false
+    let at: u64 = 0
+    while at + 1 < lines.len() {
+        let (code, value) = (lines[at].trim(), lines[at + 1].trim())
+        at += 2
+        if !is_inside {
+            is_inside = code == "2" && value == "ENTITIES"
+            continue
+        }
+        if code == "0" {
+            if value == "ENDSEC" { break }
+            if !DXF_KINDS.to_vec().contains(value) { fail dxf_error("the entity type $value is not supported") }
+            is_known = true
+            out.push(DxfPart { kind: value.clone(), numbers: Map.new() })
+            continue
+        }
+        if !is_known { continue }
+        let key = std.num.parse_u64(code) ?? std.u64.MAX
+        let wants_number = (key >= 10 && key <= 59) || (key >= 70 && key <= 79) || key == 230
+        if !wants_number { continue }
+        let number = std.num.parse_f64(value) catch { std.Malformed { .. } => fail dxf_error("the value $value is not a number") }
+        let last = out.len() - 1
+        let list = out[last].numbers.remove(key) ?? []
+        list.push(number)
+        out[last].numbers.insert(key, list)
+    }
+    out
+}
+
+/// The curves of a DXF file with the entities LINE, ARC, CIRCLE, SPLINE (with control points), and LWPOLYLINE (with lines
+/// only). Lines that touch each other become one path.
+pub fn dxf_curves(data: [u8]) -> Vec<badbloodcad.Curve> fails { Error } {
+    let out: Vec<badbloodcad.Curve> = []
+    let lines: Vec<((f64, f64), (f64, f64))> = []
+    for part in dxf_parts(data)? {
+        if part.numbers.lookup(230) is .Some(up) { if up[0] < 0.0 { fail dxf_error("the ${part.kind} points down") } }
+        match part.kind {
+            "LINE" => lines.push(((part.first(10)?, part.first(20)?), (part.first(11)?, part.first(21)?)))
+            "ARC" => out.push(.Arc((part.first(10)?, part.first(20)?), part.first(40)?, part.first(50)?, part.first(51)?))
+            "CIRCLE" => out.push(.Circle((part.first(10)?, part.first(20)?), part.first(40)?))
+            "LWPOLYLINE" => {
+                for bulge in part.numbers.lookup(42) ?? [] { if bulge != 0.0 { fail dxf_error("an LWPOLYLINE with arcs is not supported") } }
+                out.push(.Points(part.points()?, part.flag()))
+            }
+            _ => {
+                let weights = part.numbers.lookup(41) ?? []
+                let knots = part.numbers.lookup(40) ?? []
+                if knots.is_empty() { fail dxf_error("the SPLINE has no knots") }
+                out.push(.Spline(badbloodcad.Spline { degree: part.first(71)?.to_u32(), knots, points: part.points()?, weights }))
+            }
+        }
+    }
+    for (points, is_closed) in joined_lines(lines) { out.push(.Points(points.clone(), is_closed)) }
+    out
+}
+
+/// The name of a point for the search of the lines that touch it.
+priv fn place_key(p: (f64, f64)) -> (i64, i64) {
+    (std.f64.round_ties_even(p.0 * 1e6).to_i64(), std.f64.round_ties_even(p.1 * 1e6).to_i64())
+}
+
+/// Each path of the lines, and true if it is closed. A path stops at a point where three or more lines touch.
+priv fn joined_lines(lines: Vec<((f64, f64), (f64, f64))>) -> Vec<(Vec<(f64, f64)>, bool)> {
+    let at: Map<(i64, i64), Vec<u64>> = Map.new()
+    for i in 0..lines.len() {
+        for p in [lines[i].0, lines[i].1] {
+            let list = at.remove(place_key(p)) ?? []
+            list.push(i)
+            at.insert(place_key(p), list)
+        }
+    }
+    let used = Vec.filled(lines.len(), false)
+    let out: Vec<(Vec<(f64, f64)>, bool)> = []
+    for i in 0..lines.len() {
+        if used[i] { continue }
+        used[i] = true
+        let forward = walked([lines[i].0, lines[i].1], lines, at, mut used)
+        if place_key(forward[0]) == place_key(forward[forward.len() - 1]) && forward.len() > 3 {
+            forward.truncate(forward.len() - 1)
+            out.push((forward, true))
+            continue
+        }
+        let back = walked([lines[i].1, lines[i].0], lines, at, mut used)
+        back.reverse()
+        back.truncate(back.len() - 2)
+        back.append_copy(forward)
+        out.push((back, false))
+    }
+    out
+}
+
+/// Add the next lines to a path.
+priv fn walked(
+    start: Vec<(f64, f64)>, lines: Vec<((f64, f64), (f64, f64))>, at: Map<(i64, i64), Vec<u64>>, mut used: Vec<bool>,
+) -> Vec<(f64, f64)> {
+    let path = start.clone()
+    while true {
+        let key = place_key(path[path.len() - 1])
+        let near = at.lookup(key) ?? []
+        if near.len() != 2 { break }
+        let next = if !used[near[0]] { near[0] } else { near[1] }
+        if used[next] { break }
+        used[next] = true
+        path.push(if place_key(lines[next].0) == key { lines[next].1 } else { lines[next].0 })
+    }
+    path
+}
+
+/// The shape of a DXF file. An outline inside another outline is a hole.
+pub fn dxf_shape(data: [u8], options: badbloodcad.Joined = badbloodcad.Joined {}) -> badbloodcad.Shape
+    needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    badbloodcad.curves_shape(dxf_curves(data)?, options)?
+}
+
+/// A DXF file with these entities. Each entity is its type and its group codes.
+priv fn dxf_example(parts: Vec<(str, Vec<(str, str)>)>) -> Vec<u8> {
+    let out = "0\nSECTION\n2\nENTITIES\n"
+    for (kind, codes) in parts {
+        out.push("0\n$kind\n8\n0\n")
+        for (code, value) in codes { out.push(" $code\n$value\n") }
+    }
+    out.push("0\nENDSEC\n0\nEOF\n")
+    std.bytes.of_str(out)
+}
+
+priv fn line_example(x0: str, y0: str, x1: str, y1: str) -> (str, Vec<(str, str)>) {
+    ("LINE", [("10", x0.clone()), ("20", y0.clone()), ("11", x1.clone()), ("21", y1.clone())])
+}
+
+/// A square of 10 mm from four lines in a mixed sequence.
+priv fn four_lines() -> Vec<(str, Vec<(str, str)>)> {
+    [line_example("0", "0", "10", "0"), line_example("10", "10", "0", "10"), line_example("10", "0", "10", "10"), line_example("0", "10", "0", "0")]
+}
+
+test "lines in a mixed sequence make one closed outline" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert number_text(rounded(dxf_shape(dxf_example(four_lines()))?.area()?, 6)) == "100.0"
+    }
+}
+
+test "a circle inside an outline is a true round hole" {
+    let parts = four_lines()
+    parts.push(("CIRCLE", [("10", "5"), ("20", "5"), ("40", "2")]))
+    provide { badbloodcad.Kernel.Exact } {
+        assert number_text(rounded(dxf_shape(dxf_example(parts))?.area()?, 6)) == number_text(rounded(100.0 - 4.0 * std.f64.PI, 6))
+    }
+}
+
+test "only the largest outline stays when the caller asks for it" {
+    let parts = four_lines()
+    parts.push(("CIRCLE", [("10", "5"), ("20", "5"), ("40", "2")]))
+    provide { badbloodcad.Kernel.Exact } {
+        assert number_text(rounded(dxf_shape(dxf_example(parts), largest: true)?.area()?, 6)) == "100.0"
+    }
+}
+
+test "arcs and lines make one outline" {
+    let parts = [
+        line_example("-5", "0", "5", "0"),
+        ("ARC", [("10", "0"), ("20", "0"), ("40", "5"), ("50", "0"), ("51", "180")]),
+    ]
+    provide { badbloodcad.Kernel.Exact } {
+        let area = dxf_shape(dxf_example(parts.to_vec()))?.area()?
+        assert number_text(rounded(area, 6)) == number_text(rounded(12.5 * std.f64.PI, 6))
+    }
+}
+
+test "a closed LWPOLYLINE is an outline" {
+    let corners = [("70", "1"), ("10", "0"), ("20", "0"), ("10", "4"), ("20", "0"), ("10", "4"), ("20", "3")]
+    provide { badbloodcad.Kernel.Exact } {
+        assert number_text(rounded(dxf_shape(dxf_example([("LWPOLYLINE", corners.to_vec())]))?.area()?, 6)) == "6.0"
+    }
+}
+
+/// The message of the error for a file with this entity.
+priv fn dxf_fault(kind: str, codes: Vec<(str, str)>) -> str {
+    let found = dxf_curves(dxf_example([(kind.clone(), codes.clone())])) catch { e => return e.text() }
+    "${found.len()} curves"
+}
+
+test "a file with a part that the reader does not know gives an error" {
+    assert dxf_fault("INSERT", []) == "DXF: the entity type INSERT is not supported"
+    assert dxf_fault("CIRCLE", [("10", "5"), ("20", "5")]) == "DXF: the CIRCLE has no group code 40"
+    assert dxf_fault("CIRCLE", [("10", "a")]) == "DXF: the value a is not a number"
+    assert dxf_fault("LWPOLYLINE", [("10", "0"), ("20", "0"), ("42", "0.5")]) == "DXF: an LWPOLYLINE with arcs is not supported"
+    assert dxf_fault("SPLINE", [("10", "0"), ("20", "0"), ("71", "3")]) == "DXF: the SPLINE has no knots"
+}

@@ -1,0 +1,322 @@
+/// Run an expression.
+namespace spec
+
+pub fn Machine.eval(mut m: Machine, at: u64, frame: u64) -> Value needs { World } fails { Error, badbloodcad.Error } {
+    m.spend()?
+    match m.code.node(at) {
+        .Constant(v) => v
+        .Name(name) => m.name(name, frame)?
+        .Expression(node, text) => {
+            let before = m.text
+            m.text = text
+            let value = m.eval(node, frame)?
+            m.text = before
+            value
+        }
+        .Sequence(links) => {
+            let list = m.spread(links, frame)?
+            m.heap.items(list)
+        }
+        .Binary(op, a, b) => {
+            let left = m.eval(a, frame)?
+            let right = m.eval(b, frame)?
+            m.heap.binary(op, left, right)?
+        }
+        .Unary(op, a) => {
+            let value = m.eval(a, frame)?
+            m.heap.unary(op, value)?
+        }
+        .All(links) => m.first_with(false, links, frame)?
+        .Any(links) => m.first_with(true, links, frame)?
+        .Compare(first, links) => m.compare(first, links, frame)?
+        .Choice(condition, yes, no) => {
+            let is_yes = m.is_true(condition, frame)?
+            m.eval(if is_yes { yes } else { no }, frame)?
+        }
+        .Subscript(a, place) => {
+            let target = m.eval(a, frame)?
+            let where = m.eval(place, frame)?
+            m.heap.subscript(target, where)?
+        }
+        .Slice(a, b, c) => {
+            let start = m.eval(a, frame)?
+            let end = m.eval(b, frame)?
+            let step = m.eval(c, frame)?
+            m.heap.slice(start, end, step)
+        }
+        .Absent => .Nothing
+        .Table(links) => m.table(links, frame)?
+        .Join(links) => {
+            let parts: Vec<Value> = []
+            for i in links.start..links.end { parts.push(m.eval(m.code.linked(i), frame)?) }
+            m.heap.joined(parts)?
+        }
+        .Format(a, format) => {
+            let value = m.eval(a, frame)?
+            let how = m.eval(format, frame)?
+            let text = if how is .Nothing { m.heap.plain(value) } else { m.in_format(value, how)? }
+            m.heap.text(text)
+        }
+        .Each(value, loops) => {
+            let found = m.each(.None, value, loops, frame)?
+            m.heap.items([p.1 for p in found])
+        }
+        .EachPair(key, value, loops) => {
+            let pairs: Vec<(Value, Value)> = []
+            for (k, v) in m.each(.Some(key), value, loops, frame)? { m.heap.put(mut pairs, k, v) }
+            m.heap.table(pairs)
+        }
+        .Attribute(a, name) => {
+            let target = m.eval(a, frame)?
+            if target is .Record(table) {
+                let .Some(v) = m.heap.entry(table, .Text(name)) else {
+                    fail .Bad { message: "the record has no field ${m.heap.text_at(name)}" }
+                }
+                return v
+            }
+            m.member(target, name)?
+        }
+        .Call(function, links) => m.call_node(function, links, frame)?
+        .Unreadable(text) => fail .Missing { name: m.heap.text_at(text) }
+        _ => fail .Bad { message: "this is not an expression" }
+    }
+}
+
+priv fn Machine.in_format(mut m: Machine, value: Value, format: Value) -> str fails { Error } {
+    let how = m.heap.str_of(format, "a format")?
+    if value is .Text(_) { if how.is_empty() { return m.heap.plain(value) } }
+    formatted(value, how)?
+}
+
+pub fn Machine.is_true(mut m: Machine, at: u64, frame: u64) -> bool needs { World } fails { Error, badbloodcad.Error } {
+    let value = m.eval(at, frame)?
+    m.heap.is_true(value)?
+}
+
+/// The values of a list. `*a` gives each entry of `a`.
+priv fn Machine.spread(mut m: Machine, links: Links, frame: u64) -> Vec<Value> needs { World } fails { Error, badbloodcad.Error } {
+    let out: Vec<Value> = []
+    for i in links.start..links.end {
+        let node = m.code.linked(i)
+        if m.code.node(node) is .Spread(a) {
+            let list = m.eval(a, frame)?
+            out.append_copy(m.heap.list_of(list, "the value after *")?)
+        } else { out.push(m.eval(node, frame)?) }
+    }
+    out
+}
+
+/// The first value that is true (for `or`) or false (for `and`), or the last value.
+priv fn Machine.first_with(mut m: Machine, want: bool, links: Links, frame: u64) -> Value
+    needs { World } fails { Error, badbloodcad.Error } {
+    let value: Value = .Nothing
+    for i in links.start..links.end {
+        value = m.eval(m.code.linked(i), frame)?
+        if m.heap.is_true(value)? == want { return value }
+    }
+    value
+}
+
+/// `a < b < c` is true if each comparison is true. The comparison of an array gives an array of truth values.
+pub fn Machine.compare(mut m: Machine, first: u64, links: Links, frame: u64) -> Value
+    needs { World } fails { Error, badbloodcad.Error } {
+    let left = m.eval(first, frame)?
+    let found: Value = .Flag(true)
+    let at = links.start
+    while at < links.end {
+        let .Operator(op) = m.code.node(m.code.linked(at)) else { fail .Bad { message: "this is not a comparison" } }
+        let right = m.eval(m.code.linked(at + 1), frame)?
+        found = m.heap.array_compare(op, left, right)? ?? .Flag(m.heap.compare(op, left, right)?)
+        left = right
+        at += 2
+        if at < links.end && !m.heap.is_true(found)? { return found }
+    }
+    found
+}
+
+pub fn Machine.table(mut m: Machine, links: Links, frame: u64) -> Value needs { World } fails { Error, badbloodcad.Error } {
+    let pairs: Vec<(Value, Value)> = []
+    let at = links.start
+    while at < links.end {
+        let (key, node) = (m.code.linked(at), m.code.linked(at + 1))
+        at += 2
+        if m.code.node(key) is .Absent {
+            let more = m.eval(node, frame)?
+            for (k, v) in m.heap.pairs_of(more, "the value after **")? { m.heap.put(mut pairs, k, v) }
+            continue
+        }
+        let k = m.eval(key, frame)?
+        let v = m.eval(node, frame)?
+        m.heap.put(mut pairs, k, v)
+    }
+    m.heap.table(pairs)
+}
+
+/// The key and the value for each turn of the loops. All the loops have one frame.
+priv fn Machine.each(mut m: Machine, key: Option<u64>, value: u64, loops: Links, frame: u64) -> Vec<(Value, Value)>
+    needs { World } fails { Error, badbloodcad.Error } {
+    let inner = m.inner(frame)
+    let out: Vec<(Value, Value)> = []
+    m.turn(key, value, loops, inner, mut out)?
+    m.close(inner)
+    out
+}
+
+priv fn Machine.turn(mut m: Machine, key: Option<u64>, value: u64, loops: Links, frame: u64, mut out: Vec<(Value, Value)>)
+    needs { World } fails { Error, badbloodcad.Error } {
+    if loops.start == loops.end {
+        let k: Value = if key is .Some(node) { m.eval(node, frame)? } else { .Nothing }
+        out.push((k, m.eval(value, frame)?))
+        if out.len() > MAX_ITEMS { fail .Bad { message: "a list is longer than $MAX_ITEMS" } }
+        return
+    }
+    let .Loop(names, list, tests) = m.code.node(m.code.linked(loops.start)) else { fail .Bad { message: "this is not a loop" } }
+    let found = m.eval(list, frame)?
+    for item in m.heap.list_of(found, "the list of a loop")? {
+        m.spend()?
+        m.assign(names, item, frame)?
+        let is_wanted = true
+        for i in tests.start..tests.end {
+            if !m.is_true(m.code.linked(i), frame)? {
+                is_wanted = false
+                break
+            }
+        }
+        if is_wanted { m.turn(key, value, Links { start: loops.start + 1, end: loops.end }, frame, mut out)? }
+    }
+}
+
+/// Give a value to a name, or the entries of a list to the names. `*a` gets the entries that the other names do not get.
+pub fn Machine.assign(mut m: Machine, names: u64, value: Value, frame: u64) fails { Error } {
+    let links = match m.code.node(names) {
+        .Name(name) => {
+            m.set(frame, name, value)
+            return
+        }
+        .Spread(name) => {
+            m.assign(name, value, frame)?
+            return
+        }
+        .Sequence(links) => links
+        _ => fail .Bad { message: "this is not a name" }
+    }
+    let list = m.heap.list_of(value, "the value for the names")?
+    let count = links.end - links.start
+    let star: Option<u64> = .None
+    for i in 0..count { if m.code.node(m.code.linked(links.start + i)) is .Spread(_) { star = .Some(i) } }
+    if list.len() != count && (star.is_none() || list.len() + 1 < count) {
+        fail .Bad { message: "${list.len()} values for $count names" }
+    }
+    let at: u64 = 0
+    for i in 0..count {
+        let name = m.code.linked(links.start + i)
+        if star == .Some(i) {
+            let size = list.len() + 1 - count
+            m.assign(name, m.heap.items(list.slice(at, at + size)), frame)?
+            at += size
+        } else {
+            m.assign(name, list[at], frame)?
+            at += 1
+        }
+    }
+}
+
+pub fn Machine.arguments(mut m: Machine, links: Links, frame: u64) -> Arguments
+    needs { World } fails { Error, badbloodcad.Error } {
+    let (values, names): (Vec<Value>, Vec<(str, Value)>) = ([], [])
+    for i in links.start..links.end {
+        let node = m.code.linked(i)
+        match m.code.node(node) {
+            .Keyword(name, a) => {
+                let value = m.eval(a, frame)?
+                names.push((m.heap.text_at(name), value))
+            }
+            .SpreadTable(a) => {
+                let table = m.eval(a, frame)?
+                for (k, v) in m.heap.pairs_of(table, "the value after **")? {
+                    names.push((m.heap.str_of(k, "the name of an argument")?, v))
+                }
+            }
+            .Spread(a) => {
+                let list = m.eval(a, frame)?
+                values.append_copy(m.heap.list_of(list, "the value after *")?)
+            }
+            _ => values.push(m.eval(node, frame)?)
+        }
+    }
+    Arguments { values, names }
+}
+
+priv fn Machine.call_node(mut m: Machine, function: u64, links: Links, frame: u64) -> Value
+    needs { World } fails { Error, badbloodcad.Error } {
+    if m.code.node(function) is .Attribute(a, name) {
+        let target = m.eval(a, frame)?
+        match target {
+            .Space(_) | .Program(_) => {
+                let member = m.member(target, name)?
+                let args = m.arguments(links, frame)?
+                return m.call(member, args, frame)?
+            }
+            _ => {
+                let args = m.arguments(links, frame)?
+                if target is .Record(at) { if m.heap.entry(at, .Text(name)) is .Some(v) { return m.call(v, args, frame)? } }
+                return m.heap.method(target, m.heap.text_at(name), args)?
+            }
+        }
+    }
+    let callee = m.eval(function, frame)?
+    let args = m.arguments(links, frame)?
+    m.call(callee, args, frame)?
+}
+
+// The values come from the interpreter in Python.
+test "the expressions have the same values as in Python" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        assert differences([
+            ("1 + 2 * 3", "7"),
+            ("7 / 2", "3.5"),
+            ("-7 // 2", "-4"),
+            ("-7 % 3", "2"),
+            ("7.5 // 2", "3.0"),
+            ("-7.5 % 2", "0.5"),
+            ("2 ** 10", "1024"),
+            ("2 ** -1", "0.5"),
+            ("2 ** 0.5", "1.4142135623730951"),
+            ("1e22", "1e+22"),
+            ("0.1 + 0.2", "0.30000000000000004"),
+            ("1 / 3", "0.3333333333333333"),
+            ("1e-7", "1e-07"),
+            ("True + 1", "2"),
+            ("not 0", "True"),
+            ("1 < 2 < 3", "True"),
+            ("1 < 2 > 3", "False"),
+            ("3 in (1, 2, 3)", "True"),
+            ("'a' in 'cat'", "True"),
+            ("'x' not in {'x': 1}", "False"),
+            ("None is None", "True"),
+            ("1 if 0 else 2", "2"),
+            ("(1, 2) + (3,)", "(1, 2, 3)"),
+            ("(1, 2) * 2", "(1, 2, 1, 2)"),
+            ("'ab' * 3", "'ababab'"),
+            ("'a' + 'b'", "'ab'"),
+            ("(1, 2, 3)[-1]", "3"),
+            ("(1, 2, 3, 4, 5)[1:4]", "(2, 3, 4)"),
+            ("(1, 2, 3, 4, 5)[::-1]", "(5, 4, 3, 2, 1)"),
+            ("(1, 2, 3, 4, 5)[-2:]", "(4, 5)"),
+            ("'hello'[1:3]", "'el'"),
+            ("{'a': 1, 'b': (1, 2.0)}", "{'a': 1, 'b': (1, 2.0)}"),
+            ("{'a': 1}['a']", "1"),
+            ("{**{'a': 1}, 'b': 2}", "{'a': 1, 'b': 2}"),
+            ("[i * i for i in range(5)]", "(0, 1, 4, 9, 16)"),
+            ("[i for i in range(10) if i % 3 == 0]", "(0, 3, 6, 9)"),
+            ("[(a, b) for a in (1, 2) for b in (3, 4)]", "((1, 3), (1, 4), (2, 3), (2, 4))"),
+            ("{k: v * 2 for k, v in {'a': 1, 'b': 2}.items()} if False else 0", "0"),
+            ("{k: k + 1 for k in (1, 2)}", "{1: 2, 2: 3}"),
+            ("f'{3.14159:.2f} mm'", "'3.14 mm'"),
+            ("f'{5:03d}'", "'005'"),
+            ("f'{WIDTH}x{DEPTH}'", "'20x10.0'"),
+            ("f'{1.5:g}'", "'1.5'"),
+            ("(1, 2, 3, 4)[slice(1, 3)]", "(2, 3)"),
+        ])? == ""
+    }
+}

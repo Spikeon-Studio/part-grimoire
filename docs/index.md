@@ -35,5 +35,6 @@ You write a part as a config file and CAD code. The code is in the language [Blo
 | --- | --- |
 | [Rubric reference](rubric.md) | Each table and key of `rubric.toml`, with its type and default |
 | [Command reference](cli.md) | All commands and options |
+| [Part specs](specs.md) | The package `spec`: a part from a JSON file, for a program that writes parts |
 | [Development](development.md) | How to build part-grimoire, its tests, and the comparison with version 1 |
 | [Releases](releasing.md) | The version, the Release workflow, and how Jev sets the level |

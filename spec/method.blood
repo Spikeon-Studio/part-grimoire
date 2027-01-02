@@ -1,0 +1,332 @@
+/// The methods of a solid and of a shape.
+namespace spec
+
+/// The numbers of a matrix with this number of rows and columns. A last row of the form 0 0 0 1 has no effect.
+priv fn Heap.matrix(mut h: Heap, v: Value, rows: u64, columns: u64) -> Vec<f64> fails { Error } {
+    let out: Vec<f64> = []
+    let found = h.list_of(v, "a matrix")?
+    if found.len() < rows { fail .Bad { message: "the matrix must have $rows rows" } }
+    for i in 0..rows {
+        let row = h.numbers(found[i], "a row of a matrix")?
+        if row.len() != columns { fail .Bad { message: "a row of the matrix must have $columns numbers" } }
+        out.append_copy(row)
+    }
+    out
+}
+
+/// The sides of a box as a list: the smallest x, y, and z, and the largest.
+priv fn Heap.box_values(mut h: Heap, b: badbloodcad.Bounds, is_flat: bool) -> Value {
+    if is_flat { return h.items([.Number(b.x0), .Number(b.y0), .Number(b.x1), .Number(b.y1)]) }
+    h.items([.Number(b.x0), .Number(b.y0), .Number(b.z0), .Number(b.x1), .Number(b.y1), .Number(b.z1)])
+}
+
+pub fn Bound.place(b: Bound, name: str) -> Option<f64> fails { Error } {
+    if b.value(name) is .Some(v) { .Some(v.number(name)?) } else { .None }
+}
+
+/// The methods that give a different solid with the same form.
+priv fn Heap.placed(mut h: Heap, s: badbloodcad.Solid, name: str, args: Arguments) -> Option<badbloodcad.Solid>
+    needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    .Some(match name {
+        "move" | "translate" | "mirror" => {
+            let b = args.bind(name, ["x", "y", "z"])?
+            let (x, y, z) = (b.number("x", 0.0)?, b.number("y", 0.0)?, b.number("z", 0.0)?)
+            if name == "mirror" { s.mirror(x: x, y: y, z: z)? } else { s.translate(x: x, y: y, z: z)? }
+        }
+        "rotate" => {
+            let b = args.bind(name, ["x", "y", "z", "origin"])?
+            let origin = b.point3("origin", (0.0, 0.0, 0.0), mut h)?
+            s.rotate(x: b.number("x", 0.0)?, y: b.number("y", 0.0)?, z: b.number("z", 0.0)?, origin: origin)?
+        }
+        "scale" => {
+            let b = args.bind(name, ["x", "y", "z"])?
+            s.scale(x: b.number("x", 1.0)?, y: b.number("y", 1.0)?, z: b.number("z", 1.0)?)?
+        }
+        "transform" => {
+            let k = h.matrix(args.one(name)?, 3, 4)?
+            s.transform([k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7], k[8], k[9], k[10], k[11]])?
+        }
+        "orient" => {
+            let b = args.bind(name, ["direction", "origin", "x_axis"])?
+            let direction = h.point3(b.need("direction")?, "the direction of orient()")?
+            s.orient(direction, origin: b.point3("origin", (0.0, 0.0, 0.0), mut h)?, x_axis: b.axis("x_axis", mut h)?)?
+        }
+        "align" => {
+            let b = args.bind(name, ["xmin", "x", "xmax", "ymin", "y", "ymax", "zmin", "z", "zmax"])?
+            s.align(
+                xmin: b.place("xmin")?, x: b.place("x")?, xmax: b.place("xmax")?, ymin: b.place("ymin")?, y: b.place("y")?,
+                ymax: b.place("ymax")?, zmin: b.place("zmin")?, z: b.place("z")?, zmax: b.place("zmax")?,
+            )?
+        }
+        _ => return .None
+    })
+}
+
+/// The methods that give a solid with a different form.
+priv fn Heap.changed(mut h: Heap, s: badbloodcad.Solid, name: str, args: Arguments) -> Option<badbloodcad.Solid>
+    needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    .Some(match name {
+        "trim_by_plane" => {
+            let b = args.bind(name, ["x", "y", "z", "offset"])?
+            let (x, y, z) = (b.number("x", 0.0)?, b.number("y", 0.0)?, b.number("z", 0.0)?)
+            s.trim_by_plane(x: x, y: y, z: z, offset: b.number("offset", 0.0)?)?
+        }
+        "minkowski_sum" => s.minkowski_sum(args.one(name)?.solid("the value of minkowski_sum()")?)?
+        "minkowski_difference" => s.minkowski_difference(args.one(name)?.solid("the value of minkowski_difference()")?)?
+        "hull" => {
+            let all: Vec<badbloodcad.Solid> = [s]
+            for other in solids_of(args.values, name)? { all.push(other) }
+            badbloodcad.hull(all)?
+        }
+        "simplify" => s.simplify(tolerance: args.bind(name, ["tolerance"])?.number("tolerance", 0.0)?)?
+        "prune" => {
+            let b = args.bind(name, ["min_volume", "largest_only"])?
+            s.prune(min_volume: b.number("min_volume", 0.001)?, largest_only: b.flag("largest_only", false, h)?)?
+        }
+        "refine" => s.refine(args.bind(name, ["n"])?.whole("n", 2)?.to_u32())?
+        "refine_edges" => s.refine_edges(args.one(name)?.number("the length of refine_edges()")?)?
+        "refine_to_length" => s.refine_to_length(args.one(name)?.number("the length of refine_to_length()")?)?
+        "smooth" => {
+            let b = args.bind(name, ["n", "min_sharp_angle", "min_smoothness"])?
+            s.smooth(
+                parts: b.whole("n", 4)?.to_u32(), min_sharp_angle: b.number("min_sharp_angle", 52.5)?,
+                min_smoothness: b.number("min_smoothness", 0.0)?,
+            )?
+        }
+        "fillet" | "chamfer" => {
+            let b = args.bind(name, if name == "fillet" { ["radius", "edges"] } else { ["distance", "edges"] })?
+            let size = b.need_number(if name == "fillet" { "radius" } else { "distance" })?
+            let edges: Vec<badbloodcad.Edge> = []
+            for v in b.list("edges", mut h)? {
+                let .Edge(e) = v else { fail .Bad { message: "the edges of $name() can not have ${v.kind()}" } }
+                edges.push(e)
+            }
+            if name == "fillet" { s.fillet(size, edges)? } else { s.chamfer(size, edges)? }
+        }
+        "as_original" => s.as_original()?
+        "tag" => s.tag(args.bind(name, ["name"])?.text("name", h)?)?
+        _ => return .None
+    })
+}
+
+/// The methods that measure a solid or cut it.
+priv fn Heap.solid_method(mut h: Heap, s: badbloodcad.Solid, name: str, args: Arguments) -> Value
+    needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    if h.placed(s, name, args)? is .Some(a) { return .Solid(a) }
+    if h.changed(s, name, args)? is .Some(a) { return .Solid(a) }
+    match name {
+        "volume" | "get_volume" => .Number(s.volume()?)
+        "surface_area" | "get_surface_area" => .Number(s.surface_area()?)
+        "bounding_box" => h.box_values(s.bounds()?, false)
+        "is_empty" => .Flag(s.is_empty()?)
+        "is_exact" => .Flag(s.is_exact()?)
+        "genus" => .Whole(s.genus()?)
+        "num_tri" => .Whole(s.num_tri()?.to_i64())
+        "num_vert" => .Whole(s.num_vert()?.to_i64())
+        "num_edge" => .Whole(s.num_edge()?.to_i64())
+        "decompose" => {
+            let bodies = s.decompose()?
+            h.items([Value.Solid(a) for a in bodies])
+        }
+        "edges" => {
+            let b = args.bind(name, ["between", "kind"])?
+            let faces: (str, str) = ("", "")
+            if b.value("between") is .Some(v) {
+                let names = h.list_of(v, "the faces of edges()")?
+                if names.len() != 2 { fail .Bad { message: "edges() needs the names of 2 faces" } }
+                faces = (h.str_of(names[0], "the name of a face")?, h.str_of(names[1], "the name of a face")?)
+            }
+            let kind: badbloodcad.EdgeKind = match if b.value("kind").is_some() { b.text("kind", h)? } else { "" } {
+                "convex" => .Convex
+                "concave" => .Concave
+                _ => .Any
+            }
+            let found = s.edges(between: faces, kind: kind)?
+            h.items([Value.Edge(e) for e in found])
+        }
+        "contains" => .Flag(s.contains(h.point3(args.one(name)?, "the point of contains()")?)?)
+        "min_gap" => {
+            let b = args.bind(name, ["other", "search_length"])?
+            .Number(s.min_gap(b.solid("other")?, search_length: b.number("search_length", 0.0)?)?)
+        }
+        "project" => .Shape(s.project()?)
+        "slice" => .Shape(s.slice(args.bind(name, ["z"])?.number("z", 0.0)?)?)
+        "section" => {
+            let b = args.bind(name, ["normal", "origin", "x_axis"])?
+            let normal = b.point3("normal", (0.0, 0.0, 1.0), mut h)?
+            let origin = b.point3("origin", (0.0, 0.0, 0.0), mut h)?
+            .Shape(s.section(normal: normal, origin: origin, x_axis: b.axis("x_axis", mut h)?)?)
+        }
+        "split" | "split_by_plane" => {
+            let parts = if name == "split" { s.split(args.one(name)?.solid("the value of split()")?)? } else {
+                let b = args.bind(name, ["x", "y", "z", "offset"])?
+                let (x, y, z) = (b.number("x", 0.0)?, b.number("y", 0.0)?, b.number("z", 0.0)?)
+                s.split_by_plane(x: x, y: y, z: z, offset: b.number("offset", 0.0)?)?
+            }
+            h.items([.Solid(parts.0), .Solid(parts.1)])
+        }
+        _ => fail .Missing { name: "Solid.$name" }
+    }
+}
+
+/// The methods that give a different flat shape.
+priv fn Heap.drawn(mut h: Heap, s: badbloodcad.Shape, name: str, args: Arguments) -> Option<badbloodcad.Shape>
+    needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    .Some(match name {
+        "move" | "translate" | "mirror" => {
+            let b = args.bind(name, ["x", "y"])?
+            let (x, y) = (b.number("x", 0.0)?, b.number("y", 0.0)?)
+            if name == "mirror" { s.mirror(x: x, y: y)? } else { s.translate(x: x, y: y)? }
+        }
+        "rotate" => {
+            let b = args.bind(name, ["z", "origin"])?
+            let origin: (f64, f64) = if b.value("origin") is .Some(v) { h.point(v, "the origin of rotate()")? } else { (0.0, 0.0) }
+            s.rotate(b.need_number("z")?, origin: origin)?
+        }
+        "scale" => {
+            let b = args.bind(name, ["x", "y"])?
+            s.scale(x: b.number("x", 1.0)?, y: b.number("y", 1.0)?)?
+        }
+        "transform" => {
+            let k = h.matrix(args.one(name)?, 2, 3)?
+            s.transform([k[0], k[1], k[2], k[3], k[4], k[5]])?
+        }
+        "align" => {
+            let b = args.bind(name, ["xmin", "x", "xmax", "ymin", "y", "ymax"])?
+            s.align(
+                xmin: b.place("xmin")?, x: b.place("x")?, xmax: b.place("xmax")?, ymin: b.place("ymin")?, y: b.place("y")?,
+                ymax: b.place("ymax")?,
+            )?
+        }
+        "offset" => {
+            let b = args.bind(name, ["delta", "join_type", "miter_limit", "circular_segments"])?
+            let join: badbloodcad.Join = if b.value("join_type").is_some() { join_of(b.text("join_type", h)?)? } else { .Miter }
+            s.offset(
+                b.need_number("delta")?, join: join, miter_limit: b.number("miter_limit", 2.0)?,
+                segments: b.segments("circular_segments")?,
+            )?
+        }
+        "simplify" => s.simplify(args.one(name)?.number("the distance of simplify()")?)?
+        "refine_to_length" => s.refine_to_length(args.one(name)?.number("the length of refine_to_length()")?)?
+        "hull" => {
+            let all: Vec<badbloodcad.Shape> = [s]
+            for other in shapes_of(args.values, name)? { all.push(other) }
+            badbloodcad.hull2d(all)?
+        }
+        _ => return .None
+    })
+}
+
+/// The methods that make a solid from a flat shape.
+priv fn Heap.raised(mut h: Heap, s: badbloodcad.Shape, name: str, args: Arguments) -> Option<badbloodcad.Solid>
+    needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    .Some(match name {
+        "extrude" => {
+            let b = args.bind(name, ["height", "fn", "twist", "scale_top", "center"])?
+            let top: (f64, f64) = if b.value("scale_top") is .Some(v) { h.point(v, "the scale of extrude()")? } else { (1.0, 1.0) }
+            s.extrude(
+                b.need_number("height")?, twist: b.number("twist", 0.0)?, slices: b.segments("fn")?, scale_top: top,
+                center: b.flag("center", false, h)?,
+            )?
+        }
+        "revolve" => {
+            let b = args.bind(name, ["z", "fn"])?
+            s.revolve(z: b.number("z", 360.0)?, segments: b.segments("fn")?)?
+        }
+        "extrude_to" => {
+            let b = args.bind(name, ["other", "height", "center"])?
+            s.extrude_to(b.shape("other")?, b.need_number("height")?, center: b.flag("center", false, h)?)?
+        }
+        "round_top" => {
+            let b = args.bind(name, ["r", "height", "walls"])?
+            let walls: Option<badbloodcad.Shape> = if b.value("walls").is_some() { .Some(b.shape("walls")?) } else { .None }
+            s.round_top(b.need_number("r")?, height: b.number("height", 0.0)?, walls: walls)?
+        }
+        "round_top_variable" => {
+            let b = args.bind(name, ["rmax", "height"])?
+            s.round_top_variable(b.need_number("rmax")?, b.need_number("height")?)?
+        }
+        "ball_sweep" => s.ball_sweep(args.one(name)?.number("the radius of ball_sweep()")?)?
+        _ => return .None
+    })
+}
+
+/// The methods that measure a flat shape.
+priv fn Heap.shape_method(mut h: Heap, s: badbloodcad.Shape, name: str, args: Arguments) -> Value
+    needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    if h.drawn(s, name, args)? is .Some(a) { return .Shape(a) }
+    if h.raised(s, name, args)? is .Some(a) { return .Solid(a) }
+    match name {
+        "area" => .Number(s.area()?)
+        "bounds" => h.box_values(s.bounds()?, true)
+        "is_empty" => .Flag(s.is_empty()?)
+        "is_exact" => .Flag(s.is_exact()?)
+        "num_contour" => .Whole(s.num_contour()?.to_i64())
+        "num_vert" => .Whole(s.num_vert()?.to_i64())
+        "decompose" => {
+            let pieces = s.decompose()?
+            h.items([Value.Shape(a) for a in pieces])
+        }
+        "to_polygons" => {
+            let loops: Vec<Value> = []
+            for points in s.to_polygons()? {
+                let found: Vec<Value> = []
+                for (x, y) in points { found.push(h.items([.Number(x), .Number(y)])) }
+                loops.push(h.items(found))
+            }
+            h.items(loops)
+        }
+        _ => fail .Missing { name: "Shape.$name" }
+    }
+}
+
+/// Run a method of a value.
+pub fn Heap.method(mut h: Heap, target: Value, name: str, args: Arguments) -> Value
+    needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    match target {
+        .Solid(s) => h.solid_method(s, name, args)?
+        .Shape(s) => h.shape_method(s, name, args)?
+        .Edge(e) if name == "points" => {
+            let found = e.points(step: args.bind(name, ["step"])?.number("step", 0.5)?)?
+            let points: Vec<Value> = []
+            for (x, y, z) in found { points.push(h.items([.Number(x), .Number(y), .Number(z)])) }
+            h.items(points)
+        }
+        .Text(at) => h.text_method(h.text_at(at), name, args)?
+        .Record(at) if name == "replace" => {
+            let fields = h.pairs_at(at)
+            for (key, v) in args.names { h.put(mut fields, h.text(key), v) }
+            h.record(fields)?
+        }
+        _ => fail .Bad { message: "${target.kind()} has no .$name()" }
+    }
+}
+
+// The values come from the interpreter in Python.
+test "the methods of a solid and a shape give the same values as in Python" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        assert differences([
+            ("r6(badcad.union(badcad.cube(1, 1, 1), badcad.cube(1, 1, 1).move(x=3)).volume())", "2.0"),
+            ("r6(badcad.union((badcad.cube(1, 1, 1), badcad.cube(1, 1, 1).move(x=3))).volume())", "2.0"),
+            ("map(r6, badcad.cube(1, 2, 3).rotate(z=90).bounding_box())", "(-2.0, 0.0, 0.0, 0.0, 1.0, 3.0)"),
+            ("map(r6, badcad.cube(1, 2, 3).rotate(z=90, origin=(1, 1, 0)).bounding_box())", "(0.0, 0.0, 0.0, 2.0, 1.0, 3.0)"),
+            ("map(r6, badcad.cube(1, 2, 3).align(x=0, ymin=5, zmax=0).bounding_box())", "(-0.5, 5.0, -3.0, 0.5, 7.0, 0.0)"),
+            ("map(r6, badcad.cube(1, 2, 3).mirror(x=1).bounding_box())", "(-1.0, 0.0, 0.0, 0.0, 2.0, 3.0)"),
+            ("r6(badcad.cube(1, 2, 3).scale(x=2).volume())", "12.0"),
+            ("r6(badcad.square(2, 3).extrude(4).volume())", "24.0"),
+            ("map(r6, badcad.square(2, 3).extrude(4, center=True).bounding_box())", "(0.0, 0.0, -2.0, 2.0, 3.0, 2.0)"),
+            ("r6(badcad.square(2, 3).offset(1).area())", "20.0"),
+            ("r6(badcad.square(2, 3).offset(1, 'round').area())", "19.141593"),
+            ("r6(badcad.square(2, 3).move(x=2).revolve().volume())", "113.097336"),
+            ("r6(badcad.cube(4, 4, 4).slice(2).area())", "16.0"),
+            ("r6(badcad.cube(4, 4, 4).split_by_plane(z=1, offset=1)[0].volume())", "48.0"),
+            ("r6(badcad.cube(4, 4, 4).trim_by_plane(z=1, offset=1).volume())", "48.0"),
+            ("len(badcad.union(badcad.cube(1, 1, 1), badcad.cube(1, 1, 1).move(x=3)).decompose())", "2"),
+            ("r6(badcad.compose((badcad.cube(1, 1, 1), badcad.cube(1, 1, 1).move(x=3))).volume())", "2.0"),
+            ("sorted([(r6(float(x)), r6(float(y))) for x, y in badcad.square(2, 3).to_polygons()[0]])", "((0.0, 0.0), (0.0, 3.0), (2.0, 0.0), (2.0, 3.0))"),
+            ("len(badcad.cube(2, 2, 2).edges())", "12"),
+            ("len(badcad.cube(2, 2, 2).edges(kind='concave'))", "0"),
+            ("len(badcad.cube(2, 2, 2).edges()[0].points())", "2"),
+        ])? == ""
+    }
+}

@@ -1,0 +1,640 @@
+/// Read an expression with the syntax of Python.
+namespace spec
+
+priv struct Parser {
+    priv tokens: Vec<Token>
+    priv at: u64 = 0
+    priv text: str
+}
+
+/// The number of the node for an expression. An expression that is not correct gives a node that fails when the spec
+/// uses it, so an error in one function does not stop the other functions.
+pub fn Code.expression(mut c: Code, mut h: Heap, text: str) -> u64 {
+    let node = c.parse(mut h, text) catch { e => {
+        let message = h.intern("the expression \"$text\": ${e.text()}")
+        return c.add(.Unreadable(message))
+    } }
+    let words = h.intern(text)
+    c.add(.Expression(node, words))
+}
+
+priv fn Code.parse(mut c: Code, mut h: Heap, text: str) -> u64 fails { Error } {
+    let p = Parser { tokens: tokens(text)?, text: text.clone() }
+    let node = p.list_or_one(mut c, mut h)?
+    if p.kind() != .End { return p.refuse()? }
+    node
+}
+
+pub fn Parser.kind(p: Parser) -> TokenKind { p.tokens[p.at].kind }
+priv fn Parser.word(p: Parser) -> str { p.tokens[p.at].text.clone() }
+
+/// True if the next word is this sign or this keyword.
+priv fn Parser.is_at(p: Parser, word: str) -> bool {
+    let t = p.tokens[p.at].kind
+    (t == .Sign || t == .Name) && p.tokens[p.at].text == word
+}
+
+priv fn Parser.is_after(p: Parser, word: str) -> bool {
+    p.at + 1 < p.tokens.len() && p.tokens[p.at + 1].text == word && p.tokens[p.at + 1].kind != .Text
+}
+
+/// Go past the next word if it is this one.
+priv fn Parser.take(mut p: Parser, word: str) -> bool {
+    if !p.is_at(word) { return false }
+    p.at += 1
+    true
+}
+
+pub fn Parser.need(mut p: Parser, word: str) fails { Error } {
+    if !p.take(word) { fail .Bad { message: "there is no \"$word\" before \"${p.word()}\"" } }
+}
+
+priv fn Parser.refuse(p: Parser) -> u64 fails { Error } {
+    if p.kind() == .End { fail .Bad { message: "the expression has no end" } }
+    fail .Bad { message: "\"${p.word()}\" is not correct there" }
+}
+
+/// A value, or a tuple with no brackets.
+priv fn Parser.list_or_one(mut p: Parser, mut c: Code, mut h: Heap) -> u64 fails { Error } {
+    let first = p.starred(mut c, mut h)?
+    if !p.is_at(",") { return first }
+    let parts: Vec<u64> = [first]
+    while p.take(",") {
+        if p.kind() == .End || p.is_at(")") || p.is_at("]") { break }
+        parts.push(p.starred(mut c, mut h)?)
+    }
+    let links = c.link(parts)
+    c.add(.Sequence(links))
+}
+
+priv fn Parser.starred(mut p: Parser, mut c: Code, mut h: Heap) -> u64 fails { Error } {
+    if p.take("*") {
+        let value = p.binary(mut c, mut h, 0)?
+        return c.add(.Spread(value))
+    }
+    p.choice(mut c, mut h)?
+}
+
+priv fn Parser.choice(mut p: Parser, mut c: Code, mut h: Heap) -> u64 fails { Error } {
+    if p.is_at("lambda") { fail .Missing { name: "lambda" } }
+    let yes = p.any(mut c, mut h)?
+    if !p.take("if") { return yes }
+    let condition = p.any(mut c, mut h)?
+    p.need("else")?
+    let no = p.choice(mut c, mut h)?
+    c.add(.Choice(condition, yes, no))
+}
+
+priv fn Parser.any(mut p: Parser, mut c: Code, mut h: Heap) -> u64 fails { Error } {
+    let parts: Vec<u64> = [p.all(mut c, mut h)?]
+    while p.take("or") { parts.push(p.all(mut c, mut h)?) }
+    if parts.len() == 1 { return parts[0] }
+    let links = c.link(parts)
+    c.add(.Any(links))
+}
+
+priv fn Parser.all(mut p: Parser, mut c: Code, mut h: Heap) -> u64 fails { Error } {
+    let parts: Vec<u64> = [p.negated(mut c, mut h)?]
+    while p.take("and") { parts.push(p.negated(mut c, mut h)?) }
+    if parts.len() == 1 { return parts[0] }
+    let links = c.link(parts)
+    c.add(.All(links))
+}
+
+priv fn Parser.negated(mut p: Parser, mut c: Code, mut h: Heap) -> u64 fails { Error } {
+    if p.take("not") {
+        let value = p.negated(mut c, mut h)?
+        return c.add(.Unary(.Not, value))
+    }
+    p.comparison(mut c, mut h)?
+}
+
+priv fn Parser.compare_op(mut p: Parser) -> Option<CompareOp> {
+    if p.is_at("not") && p.is_after("in") {
+        p.at += 2
+        return .Some(.NotIn)
+    }
+    if p.is_at("is") && p.is_after("not") {
+        p.at += 2
+        return .Some(.IsNot)
+    }
+    if p.kind() != .Sign && p.kind() != .Name { return .None }
+    let op: CompareOp = match p.word() {
+        "==" => .Equal
+        "!=" => .NotEqual
+        "<" => .Less
+        "<=" => .LessEqual
+        ">" => .Greater
+        ">=" => .GreaterEqual
+        "in" => .In
+        "is" => .Is
+        _ => return .None
+    }
+    p.at += 1
+    .Some(op)
+}
+
+priv fn Parser.comparison(mut p: Parser, mut c: Code, mut h: Heap) -> u64 fails { Error } {
+    let first = p.binary(mut c, mut h, 0)?
+    let parts: Vec<u64> = []
+    while true {
+        let .Some(op) = p.compare_op() else { break }
+        parts.push(c.add(.Operator(op)))
+        parts.push(p.binary(mut c, mut h, 0)?)
+    }
+    if parts.is_empty() { return first }
+    let links = c.link(parts)
+    c.add(.Compare(first, links))
+}
+
+/// The operator at this level: `|`, `^`, `&`, then `+`, and then `*`.
+priv fn Parser.binary_op(p: Parser, level: u64) -> Option<BinaryOp> {
+    if p.kind() != .Sign { return .None }
+    let (op, its_level): (BinaryOp, u64) = match p.word() {
+        "|" => (.Or, 0)
+        "^" => (.Xor, 1)
+        "&" => (.And, 2)
+        "+" => (.Add, 3)
+        "-" => (.Subtract, 3)
+        "*" => (.Multiply, 4)
+        "/" => (.Divide, 4)
+        "//" => (.FloorDivide, 4)
+        "%" => (.Remainder, 4)
+        "@" => (.Matrix, 4)
+        _ => return .None
+    }
+    if its_level == level { .Some(op) } else { .None }
+}
+
+pub fn Parser.binary(mut p: Parser, mut c: Code, mut h: Heap, level: u64) -> u64 fails { Error } {
+    if level > 4 { return p.signed(mut c, mut h)? }
+    let left = p.binary(mut c, mut h, level + 1)?
+    while true {
+        let .Some(op) = p.binary_op(level) else { break }
+        p.at += 1
+        let right = p.binary(mut c, mut h, level + 1)?
+        left = c.add(.Binary(op, left, right))
+    }
+    left
+}
+
+priv fn Parser.signed(mut p: Parser, mut c: Code, mut h: Heap) -> u64 fails { Error } {
+    let op: UnaryOp = if p.is_at("-") { .Minus } else if p.is_at("+") { .Plus } else if p.is_at("~") { .Invert } else {
+        return p.power(mut c, mut h)?
+    }
+    p.at += 1
+    let value = p.signed(mut c, mut h)?
+    c.add(.Unary(op, value))
+}
+
+priv fn Parser.power(mut p: Parser, mut c: Code, mut h: Heap) -> u64 fails { Error } {
+    let base = p.primary(mut c, mut h)?
+    if !p.take("**") { return base }
+    let exponent = p.signed(mut c, mut h)?
+    c.add(.Binary(.Power, base, exponent))
+}
+
+/// A value, and then its attributes, its calls, and its places.
+priv fn Parser.primary(mut p: Parser, mut c: Code, mut h: Heap) -> u64 fails { Error } {
+    let value = p.atom(mut c, mut h)?
+    while p.kind() == .Sign {
+        if p.take(".") {
+            if p.kind() != .Name { return p.refuse()? }
+            let name = p.word()
+            if name.starts_with("_") { fail .Bad { message: "the name .$name is private" } }
+            p.at += 1
+            value = c.add(.Attribute(value, h.intern(name)))
+        } else if p.take("(") {
+            let links = p.arguments(mut c, mut h)?
+            value = c.add(.Call(value, links))
+        } else if p.take("[") {
+            let place = p.places(mut c, mut h)?
+            value = c.add(.Subscript(value, place))
+        } else { break }
+    }
+    value
+}
+
+pub fn Parser.arguments(mut p: Parser, mut c: Code, mut h: Heap) -> Links fails { Error } {
+    let parts: Vec<u64> = []
+    while !p.take(")") {
+        if p.take("**") {
+            let value = p.choice(mut c, mut h)?
+            parts.push(c.add(.SpreadTable(value)))
+        } else if p.kind() == .Name && p.is_after("=") {
+            let name = h.intern(p.word())
+            p.at += 2
+            let value = p.choice(mut c, mut h)?
+            parts.push(c.add(.Keyword(name, value)))
+        } else {
+            let value = p.starred(mut c, mut h)?
+            if p.is_at("for") {
+                let loops = p.loops(mut c, mut h)?
+                value = c.add(.Each(value, loops))
+            }
+            parts.push(value)
+        }
+        if !p.take(",") {
+            p.need(")")?
+            break
+        }
+    }
+    c.link(parts)
+}
+
+/// The places between the brackets of `a[1:5, 2]`.
+priv fn Parser.places(mut p: Parser, mut c: Code, mut h: Heap) -> u64 fails { Error } {
+    let parts: Vec<u64> = [p.place(mut c, mut h)?]
+    let is_tuple = false
+    while p.take(",") {
+        is_tuple = true
+        if p.is_at("]") { break }
+        parts.push(p.place(mut c, mut h)?)
+    }
+    p.need("]")?
+    if !is_tuple { return parts[0] }
+    let links = c.link(parts)
+    c.add(.Sequence(links))
+}
+
+pub fn Parser.place(mut p: Parser, mut c: Code, mut h: Heap) -> u64 fails { Error } {
+    if p.is_at("...") { fail .Missing { name: "the place ..." } }
+    let start = if p.is_at(":") { c.add(.Absent) } else { p.starred(mut c, mut h)? }
+    if !p.take(":") { return start }
+    let end = if p.is_at(":") || p.is_at("]") || p.is_at(",") { c.add(.Absent) } else { p.choice(mut c, mut h)? }
+    let step = if p.take(":") && !p.is_at("]") && !p.is_at(",") { p.choice(mut c, mut h)? } else { c.add(.Absent) }
+    c.add(.Slice(start, end, step))
+}
+
+/// `for x, y in list if test`, one or more times.
+pub fn Parser.loops(mut p: Parser, mut c: Code, mut h: Heap) -> Links fails { Error } {
+    let parts: Vec<u64> = []
+    while p.take("for") {
+        let names = p.names(mut c, mut h)?
+        p.need("in")?
+        let list = p.any(mut c, mut h)?
+        let tests: Vec<u64> = []
+        while p.take("if") { tests.push(p.any(mut c, mut h)?) }
+        let links = c.link(tests)
+        parts.push(c.add(.Loop(names, list, links)))
+    }
+    c.link(parts)
+}
+
+/// One name, or names with commas and brackets.
+priv fn Parser.names(mut p: Parser, mut c: Code, mut h: Heap) -> u64 fails { Error } {
+    let parts: Vec<u64> = [p.one_name(mut c, mut h)?]
+    let is_tuple = false
+    while p.take(",") {
+        is_tuple = true
+        if p.is_at("in") || p.is_at(")") || p.is_at("]") || p.kind() == .End { break }
+        parts.push(p.one_name(mut c, mut h)?)
+    }
+    if !is_tuple { return parts[0] }
+    let links = c.link(parts)
+    c.add(.Sequence(links))
+}
+
+priv fn Parser.one_name(mut p: Parser, mut c: Code, mut h: Heap) -> u64 fails { Error } {
+    if p.take("*") {
+        let name = p.one_name(mut c, mut h)?
+        return c.add(.Spread(name))
+    }
+    if p.take("(") {
+        let names = p.names(mut c, mut h)?
+        p.need(")")?
+        return names
+    }
+    if p.kind() != .Name { return p.refuse()? }
+    let name = h.intern(p.word())
+    p.at += 1
+    c.add(.Name(name))
+}
+
+priv fn Parser.atom(mut p: Parser, mut c: Code, mut h: Heap) -> u64 fails { Error } {
+    match p.kind() {
+        .Whole => {
+            let n = std.num.parse_i64(p.word()) catch { _ => fail .Bad { message: "${p.word()} is too large" } }
+            p.at += 1
+            c.add(.Constant(.Whole(n)))
+        }
+        .Number => {
+            let digits = p.word()
+            if digits.starts_with(".") { digits = "0$digits" }
+            if digits.ends_with(".") { digits = "${digits}0" }
+            let x = std.num.parse_f64(digits) catch { _ => fail .Bad { message: "${p.word()} is not a number" } }
+            p.at += 1
+            c.add(.Constant(.Number(x)))
+        }
+        .Text | .Template => p.texts(mut c, mut h)?
+        .Name => p.name(mut c, mut h)?
+        .Sign => {
+            if p.take("(") { return p.group(mut c, mut h, ")")? }
+            if p.take("[") { return p.group(mut c, mut h, "]")? }
+            if p.take("{") { return p.braces(mut c, mut h)? }
+            p.refuse()?
+        }
+        .End => p.refuse()?
+    }
+}
+
+pub fn Parser.name(mut p: Parser, mut c: Code, mut h: Heap) -> u64 fails { Error } {
+    let word = p.word()
+    let node: Node = match word {
+        "None" => .Constant(.Nothing)
+        "True" => .Constant(.Flag(true))
+        "False" => .Constant(.Flag(false))
+        "if" | "else" | "for" | "in" | "is" | "and" | "or" | "not" => return p.refuse()?
+        _ => .Name(h.intern(word))
+    }
+    p.at += 1
+    c.add(node)
+}
+
+/// One text, or more than one text with nothing between them.
+priv fn Parser.texts(mut p: Parser, mut c: Code, mut h: Heap) -> u64 fails { Error } {
+    let parts: Vec<u64> = []
+    let is_plain = true
+    let whole = ""
+    while p.kind() == .Text || p.kind() == .Template {
+        let word = p.word()
+        if p.kind() == .Text {
+            whole.push(word)
+            parts.push(c.add(.Constant(h.text(word))))
+        } else {
+            is_plain = false
+            for part in template_parts(mut c, mut h, word)? { parts.push(part) }
+        }
+        p.at += 1
+    }
+    if is_plain { return c.add(.Constant(h.text(whole))) }
+    let links = c.link(parts)
+    c.add(.Join(links))
+}
+
+/// The texts and the values of an f-string.
+priv fn template_parts(mut c: Code, mut h: Heap, text: str) -> Vec<u64> fails { Error } {
+    let out: Vec<u64> = []
+    let plain = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let brace = text.byte(at)
+        let is_double = at + 1 < text.len() && text.byte(at + 1) == brace
+        if (brace == '{' || brace == '}') && is_double {
+            plain.push(text[at..at + 1])
+            at += 2
+            continue
+        }
+        if brace == '}' { fail .Bad { message: "the f-string \"$text\" has a } with no {" } }
+        if brace != '{' {
+            let end = at + 1
+            while end < text.len() && text.byte(end) != '{' && text.byte(end) != '}' { end += 1 }
+            plain.push(unescaped(text[at..end].clone())?)
+            at = end
+            continue
+        }
+        if !plain.is_empty() {
+            out.push(c.add(.Constant(h.text(plain))))
+            plain = ""
+        }
+        let (value, format, end) = template_value(text, at + 1)?
+        let node = c.parse(mut h, value)?
+        let shape = if format.is_empty() { c.add(.Absent) } else {
+            let parts = template_parts(mut c, mut h, format)?
+            let links = c.link(parts)
+            c.add(.Join(links))
+        }
+        out.push(c.add(.Format(node, shape)))
+        at = end
+    }
+    if !plain.is_empty() { out.push(c.add(.Constant(h.text(plain)))) }
+    out
+}
+
+/// The expression and the format of the value that starts at this position, and the position after its `}`.
+priv fn template_value(text: str, from: u64) -> (str, str, u64) fails { Error } {
+    let depth: u64 = 0
+    let colon: Option<u64> = .None
+    let quote: u8 = 0
+    for at in from..text.len() {
+        let c = text.byte(at)
+        if quote != 0 {
+            if c == quote { quote = 0 }
+            continue
+        }
+        if colon.is_none() && (c == '\'' || c == '"') {
+            quote = c
+            continue
+        }
+        if c == '(' || c == '[' || c == '{' { depth += 1 }
+        if c == '}' && depth == 0 {
+            let split = colon ?? at
+            let format = if colon is .Some(start) { text[start + 1..at].clone() } else { "" }
+            return (text[from..split].clone(), format, at + 1)
+        }
+        if c == ')' || c == ']' || c == '}' { depth -= 1 }
+        if c == '!' && depth == 0 && text.byte(at + 1) != '=' { fail .Missing { name: "the sign ! in an f-string" } }
+        if c == ':' && depth == 0 && colon.is_none() { colon = .Some(at) }
+    }
+    fail .Bad { message: "the f-string \"$text\" has a { with no }" }
+}
+
+/// A tuple, a list, a value in brackets, or the values of a loop.
+priv fn Parser.group(mut p: Parser, mut c: Code, mut h: Heap, end: str) -> u64 fails { Error } {
+    let parts: Vec<u64> = []
+    let is_list = end == "]"
+    while !p.take(end) {
+        let value = p.starred(mut c, mut h)?
+        if p.is_at("for") && parts.is_empty() {
+            let loops = p.loops(mut c, mut h)?
+            p.need(end)?
+            return c.add(.Each(value, loops))
+        }
+        parts.push(value)
+        if p.take(",") {
+            is_list = true
+            continue
+        }
+        p.need(end)?
+        break
+    }
+    if parts.len() == 1 && !is_list { return parts[0] }
+    let links = c.link(parts)
+    c.add(.Sequence(links))
+}
+
+/// A dict, a set, or the entries of a loop.
+priv fn Parser.braces(mut p: Parser, mut c: Code, mut h: Heap) -> u64 fails { Error } {
+    let parts: Vec<u64> = []
+    let is_set = false
+    while !p.take("}") {
+        if p.take("**") {
+            parts.push(c.add(.Absent))
+            parts.push(p.choice(mut c, mut h)?)
+        } else {
+            let key = p.starred(mut c, mut h)?
+            parts.push(key)
+            if p.take(":") {
+                let value = p.choice(mut c, mut h)?
+                if p.is_at("for") && parts.len() == 1 {
+                    let loops = p.loops(mut c, mut h)?
+                    p.need("}")?
+                    return c.add(.EachPair(key, value, loops))
+                }
+                parts.push(value)
+            } else {
+                if p.is_at("for") { fail .Missing { name: "a set with a loop" } }
+                is_set = true
+            }
+        }
+        if !p.take(",") {
+            p.need("}")?
+            break
+        }
+    }
+    let links = c.link(parts)
+    c.add(if is_set { .Sequence(links) } else { .Table(links) })
+}
+
+priv fn joined(c: Code, h: Heap, links: Links) -> str {
+    std.text.join([c.shown(h, c.linked(i)) for i in links.start..links.end], " ")
+}
+
+/// The expression with its operators before the values, as in `(+ 1 2)`. For the tests.
+pub fn Code.shown(c: Code, h: Heap, at: u64) -> str {
+    match c.node(at) {
+        .Expression(n, _) => c.shown(h, n)
+        .Unreadable(t) => h.text_at(t)
+        .Absent => "_"
+        .Constant(.Text(t)) => "'${h.text_at(t)}'"
+        .Constant(.Whole(n)) => "$n"
+        .Constant(.Number(x)) => number_text(x)
+        .Constant(.Flag(b)) => "$b"
+        .Constant(_) => "None"
+        .Name(n) => h.text_at(n)
+        .Sequence(l) => "[${joined(c, h, l)}]"
+        .Table(l) => "{${joined(c, h, l)}}"
+        .Spread(n) => "*${c.shown(h, n)}"
+        .SpreadTable(n) => "**${c.shown(h, n)}"
+        .Binary(op, a, b) => "(${binary_text(op)} ${c.shown(h, a)} ${c.shown(h, b)})"
+        .Unary(op, a) => "(${if op == .Not { "not" } else if op == .Minus { "-" } else { "+" }} ${c.shown(h, a)})"
+        .All(l) => "(and ${joined(c, h, l)})"
+        .Any(l) => "(or ${joined(c, h, l)})"
+        .Compare(a, l) => "(cmp ${c.shown(h, a)} ${joined(c, h, l)})"
+        .Operator(op) => compare_text(op)
+        .Choice(t, y, n) => "(if ${c.shown(h, t)} ${c.shown(h, y)} ${c.shown(h, n)})"
+        .Subscript(a, i) => "${c.shown(h, a)}[${c.shown(h, i)}]"
+        .Slice(a, b, s) => "${c.shown(h, a)}:${c.shown(h, b)}:${c.shown(h, s)}"
+        .Join(l) => "(f ${joined(c, h, l)})"
+        .Format(a, f) => "<${c.shown(h, a)} ${c.shown(h, f)}>"
+        .Each(a, l) => "(each ${c.shown(h, a)} ${joined(c, h, l)})"
+        .EachPair(k, v, l) => "(each ${c.shown(h, k)}:${c.shown(h, v)} ${joined(c, h, l)})"
+        .Loop(n, a, l) => "(for ${c.shown(h, n)} ${c.shown(h, a)} ${joined(c, h, l)})"
+        .Attribute(a, n) => "${c.shown(h, a)}.${h.text_at(n)}"
+        .Call(f, l) => "${c.shown(h, f)}(${joined(c, h, l)})"
+        .Keyword(n, a) => "${h.text_at(n)}=${c.shown(h, a)}"
+        _ => "a statement"
+    }
+}
+
+pub fn binary_text(op: BinaryOp) -> str {
+    match op {
+        .Add => "+"
+        .Subtract => "-"
+        .Multiply => "*"
+        .Divide => "/"
+        .FloorDivide => "//"
+        .Remainder => "%"
+        .Power => "**"
+        .And => "&"
+        .Or => "|"
+        .Xor => "^"
+        .Matrix => "@"
+    }
+}
+
+pub fn compare_text(op: CompareOp) -> str {
+    match op {
+        .Equal => "=="
+        .NotEqual => "!="
+        .Less => "<"
+        .LessEqual => "<="
+        .Greater => ">"
+        .GreaterEqual => ">="
+        .In => "in"
+        .NotIn => "not in"
+        .Is => "is"
+        .IsNot => "is not"
+    }
+}
+
+/// The expression as the parser reads it. For the tests.
+priv fn read(text: str) -> str {
+    let (c, h) = (Code.new(), Heap.new())
+    let at = c.expression(mut h, text)
+    c.shown(h, at)
+}
+
+test "a product is before a sum, and a power is before its sign" {
+    assert read("1 + 2 * 3 - 4") == "(- (+ 1 (* 2 3)) 4)"
+    assert read("-2 ** 2") == "(- (** 2 2))"
+    assert read("2 ** -1 ** 2") == "(** 2 (- (** 1 2)))"
+}
+
+test "a comparison is before not, and before and, and or" {
+    assert read("not a < b and c or d") == "(or (and (not (cmp a < b)) c) d)"
+    assert read("a < b <= c") == "(cmp a < b <= c)"
+    assert read("x not in y") == "(cmp x not in y)"
+    assert read("x is not None") == "(cmp x is not None)"
+}
+
+test "a choice has its test in the middle" { assert read("a if t else b if u else c") == "(if t a (if u b c))" }
+
+test "brackets make a tuple only with a comma" {
+    assert read("(1)") == "1"
+    assert read("(1,)") == "[1]"
+    assert read("()") == "[]"
+    assert read("[1]") == "[1]"
+    assert read("1, *a") == "[1 *a]"
+}
+
+test "a call has values, names, and lists" {
+    assert read("f(1, *a, b=2, **c)") == "f(1 *a b=2 **c)"
+    assert read("a.b(1).c[0]") == "a.b(1).c[0]"
+    assert read("sum(x for x in a)") == "sum((each x (for x a )))"
+}
+
+test "a place can be a slice" {
+    assert read("a[1:]") == "a[1:_:_]"
+    assert read("a[::-1]") == "a[_:_:(- 1)]"
+    assert read("a[:, 0]") == "a[[_:_:_ 0]]"
+}
+
+test "a loop has names and tests" {
+    assert read("[x for x, (y, z) in a if y if z]") == "(each x (for [x [y z]] a y z))"
+    assert read("{k: v for k, v in a}") == "(each k:v (for [k v] a ))"
+    assert read("[x for a in b for x in a]") == "(each x (for a b ) (for x a ))"
+}
+
+test "braces make a dict or a set" {
+    assert read("{'a': 1, **b}") == "{'a' 1 _ b}"
+    assert read("{1, 2}") == "[1 2]"
+    assert read("{}") == "{}"
+}
+
+test "an f-string has texts, values, and formats" {
+    assert read("f'{a + 1:.1f} mm {{b}}'") == "(f <(+ a 1) (f '.1f')> ' mm {b}')"
+    assert read("f'{x:{w}}'") == "(f <x (f <w _>)>)"
+    assert read("f'{a['k:']}'") == "(f <a['k:'] _>)"
+}
+
+test "two texts with nothing between them are one text" { assert read("'ab' 'cd'") == "'abcd'" }
+
+test "an expression with an error gives the message" {
+    assert read("1 +") == "the expression \"1 +\": the expression has no end"
+    assert read("(1") == "the expression \"(1\": there is no \")\" before \"\""
+    assert read("a b") == "the expression \"a b\": \"b\" is not correct there"
+    assert read("a.__class__") == "the expression \"a.__class__\": the name .__class__ is private"
+}
+
+test "a lambda is missing" { assert read("lambda x: x") == "the expression \"lambda x: x\": the function lambda is not available" }

@@ -1,0 +1,132 @@
+/// The short functions for usual shapes and blocks.
+namespace spec
+
+/// The largest distance between a circle and its polygon.
+priv const CHORD_TOLERANCE: f64 = 0.005
+
+/// The number of sides that a polygon needs for a circle with this radius.
+pub fn segments_for(r: f64) -> i64 {
+    if r <= CHORD_TOLERANCE { return 8 }
+    std.num.max(8, std.f64.ceil(std.f64.PI / std.f64.acos(1.0 - CHORD_TOLERANCE / r)).to_i64())
+}
+
+/// A rectangle from its two corners.
+pub fn rectangle(x0: f64, y0: f64, x1: f64, y1: f64) -> badbloodcad.Shape needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    badbloodcad.square(x1 - x0, y1 - y0)?.translate(x: x0, y: y0)?
+}
+
+/// A rectangle with round corners. The exact kernel gives true arcs.
+pub fn rounded_rectangle(x0: f64, y0: f64, x1: f64, y1: f64, r: f64) -> badbloodcad.Shape
+    needs { badbloodcad.Kernel, badbloodcad.Engine } fails { badbloodcad.Error } {
+    if r <= 0.0 { return rectangle(x0, y0, x1, y1)? }
+    if !badbloodcad.Engine.is_exact() {
+        let count = std.num.max(2, segments_for(r) / 4)
+        let points: Vec<(f64, f64)> = []
+        let corners: [(f64, f64, f64); 4] = [(x1 - r, y0 + r, -90.0), (x1 - r, y1 - r, 0.0), (x0 + r, y1 - r, 90.0), (x0 + r, y0 + r, 180.0)]
+        for (x, y, start) in corners {
+            for i in 0..=count {
+                let angle = (start + 90.0 * i.to_f64() / count.to_f64()) * (std.f64.PI / 180.0)
+                points.push((x + r * std.f64.cos(angle), y + r * std.f64.sin(angle)))
+            }
+        }
+        return badbloodcad.polygon(points)?
+    }
+    let parts: Vec<badbloodcad.Shape> = []
+    if x1 - x0 > 2.0 * r + 1e-9 { parts.push(rectangle(x0 + r, y0, x1 - r, y1)?) }
+    if y1 - y0 > 2.0 * r + 1e-9 { parts.push(rectangle(x0, y0 + r, x1, y1 - r)?) }
+    for x in [x0 + r, x1 - r] { for y in [y0 + r, y1 - r] { parts.push(badbloodcad.circle(r: r)?.translate(x: x, y: y)?) } }
+    let out = parts[0]
+    for part in parts.slice(1, parts.len()) { out = out.add(part)? }
+    out
+}
+
+/// The material between a square corner and a round corner with its point at (x, z). `sx` and `sz` are the sides, 1 or -1.
+pub fn corner_round(x: f64, z: f64, sx: f64, sz: f64, r: f64, segments: i64 = 0) -> badbloodcad.Shape
+    needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let (u, v) = (x - sx * r, z - sz * r)
+    let count = if segments > 0 { segments } else { 4 * segments_for(r) }
+    rectangle(std.num.min(x, u), std.num.min(z, v), std.num.max(x, u), std.num.max(z, v))?
+        .cut(badbloodcad.circle(r: r, segments: count.to_u32())?.translate(x: u, y: v)?)?
+}
+
+/// A block from a shape, from the height z0 to the height z1.
+pub fn slab(shape: badbloodcad.Shape, z0: f64, z1: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    shape.extrude(z1 - z0)?.translate(z: z0)?
+}
+
+/// Run a function of this file, or none if it has a different name.
+pub fn Heap.sketch(mut h: Heap, name: str, args: Arguments) -> Option<Value>
+    needs { badbloodcad.Kernel, badbloodcad.Engine } fails { Error, badbloodcad.Error } {
+    let out: Value = match name {
+        "box2" => {
+            let b = args.bind(name, ["x0", "y0", "x1", "y1"])?
+            .Shape(rectangle(b.need_number("x0")?, b.need_number("y0")?, b.need_number("x1")?, b.need_number("y1")?)?)
+        }
+        "rounded_rect" => {
+            let b = args.bind(name, ["x0", "y0", "x1", "y1", "r"])?
+            .Shape(rounded_rectangle(b.need_number("x0")?, b.need_number("y0")?, b.need_number("x1")?, b.need_number("y1")?, b.need_number("r")?)?)
+        }
+        "corner_round" => {
+            let b = args.bind(name, ["x", "z", "sx", "sz", "r", "fn"])?
+            let count = b.number("fn", 0.0)?.to_i64()
+            .Shape(corner_round(b.need_number("x")?, b.need_number("z")?, b.need_number("sx")?, b.need_number("sz")?, b.need_number("r")?, count)?)
+        }
+        "along_z" => {
+            let b = args.bind(name, ["shape", "z0", "z1"])?
+            .Solid(slab(b.shape("shape")?, b.need_number("z0")?, b.need_number("z1")?)?)
+        }
+        "along_x" => {
+            let b = args.bind(name, ["shape", "x0", "x1"])?
+            let (low, high) = (b.need_number("x0")?, b.need_number("x1")?)
+            .Solid(b.shape("shape")?.extrude(high - low)?.transform([0.0, 0.0, 1.0, low, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0])?)
+        }
+        "along_y" => {
+            let b = args.bind(name, ["shape", "y0", "y1"])?
+            let (low, high) = (b.need_number("y0")?, b.need_number("y1")?)
+            .Solid(b.shape("shape")?.extrude(high - low)?.transform([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, high, 0.0, 1.0, 0.0, 0.0])?)
+        }
+        "union_all" => {
+            let solids: Vec<badbloodcad.Solid> = []
+            for v in args.bind(name, ["solids"])?.list("solids", mut h)? { solids.push(v.solid("a solid of union_all()")?) }
+            .Solid(if solids.is_empty() { badbloodcad.empty()? } else { badbloodcad.union(solids)? })
+        }
+        _ => return .None
+    }
+    .Some(out)
+}
+
+test "the number of segments grows with the radius and is not less than 8" {
+    assert segments_for(0.001) == 8
+    assert segments_for(5.0) == 71
+    assert segments_for(50.0) == 223
+}
+
+test "the short functions make shapes and blocks" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        let m = Machine.new()
+        let p = load_text(mut m, "/p", "a", r#"{"name": "a", "defs": {
+            "r6": {"args": ["x"], "do": [{"return": "round(x, 6)"}]},
+            "ends": {"args": ["s"], "do": [{"return": "tuple([round(x, 6) for x in s.bounding_box()])"}]}}}"#)?
+        let examples: [(str, str); 10] = [
+            ("r6(box2(1, 2, 4, 6).area())", "12.0"),
+            ("r6(rounded_rect(0, 0, 20, 10, 2).area())", "196.566371"),
+            ("r6(rounded_rect(0, 0, 20, 10, 5).area())", "178.539816"),
+            ("r6(rounded_rect(0, 0, 20, 10, 0).area())", "200.0"),
+            ("r6(corner_round(10, 5, 1, 1, 2).area())", "0.858407"),
+            ("ends(along_x(box2(1, 2, 4, 6), 10, 15))", "(10.0, 1.0, 2.0, 15.0, 4.0, 6.0)"),
+            ("ends(along_y(box2(1, 2, 4, 6), 10, 15))", "(1.0, 10.0, 2.0, 4.0, 15.0, 6.0)"),
+            ("ends(along_z(box2(1, 2, 4, 6), 10, 15))", "(1.0, 2.0, 10.0, 4.0, 6.0, 15.0)"),
+            ("r6(union_all([along_z(box2(0, 0, 1, 1), 0, z) for z in (1, 2)]).volume())", "2.0"),
+            ("union_all([]).is_empty()", "True"),
+        ]
+        for (text, want) in examples { assert answer(mut m, p, text) == want }
+    }
+}
+
+test "a rounded rectangle has round corners without the exact kernel" {
+    provide { badbloodcad.Kernel.Mesh } {
+        let area = rounded_rectangle(0.0, 0.0, 20.0, 10.0, 2.0)?.area()?
+        assert area < 196.6
+        assert area > 196.4
+    }
+}

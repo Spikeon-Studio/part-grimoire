@@ -1,0 +1,188 @@
+/// A row of numbers, as an array of numpy. An operator applies to each number of the row.
+namespace spec
+
+/// `is_flags`: the numbers are 0 or 1, and they stand for false and true.
+pub struct Array {
+    pub values: Vec<f64>
+    pub is_flags: bool = false
+}
+
+pub fn Heap.array(mut h: Heap, move values: Vec<f64>) -> Value { h.add_array(Array { values: move values }) }
+
+priv fn Heap.add_array(mut h: Heap, move a: Array) -> Value {
+    h.arrays.push(move a)
+    .Array(h.arrays.len() - 1)
+}
+
+/// An entry of an array: a number or a truth value.
+pub fn Array.entry(a: Array, at: u64) -> Value { if a.is_flags { .Flag(a.values[at] != 0.0) } else { .Number(a.values[at]) } }
+
+priv fn Value.is_array(v: Value) -> bool { if v is .Array(_) { true } else { false } }
+
+/// The array, or an array with one entry for a number.
+priv fn Heap.as_array(h: Heap, v: Value, op: str) -> Array fails { Error } {
+    if v is .Array(at) { return h.arrays[at].clone() }
+    if v.as_number() is .Some(x) { return Array { values: [x], is_flags: v.is_flag() } }
+    fail .Bad { message: "$op does not take an array and ${v.kind()}" }
+}
+
+/// The pairs of the numbers of two arrays. One number goes with each number of the other array.
+priv fn Heap.paired(h: Heap, op: str, a: Value, b: Value) -> (Array, Array) fails { Error } {
+    let (x, y) = (h.as_array(a, op)?, h.as_array(b, op)?)
+    let (m, n) = (x.values.len(), y.values.len())
+    if m != n && m != 1 && n != 1 { fail .Bad { message: "$op does not take arrays with $m and $n numbers" } }
+    let size = if m == 1 { n } else { m }
+    if m != size { x.values = Vec.filled(size, x.values[0]) }
+    if n != size { y.values = Vec.filled(size, y.values[0]) }
+    (x, y)
+}
+
+priv fn of_flags(op: BinaryOp, x: bool, y: bool) -> bool {
+    match op {
+        .And => x && y
+        .Or => x || y
+        _ => x != y
+    }
+}
+
+priv fn of_pair(op: BinaryOp, x: f64, y: f64) -> f64 {
+    match op {
+        .Add => x + y
+        .Subtract => x - y
+        .Multiply => x * y
+        .Divide => x / y
+        .Power => std.f64.pow(x, y)
+        .FloorDivide => floor_divide(x, y).0
+        _ => floor_divide(x, y).1
+    }
+}
+
+/// An operator between two arrays, or between an array and a number. None: the two values are not arrays.
+pub fn Heap.array_binary(mut h: Heap, op: BinaryOp, a: Value, b: Value) -> Option<Value> fails { Error } {
+    if !a.is_array() && !b.is_array() { return .None }
+    let sign = binary_text(op)
+    let (x, y) = h.paired(sign, a, b)?
+    match op {
+        .Matrix => fail .Missing { name: "@" }
+        .And | .Or | .Xor => {
+            if !x.is_flags || !y.is_flags { fail .Bad { message: "$sign needs arrays of truth values" } }
+            let values = [if of_flags(op, x.values[i] != 0.0, y.values[i] != 0.0) { 1.0 } else { 0.0 } for i in 0..x.values.len()]
+            .Some(h.add_array(Array { values, is_flags: true }))
+        }
+        .Divide | .FloorDivide | .Remainder => {
+            for d in y.values { need_divisor(d)? }
+            .Some(h.array([of_pair(op, x.values[i], y.values[i]) for i in 0..x.values.len()]))
+        }
+        _ => .Some(h.array([of_pair(op, x.values[i], y.values[i]) for i in 0..x.values.len()]))
+    }
+}
+
+/// `-a` of numbers, and `~a` of truth values. None: the value is not an array.
+pub fn Heap.array_unary(mut h: Heap, op: UnaryOp, a: Value) -> Option<Value> fails { Error } {
+    let .Array(at) = a else { return .None }
+    let from = h.arrays[at].clone()
+    match op {
+        .Not => .None
+        .Invert => {
+            if !from.is_flags { fail .Bad { message: "~ needs an array of truth values" } }
+            .Some(h.add_array(Array { values: [1.0 - x for x in from.values], is_flags: true }))
+        }
+        .Minus => .Some(h.array([-x for x in from.values]))
+        _ => .Some(h.array(from.values))
+    }
+}
+
+/// The comparison of each pair of numbers. None: the values are not arrays, or the operator does not compare numbers.
+pub fn Heap.array_compare(mut h: Heap, op: CompareOp, a: Value, b: Value) -> Option<Value> fails { Error } {
+    if !a.is_array() && !b.is_array() { return .None }
+    if op == .In || op == .NotIn || op == .Is || op == .IsNot { return .None }
+    let (x, y) = h.paired("the comparison", a, b)?
+    let out: Vec<f64> = []
+    for i in 0..x.values.len() {
+        let is_yes = h.compare(op, .Number(x.values[i]), .Number(y.values[i]))?
+        out.push(if is_yes { 1.0 } else { 0.0 })
+    }
+    .Some(h.add_array(Array { values: out, is_flags: true }))
+}
+
+/// Some entries of an array. `place` is an array of truth values, one for each entry.
+pub fn Heap.array_where(mut h: Heap, at: u64, place: u64) -> Value fails { Error } {
+    let (from, mask) = (h.arrays[at].clone(), h.arrays[place].clone())
+    if !mask.is_flags || mask.values.len() != from.values.len() {
+        fail .Bad { message: "the array between the brackets must have a truth value for each entry" }
+    }
+    h.add_array(Array { values: [from.values[i] for i in 0..from.values.len() if mask.values[i] != 0.0], is_flags: from.is_flags })
+}
+
+/// The entries at these places, as an array of the same type.
+pub fn Heap.array_part(mut h: Heap, at: u64, places: Vec<u64>) -> Value {
+    let from = h.arrays[at].clone()
+    h.add_array(Array { values: [from.values[i] for i in places], is_flags: from.is_flags })
+}
+
+/// The expressions with a wrong value. `a` is the array 1, 2, 3, and `b` is the array 3, 2, 1.
+priv fn array_differences(rows: Vec<(str, str)>) -> str needs { World } fails { Error } {
+    differences_with([("a", [1.0, 2.0, 3.0]), ("b", [3.0, 2.0, 1.0])], rows)?
+}
+
+test "an operator applies to each number of an array" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        assert array_differences([
+            ("tuple(a + b)", "(4.0, 4.0, 4.0)"),
+            ("tuple(a - 1)", "(0.0, 1.0, 2.0)"),
+            ("tuple(6 / a)", "(6.0, 3.0, 2.0)"),
+            ("tuple(a ** 2)", "(1.0, 4.0, 9.0)"),
+            ("tuple(a // 2)", "(0.0, 1.0, 1.0)"),
+            ("tuple(a % 2)", "(1.0, 0.0, 1.0)"),
+            ("tuple(-a)", "(-1.0, -2.0, -3.0)"),
+            ("tuple(abs(a - 2))", "(1.0, 0.0, 1.0)"),
+            ("tuple(a / 0)", "bad"),
+            ("a + 'x'", "bad"),
+            ("a + a[:2]", "bad"),
+        ])? == ""
+    }
+}
+
+test "a comparison of an array gives a truth value for each number" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        assert array_differences([
+            ("tuple(a > b)", "(False, False, True)"),
+            ("tuple(a == 2)", "(False, True, False)"),
+            ("tuple((a > 1) & (b > 1))", "(False, True, False)"),
+            ("tuple((a > 2) | (b > 2))", "(True, False, True)"),
+            ("tuple(~(a > 1))", "(True, False, False)"),
+            ("tuple(a & b)", "bad"),
+            ("tuple(~a)", "bad"),
+        ])? == ""
+    }
+}
+
+test "an array has no single truth value" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        assert array_differences([
+            ("1 if a else 2", "bad"),
+            ("not a", "bad"),
+            ("a > 1 and b > 1", "bad"),
+            ("0 < a < 3", "bad"),
+            ("1 if a[:1] else 2", "1"),
+            ("all(a > 0) and any(b > 2)", "True"),
+        ])? == ""
+    }
+}
+
+test "the functions of a list also take an array" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        assert array_differences([
+            ("len(a)", "3"),
+            ("ptp(a)", "2.0"),
+            ("min(a)", "1.0"),
+            ("max(a * b)", "4.0"),
+            ("sum(a)", "6.0"),
+            ("a[-1]", "3.0"),
+            ("tuple(a[1:])", "(2.0, 3.0)"),
+            ("tuple(a[a != 2])", "(1.0, 3.0)"),
+            ("2 in a", "True"),
+            ("a[b[:1] > 0]", "bad"),
+        ])? == ""
+    }
+}

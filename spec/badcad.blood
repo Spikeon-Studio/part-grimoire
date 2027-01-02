@@ -1,0 +1,261 @@
+/// The functions of badcad for Python, which badbloodcad makes.
+namespace spec
+
+priv const BADCAD: [str; 23] = [
+    "badcad.CrossSection", "badcad.Shape", "badcad.Solid", "badcad.circle", "badcad.compose", "badcad.conic", "badcad.cube",
+    "badcad.curves_shape", "badcad.cylinder", "badcad.difference", "badcad.hull", "badcad.hull2d_points", "badcad.hull_points",
+    "badcad.intersection", "badcad.join_touching", "badcad.loft", "badcad.polygon", "badcad.polygons", "badcad.ruled_loft",
+    "badcad.sphere", "badcad.square", "badcad.sweep", "badcad.union",
+]
+
+priv fn is_badcad(name: str) -> bool {
+    for other in BADCAD { if other == name { return true } }
+    false
+}
+
+priv fn fill_of(name: str) -> badbloodcad.Fill fails { Error } {
+    match name {
+        "even_odd" => .EvenOdd
+        "non_zero" => .NonZero
+        "positive" => .Positive
+        "negative" => .Negative
+        _ => fail .Stop { message: "the fill rule $name is not known" }
+    }
+}
+
+priv fn join_of(name: str) -> badbloodcad.Join fails { Error } {
+    match name {
+        "round" => .Round
+        "miter" => .Miter
+        "square" => .Square
+        _ => fail .Stop { message: "the join $name is not known" }
+    }
+}
+
+priv fn Bound.fill(b: Bound, h: Heap) -> badbloodcad.Fill fails { Error } {
+    if b.value("fill_rule").is_some() { fill_of(b.text("fill_rule", h)?)? } else { .EvenOdd }
+}
+
+/// The items of `f(a, b)` or of `f([a, b])`.
+priv fn Heap.many(mut h: Heap, args: Arguments, name: str) -> Vec<Value> fails { Error } {
+    if !args.names.is_empty() { fail .Bad { message: "$name() takes no names" } }
+    if args.values.len() == 1 { if args.values[0] is .Items(at) { return h.list_at(at) } }
+    args.values.clone()
+}
+
+priv fn solids_of(list: Vec<Value>, name: str) -> Vec<badbloodcad.Solid> fails { Error } {
+    let out: Vec<badbloodcad.Solid> = []
+    for v in list { out.push(v.solid("the value of $name()")?) }
+    out
+}
+
+priv fn shapes_of(list: Vec<Value>, name: str) -> Vec<badbloodcad.Shape> fails { Error } {
+    let out: Vec<badbloodcad.Shape> = []
+    for v in list { out.push(v.shape("the value of $name()")?) }
+    out
+}
+
+priv fn is_flat(list: Vec<Value>) -> bool { if list.is_empty() { return false }
+    if list[0] is .Shape(_) { true } else { false } }
+
+/// Join, cut, or find the common part of many solids, or of many shapes.
+priv fn Heap.batch(mut h: Heap, name: str, args: Arguments) -> Value
+    needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    if name == "difference" {
+        if args.values.is_empty() { fail .Bad { message: "difference() needs a solid" } }
+        let rest = Arguments { values: args.values.slice(1, args.values.len()), names: args.names.clone() }
+        let cutters = h.many(rest, name)?
+        return match args.values[0] {
+            .Shape(s) => .Shape(badbloodcad.difference_shapes(s, shapes_of(cutters, name)?)?)
+            v => .Solid(badbloodcad.difference(v.solid("the value of difference()")?, solids_of(cutters, name)?)?)
+        }
+    }
+    let list = h.many(args, name)?
+    if is_flat(list) {
+        let items = shapes_of(list, name)?
+        return .Shape(if name == "union" { badbloodcad.union_shapes(items)? } else { badbloodcad.intersection_shapes(items)? })
+    }
+    let items = solids_of(list, name)?
+    .Solid(match name {
+        "union" => badbloodcad.union(items)?
+        "intersection" => badbloodcad.intersection(items)?
+        "hull" => badbloodcad.hull(items)?
+        "compose" => badbloodcad.compose(items)?
+        _ => badbloodcad.join_touching(items)?
+    })
+}
+
+/// A curve from a list: its kind, and then its numbers.
+priv fn Heap.curve(mut h: Heap, v: Value) -> badbloodcad.Curve fails { Error } {
+    let c = h.list_of(v, "a curve")?
+    let kind = if c.is_empty() { "" } else { h.str_of(c[0], "the kind of a curve")? }
+    match kind {
+        "line" if c.len() == 3 => .Line(h.point(c[1], "the start of a line")?, h.point(c[2], "the end of a line")?)
+        "arc" if c.len() == 5 => .Arc(
+            h.point(c[1], "the center of an arc")?, c[2].number("the radius of an arc")?,
+            c[3].number("the angle of an arc")?, c[4].number("the angle of an arc")?,
+        )
+        "circle" if c.len() == 3 => .Circle(h.point(c[1], "the center of a circle")?, c[2].number("the radius of a circle")?)
+        "poly" if c.len() == 3 => .Points(h.points(c[1], "a point of a curve")?, h.is_true(c[2])?)
+        "spline" if c.len() == 5 => {
+            let weights: Vec<f64> = if c[4] is .Nothing { [] } else { h.numbers(c[4], "a weight of a spline")? }
+            .Spline(badbloodcad.Spline {
+                degree: c[1].whole("the degree of a spline")?.to_u32(), knots: h.numbers(c[2], "a knot of a spline")?,
+                points: h.points(c[3], "a point of a spline")?, weights,
+            })
+        }
+        _ => fail .Bad { message: "the curve $kind is not known" }
+    }
+}
+
+pub fn Heap.loops(mut h: Heap, v: Value, what: str) -> Vec<Vec<(f64, f64)>> fails { Error } {
+    let out: Vec<Vec<(f64, f64)>> = []
+    for loop_points in h.list_of(v, what)? { out.push(h.points(loop_points, what)?) }
+    out
+}
+
+/// The functions that make a shape.
+priv fn Heap.new_shape(mut h: Heap, name: str, args: Arguments) -> Option<badbloodcad.Shape>
+    needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    .Some(match name {
+        "circle" => {
+            let b = args.bind(name, ["d", "r", "fn", "outer"])?
+            badbloodcad.circle(
+                d: b.number("d", 1.0)?, r: b.number("r", 0.0)?, segments: b.segments("fn")?, outer: b.flag("outer", false, h)?,
+            )?
+        }
+        "square" => {
+            let b = args.bind(name, ["x", "y", "center"])?
+            badbloodcad.square(b.number("x", 1.0)?, b.number("y", 1.0)?, center: b.flag("center", false, h)?)?
+        }
+        "polygon" => {
+            let b = args.bind(name, ["points", "fill_rule"])?
+            badbloodcad.polygon(h.points(b.need("points")?, "the points of polygon()")?, fill: b.fill(h)?)?
+        }
+        "polygons" => {
+            let b = args.bind(name, ["loops", "fill_rule", "smooth"])?
+            let loops = h.loops(b.need("loops")?, "the loops of polygons()")?
+            badbloodcad.polygons(loops, fill: b.fill(h)?, smooth: b.flag("smooth", false, h)?)?
+        }
+        "hull2d_points" => {
+            let b = args.bind(name, ["points"])?
+            badbloodcad.hull2d_points(h.points(b.need("points")?, "the points of hull2d_points()")?)?
+        }
+        "curves_shape" => {
+            let b = args.bind(name, ["curves", "join", "largest"])?
+            let curves: Vec<badbloodcad.Curve> = []
+            for c in b.list("curves", mut h)? { curves.push(h.curve(c)?) }
+            badbloodcad.curves_shape(curves, join: b.number("join", 1e-3)?, largest: b.flag("largest", false, h)?)?
+        }
+        "Shape" if args.values.is_empty() => badbloodcad.empty_shape()?
+        _ => return .None
+    })
+}
+
+/// The functions that make a solid.
+priv fn Heap.new_solid(mut h: Heap, name: str, args: Arguments) -> Option<badbloodcad.Solid>
+    needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    .Some(match name {
+        "cube" => {
+            let b = args.bind(name, ["x", "y", "z", "center"])?
+            let (x, y, z) = (b.number("x", 1.0)?, b.number("y", 1.0)?, b.number("z", 1.0)?)
+            badbloodcad.cube(x, y, z, center: b.flag("center", false, h)?)?
+        }
+        "cylinder" => {
+            let b = args.bind(name, ["h", "d", "r", "center", "fn", "outer"])?
+            badbloodcad.cylinder(
+                h: b.number("h", 1.0)?, d: b.number("d", 1.0)?, r: b.number("r", 0.0)?, center: b.flag("center", false, h)?,
+                segments: b.segments("fn")?, outer: b.flag("outer", false, h)?,
+            )?
+        }
+        "conic" => {
+            let b = args.bind(name, ["h", "d1", "d2", "r1", "r2", "center", "fn", "outer"])?
+            badbloodcad.conic(
+                h: b.number("h", 1.0)?, d1: b.number("d1", 1.0)?, d2: b.number("d2", 1.0)?, r1: b.number("r1", 0.0)?,
+                r2: b.number("r2", 0.0)?, center: b.flag("center", false, h)?, segments: b.segments("fn")?,
+                outer: b.flag("outer", false, h)?,
+            )?
+        }
+        "sphere" => {
+            let b = args.bind(name, ["d", "r", "fn"])?
+            badbloodcad.sphere(d: b.number("d", 1.0)?, r: b.number("r", 0.0)?, segments: b.segments("fn")?)?
+        }
+        "hull_points" => {
+            let b = args.bind(name, ["points"])?
+            let points: Vec<(f64, f64, f64)> = []
+            for p in b.list("points", mut h)? { points.push(h.point3(p, "a point of hull_points()")?) }
+            badbloodcad.hull_points(points)?
+        }
+        "loft" => {
+            let b = args.bind(name, ["shapes", "heights", "match"])?
+            let heights = h.numbers(b.need("heights")?, "the heights of loft()")?
+            let stitch: badbloodcad.Stitch =
+                if b.value("match").is_some() && b.text("match", h)? == "shortest" { .Shortest } else { .Arc }
+            badbloodcad.loft(shapes_of(b.list("shapes", mut h)?, name)?, heights, stitch: stitch)?
+        }
+        "ruled_loft" => {
+            let b = args.bind(name, ["rings", "heights"])?
+            let heights = h.numbers(b.need("heights")?, "the heights of ruled_loft()")?
+            badbloodcad.ruled_loft(h.loops(b.need("rings")?, "the rings of ruled_loft()")?, heights)?
+        }
+        "sweep" => {
+            let b = args.bind(name, ["shape", "path", "twist", "closed", "x_axis"])?
+            let path: Vec<(f64, f64, f64)> = []
+            for p in b.list("path", mut h)? { path.push(h.point3(p, "a point of sweep()")?) }
+            badbloodcad.sweep(
+                b.shape("shape")?, path, twist: b.number("twist", 0.0)?, closed: b.flag("closed", false, h)?,
+                x_axis: b.axis("x_axis", mut h)?,
+            )?
+        }
+        "Solid" if args.values.is_empty() => badbloodcad.empty()?
+        _ => return .None
+    })
+}
+
+/// A direction, or none.
+pub fn Bound.axis(b: Bound, name: str, mut h: Heap) -> Option<(f64, f64, f64)> fails { Error } {
+    if b.value(name) is .Some(v) { .Some(h.point3(v, name)?) } else { .None }
+}
+
+/// Run a function of badcad. The name starts with `badcad.`.
+pub fn Heap.badcad(mut h: Heap, full: str, args: Arguments) -> Value
+    needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let name = full["badcad.".len()..full.len()].clone()
+    match name {
+        "union" | "difference" | "intersection" | "hull" | "compose" | "join_touching" => return h.batch(name, args)?
+        _ => {}
+    }
+    if h.new_shape(name, args)? is .Some(s) { return .Shape(s) }
+    if h.new_solid(name, args)? is .Some(s) { return .Solid(s) }
+    fail .Missing { name: full.clone() }
+}
+
+// The values come from the interpreter in Python.
+test "the functions of badcad make the same shapes as in Python" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        assert differences([
+            ("r6(badcad.cube(2, 3, 4).volume())", "24.0"),
+            ("map(r6, badcad.cube(2, 3, 4, center=True).bounding_box())", "(-1.0, -1.5, -2.0, 1.0, 1.5, 2.0)"),
+            ("r6(badcad.cylinder(h=2, r=1).volume())", "6.283185"),
+            ("map(r6, badcad.cylinder(h=10, d=4).bounding_box())", "(-2.0, -2.0, 0.0, 2.0, 2.0, 10.0)"),
+            ("r6(circle(r=2).area())", "12.566371"),
+            ("r6(circle(d=2).area())", "3.141593"),
+            ("map(r6, badcad.square(2, 3).bounds())", "(0.0, 0.0, 2.0, 3.0)"),
+            ("r6(polygon(((0, 0), (4, 0), (4, 3))).area())", "6.0"),
+            ("r6((badcad.cube(2, 2, 2) + badcad.cube(1, 1, 5)).volume())", "11.0"),
+            ("r6((badcad.cube(2, 2, 2) - badcad.cube(1, 1, 5)).volume())", "6.0"),
+            ("r6((badcad.cube(2, 2, 2) & badcad.cube(1, 1, 5)).volume())", "2.0"),
+            ("badcad.union().is_empty()", "True"),
+            ("r6(badcad.difference(badcad.cube(3, 3, 3), badcad.cube(1, 1, 1)).volume())", "26.0"),
+            ("r6(badcad.sphere(d=2).volume())", "4.18879"),
+            ("r6(badcad.conic(h=3, d1=4, d2=2).volume())", "21.991149"),
+            ("r6(both_sides(badcad.cube(1, 1, 1)).volume())", "2.0"),
+            ("map(r6, mirror_x(badcad.cube(1, 1, 1)).bounding_box())", "(-1.0, 0.0, 0.0, 0.0, 1.0, 1.0)"),
+            ("map(r6, z_slab(circle(d=2), 1, 4).bounding_box())", "(-1.0, -1.0, 1.0, 1.0, 1.0, 4.0)"),
+            ("r6(make().volume())", "400.0"),
+            ("r6(made(3).volume())", "62.0"),
+            ("r6(softened(1).volume())", "55.038346"),
+            ("r6(cornered(1).volume())", "45.333333"),
+        ])? == ""
+    }
+}

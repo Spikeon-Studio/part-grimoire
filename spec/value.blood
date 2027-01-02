@@ -1,0 +1,483 @@
+/// Read a part spec: a JSON file with the parameters, the functions, and the outputs of a part. The expressions in the
+/// file have the syntax of Python. `Machine` runs the spec, and badbloodcad makes the solids.
+namespace spec
+
+/// A value of an expression. A long value is the number of an entry in the heap, so a copy of a value costs nothing.
+@derive(Copy)
+pub enum Value {
+    Nothing
+    Flag(bool)
+    Whole(i64)
+    Number(f64)
+    Text(u64)
+    /// A list or a tuple. Nothing can change it.
+    Items(u64)
+    /// A row of numbers, as an array of numpy.
+    Array(u64)
+    Table(u64)
+    /// Named values that nothing can change. `r.width` is a value of the record `r`.
+    Record(u64)
+    /// The start, the end, and the step between the brackets of `a[1:5:2]`.
+    Slice(u64)
+    Solid(badbloodcad.Solid)
+    Edge(badbloodcad.Edge)
+    Shape(badbloodcad.Shape)
+    /// A group of functions, for example `badcad`.
+    Space(u64)
+    /// A function of this package, by its name.
+    Builtin(u64)
+    /// A function of the service `Library`, by its name.
+    Library(u64)
+    /// A function of a spec.
+    Def(u64)
+    /// A function with some of its arguments.
+    Partial(u64)
+    /// An output that the spec did not make yet.
+    Output(u64)
+    /// A different spec.
+    Program(u64)
+}
+
+pub enum Error {
+    /// The program does not have this function. A different version can have it.
+    Missing { name: str }
+    /// The spec is not correct.
+    Bad { message: str }
+    /// The spec stopped itself with the statement `stop`.
+    Stop { message: str }
+}
+
+pub fn Error.text(e: Error) -> str {
+    match e {
+        .Missing { name } => "the function $name is not available"
+        .Bad { message } => message.clone()
+        .Stop { message } => message.clone()
+    }
+}
+
+/// The files and the folders that the specs used. A build tool can compare them to know if a part changed.
+pub struct Reads {
+    pub files: Vec<str>
+    pub folders: Vec<str>
+}
+
+/// The long values of a program, and the files that it read.
+pub struct Heap {
+    pub reads: Reads
+    priv texts: Vec<str>
+    priv places: Map<str, u64>
+    priv lists: Vec<Vec<Value>>
+    priv tables: Vec<Vec<(Value, Value)>>
+    priv arrays: Vec<Array>
+}
+
+pub fn Heap.new() -> Heap {
+    Heap { reads: Reads { files: [], folders: [] }, texts: [], places: Map.new(), lists: [], tables: [], arrays: [] }
+}
+
+/// The number of a text. Two equal texts have the same number.
+pub fn Heap.intern(mut h: Heap, text: str) -> u64 {
+    if h.places.lookup_str(text) is .Some(at) { return at }
+    let at = h.texts.len()
+    h.texts.push(text.clone())
+    h.places.insert(text.clone(), at)
+    at
+}
+
+pub fn Heap.text(mut h: Heap, text: str) -> Value { .Text(h.intern(text)) }
+
+pub fn Heap.items(mut h: Heap, move list: Vec<Value>) -> Value {
+    h.lists.push(move list)
+    .Items(h.lists.len() - 1)
+}
+
+pub fn Heap.table(mut h: Heap, move pairs: Vec<(Value, Value)>) -> Value {
+    h.tables.push(move pairs)
+    .Table(h.tables.len() - 1)
+}
+
+/// A record with its fields in the order of their names.
+pub fn Heap.record(mut h: Heap, move fields: Vec<(Value, Value)>) -> Value fails { Error } {
+    fields.sort_by({ x, y => h.order(x.0, y.0)? })?
+    h.tables.push(move fields)
+    .Record(h.tables.len() - 1)
+}
+
+pub fn Heap.slice(mut h: Heap, start: Value, end: Value, step: Value) -> Value {
+    h.lists.push([start, end, step])
+    .Slice(h.lists.len() - 1)
+}
+
+pub fn Heap.text_at(h: Heap, at: u64) -> str { h.texts[at].clone() }
+pub fn Heap.list_at(h: Heap, at: u64) -> Vec<Value> { h.lists[at].clone() }
+pub fn Heap.pairs_at(h: Heap, at: u64) -> Vec<(Value, Value)> { h.tables[at].clone() }
+
+/// The word for the type of a value, for the messages.
+pub fn Value.kind(v: Value) -> str {
+    match v {
+        .Nothing => "None"
+        .Flag(_) => "a truth value"
+        .Whole(_) | .Number(_) => "a number"
+        .Text(_) => "text"
+        .Items(_) => "a list"
+        .Array(_) => "an array"
+        .Table(_) => "a dict"
+        .Record(_) => "a record"
+        .Slice(_) => "a slice"
+        .Solid(_) => "a solid"
+        .Edge(_) => "an edge"
+        .Shape(_) => "a shape"
+        .Space(_) => "a group of functions"
+        .Builtin(_) | .Library(_) | .Def(_) | .Partial(_) | .Output(_) => "a function"
+        .Program(_) => "a spec"
+    }
+}
+
+pub fn bad(message: str) -> Error { .Bad { message: message.clone() } }
+
+/// The value as a number, or none. `True` is 1.
+pub fn Value.as_number(v: Value) -> Option<f64> {
+    match v {
+        .Flag(b) => .Some(if b { 1.0 } else { 0.0 })
+        .Whole(n) => .Some(n.to_f64())
+        .Number(x) => .Some(x)
+        _ => .None
+    }
+}
+
+/// The value as a whole number, or none. `True` is 1.
+pub fn Value.as_whole(v: Value) -> Option<i64> {
+    match v {
+        .Flag(b) => .Some(if b { 1 } else { 0 })
+        .Whole(n) => .Some(n)
+        _ => .None
+    }
+}
+
+pub fn Value.number(v: Value, what: str) -> f64 fails { Error } {
+    if v.as_number() is .Some(x) { return x }
+    fail .Bad { message: "$what must be a number, not ${v.kind()}" }
+}
+
+pub fn Value.whole(v: Value, what: str) -> i64 fails { Error } {
+    if v.as_whole() is .Some(n) { return n }
+    fail .Bad { message: "$what must be a whole number, not ${v.kind()}" }
+}
+
+pub fn Value.solid(v: Value, what: str) -> badbloodcad.Solid fails { Error } {
+    if v is .Solid(s) { return s }
+    fail .Bad { message: "$what must be a solid, not ${v.kind()}" }
+}
+
+pub fn Value.shape(v: Value, what: str) -> badbloodcad.Shape fails { Error } {
+    if v is .Shape(s) { return s }
+    fail .Bad { message: "$what must be a shape, not ${v.kind()}" }
+}
+
+pub fn Heap.str_of(h: Heap, v: Value, what: str) -> str fails { Error } {
+    if v is .Text(at) { return h.text_at(at) }
+    fail .Bad { message: "$what must be text, not ${v.kind()}" }
+}
+
+/// The entries of a list, the keys of a dict, or the letters of a text, as in a `for` loop.
+pub fn Heap.list_of(mut h: Heap, v: Value, what: str) -> Vec<Value> fails { Error } {
+    match v {
+        .Items(at) => h.list_at(at)
+        .Array(at) => [h.arrays[at].entry(i) for i in 0..h.arrays[at].values.len()]
+        .Table(at) => [p.0 for p in h.tables[at]]
+        .Text(at) => {
+            let out: Vec<Value> = []
+            for c in h.text_at(at).chars() {
+                let letter = ""
+                std.text.push_char(mut letter, c)
+                out.push(h.text(letter))
+            }
+            out
+        }
+        _ => fail .Bad { message: "$what must be a list, not ${v.kind()}" }
+    }
+}
+
+pub fn Heap.pairs_of(h: Heap, v: Value, what: str) -> Vec<(Value, Value)> fails { Error } {
+    if v is .Table(at) { return h.pairs_at(at) }
+    fail .Bad { message: "$what must be a dict, not ${v.kind()}" }
+}
+
+/// A list of numbers, for example a point.
+pub fn Heap.numbers(mut h: Heap, v: Value, what: str) -> Vec<f64> fails { Error } {
+    let out: Vec<f64> = []
+    for x in h.list_of(v, what)? { out.push(x.number(what)?) }
+    out
+}
+
+pub fn Heap.point(mut h: Heap, v: Value, what: str) -> (f64, f64) fails { Error } {
+    let p = h.numbers(v, what)?
+    if p.len() < 2 { fail .Bad { message: "$what must have 2 numbers, not ${p.len()}" } }
+    (p[0], p[1])
+}
+
+pub fn Heap.point3(mut h: Heap, v: Value, what: str) -> (f64, f64, f64) fails { Error } {
+    let p = h.numbers(v, what)?
+    if p.len() != 3 { fail .Bad { message: "$what must have 3 numbers, not ${p.len()}" } }
+    (p[0], p[1], p[2])
+}
+
+pub fn Heap.points(mut h: Heap, v: Value, what: str) -> Vec<(f64, f64)> fails { Error } {
+    let out: Vec<(f64, f64)> = []
+    for p in h.list_of(v, what)? { out.push(h.point(p, what)?) }
+    out
+}
+
+/// The length of a list, of a dict, or of a text.
+pub fn Heap.len(h: Heap, v: Value) -> Option<u64> {
+    match v {
+        .Items(at) => .Some(h.lists[at].len())
+        .Array(at) => .Some(h.arrays[at].values.len())
+        .Table(at) => .Some(h.tables[at].len())
+        .Text(at) => .Some(std.text.char_count(h.texts[at]))
+        _ => .None
+    }
+}
+
+/// False for 0, None, and each empty value, as in Python. An array has a truth value only if it has one entry.
+pub fn Heap.is_true(h: Heap, v: Value) -> bool fails { Error } {
+    match v {
+        .Nothing => false
+        .Flag(b) => b
+        .Whole(n) => n != 0
+        .Number(x) => x != 0.0
+        .Array(at) => {
+            if h.arrays[at].values.len() != 1 { fail .Bad { message: "an array has no single truth value: use all() or any()" } }
+            h.arrays[at].values[0] != 0.0
+        }
+        _ => (h.len(v) ?? 1) != 0
+    }
+}
+
+pub fn Heap.same(h: Heap, a: Value, b: Value) -> bool {
+    if a.as_number() is .Some(x) { if b.as_number() is .Some(y) { return x == y } }
+    match (a, b) {
+        (.Nothing, .Nothing) => true
+        (.Text(x), .Text(y)) | (.Space(x), .Space(y)) | (.Builtin(x), .Builtin(y)) => x == y
+        (.Library(x), .Library(y)) | (.Def(x), .Def(y)) => x == y
+        (.Partial(x), .Partial(y)) | (.Output(x), .Output(y)) | (.Program(x), .Program(y)) => x == y
+        (.Solid(x), .Solid(y)) => x.id == y.id
+        (.Edge(x), .Edge(y)) => x.id == y.id
+        (.Shape(x), .Shape(y)) => x.id == y.id
+        (.Items(x), .Items(y)) | (.Slice(x), .Slice(y)) => {
+            if x == y { return true }
+            if h.lists[x].len() != h.lists[y].len() { return false }
+            for i in 0..h.lists[x].len() { if !h.same(h.lists[x][i], h.lists[y][i]) { return false } }
+            true
+        }
+        (.Array(x), .Array(y)) => h.arrays[x].values == h.arrays[y].values
+        (.Table(x), .Table(y)) | (.Record(x), .Record(y)) => {
+            if x == y { return true }
+            if h.tables[x].len() != h.tables[y].len() { return false }
+            for (k, v) in h.tables[x] {
+                let .Some(other) = h.entry(y, k) else { return false }
+                if !h.same(v, other) { return false }
+            }
+            true
+        }
+        _ => false
+    }
+}
+
+/// The value of a key in a table.
+pub fn Heap.entry(h: Heap, table: u64, key: Value) -> Option<Value> {
+    if key is .Text(name) {
+        for (k, v) in h.tables[table] { if k is .Text(other) { if other == name { return .Some(v) } } }
+        return .None
+    }
+    for (k, v) in h.tables[table] { if h.same(k, key) { return .Some(v) } }
+    .None
+}
+
+/// Set a key in a list of pairs. A key that is already there keeps its position.
+pub fn Heap.put(h: Heap, mut pairs: Vec<(Value, Value)>, key: Value, value: Value) {
+    for i in 0..pairs.len() {
+        if h.same(pairs[i].0, key) {
+            pairs[i] = (pairs[i].0, value)
+            return
+        }
+    }
+    pairs.push((key, value))
+}
+
+/// The entries with no second copy, in the same order.
+pub fn Heap.distinct(h: Heap, list: Vec<Value>) -> Vec<Value> {
+    let out: Vec<Value> = []
+    for v in list { if !h.has(out, v) { out.push(v) } }
+    out
+}
+
+pub fn Heap.has(h: Heap, list: Vec<Value>, v: Value) -> bool {
+    for x in list { if h.same(x, v) { return true } }
+    false
+}
+
+/// A text for a list of values. Two lists have the same text if each value is equal.
+pub fn Heap.key(h: Heap, list: Vec<Value>) -> str {
+    let out = ""
+    for v in list { h.push_key(mut out, v) }
+    out
+}
+
+priv fn Heap.push_key(h: Heap, mut out: str, v: Value) {
+    let (letter, at): (str, u64) = match v {
+        .Nothing => ("z", 0)
+        .Flag(_) | .Whole(_) | .Number(_) => ("n", std.f64.to_bits((v.as_number() ?? 0.0) + 0.0))
+        .Text(t) => ("t", t)
+        .Items(t) | .Slice(t) => {
+            out.push("(")
+            for x in h.lists[t] { h.push_key(mut out, x) }
+            (")", 0)
+        }
+        .Array(t) => {
+            out.push("[")
+            for x in h.arrays[t].values { h.push_key(mut out, .Number(x)) }
+            ("]", 0)
+        }
+        .Table(t) | .Record(t) => {
+            out.push("{")
+            for (k, x) in h.tables[t] {
+                h.push_key(mut out, k)
+                h.push_key(mut out, x)
+            }
+            ("}", 0)
+        }
+        .Solid(s) => ("s", s.id.to_u64())
+        .Edge(e) => ("e", e.id.to_u64())
+        .Shape(s) => ("p", s.id.to_u64())
+        .Space(t) => ("m", t)
+        .Builtin(t) => ("b", t)
+        .Library(t) => ("l", t)
+        .Def(t) => ("d", t)
+        .Partial(t) => ("a", t)
+        .Output(t) => ("o", t)
+        .Program(t) => ("g", t)
+    }
+    out.push(letter)
+    std.text.push_u64(mut out, at)
+    out.push(",")
+}
+
+/// The order of two numbers, of two texts, or of two lists.
+pub fn Heap.order(h: Heap, a: Value, b: Value) -> Ordering fails { Error } {
+    if a.as_number() is .Some(x) { if b.as_number() is .Some(y) {
+        return if x < y { .Less } else if x > y { .Greater } else { .Equal }
+    } }
+    match (a, b) {
+        (.Text(x), .Text(y)) => std.Ord.cmp(h.texts[x], h.texts[y])
+        (.Items(x), .Items(y)) => {
+            let (m, n) = (h.lists[x].len(), h.lists[y].len())
+            for i in 0..std.num.min(m, n) {
+                if h.same(h.lists[x][i], h.lists[y][i]) { continue }
+                return h.order(h.lists[x][i], h.lists[y][i])?
+            }
+            std.Ord.cmp(m, n)
+        }
+        _ => fail .Bad { message: "${a.kind()} and ${b.kind()} have no order" }
+    }
+}
+
+test "two equal texts are one entry of the heap" {
+    let h = Heap.new()
+    assert h.intern("left") == h.intern("left")
+    assert h.intern("right") == 1
+}
+
+test "a whole number is equal to the same number with a decimal point" {
+    let h = Heap.new()
+    assert h.same(.Whole(2), .Number(2.0))
+    assert !h.same(.Whole(2), .Number(2.5))
+}
+
+test "two lists are equal if each entry is equal" {
+    let h = Heap.new()
+    let (a, b, c) = (h.items([.Whole(1), .Nothing]), h.items([.Number(1.0), .Nothing]), h.items([.Whole(1)]))
+    assert h.same(a, b)
+    assert !h.same(a, c)
+}
+
+test "two dicts are equal in each order of their keys" {
+    let h = Heap.new()
+    let (x, y) = (h.text("x"), h.text("y"))
+    let a = h.table([(x, .Whole(1)), (y, .Whole(2))])
+    let b = h.table([(y, .Whole(2)), (x, .Whole(1))])
+    let c = h.table([(y, .Whole(1)), (x, .Whole(2))])
+    assert h.same(a, b)
+    assert !h.same(a, c)
+}
+
+test "None, zero, and an empty list are false" {
+    let h = Heap.new()
+    let (none, full) = (h.items([]), h.items([.Nothing]))
+    assert !h.is_true(.Nothing)?
+    assert !h.is_true(.Number(0.0))?
+    assert !h.is_true(none)?
+    assert h.is_true(full)?
+}
+
+test "the first different entry gives the order of two lists" {
+    let h = Heap.new()
+    let (a, b, c) = (h.items([.Whole(1), .Whole(9)]), h.items([.Whole(2), .Whole(0)]), h.items([.Whole(1)]))
+    assert h.order(a, b)? == .Less
+    assert h.order(a, c)? == .Greater
+}
+
+test "a number and a text have no order" {
+    let h = Heap.new()
+    let t = h.text("a")
+    let message = (h.order(.Whole(1), t) catch { e => { assert e.text() == "a number and text have no order"
+        .Equal } })
+    assert message == .Equal
+}
+
+test "a loop over a text gives its letters" {
+    let h = Heap.new()
+    let word = h.text("añb")
+    let letters = h.list_of(word, "the word")?
+    assert letters.len() == 3
+    assert h.str_of(letters[1], "the letter")? == "ñ"
+}
+
+test "put changes the value of a key that is already there" {
+    let h = Heap.new()
+    let pairs: Vec<(Value, Value)> = [(.Whole(1), .Whole(10)), (.Whole(2), .Whole(20))]
+    h.put(mut pairs, .Whole(1), .Whole(11))
+    h.put(mut pairs, .Whole(3), .Whole(30))
+    assert pairs.len() == 3
+    assert h.same(pairs[0].1, .Whole(11))
+    assert h.same(pairs[2].1, .Whole(30))
+}
+
+test "distinct keeps the first of two equal entries" {
+    let h = Heap.new()
+    let found = h.distinct([.Whole(3), .Whole(1), .Number(3.0)])
+    assert found.len() == 2
+    assert h.same(found[1], .Whole(1))
+}
+
+test "the key of two equal lists is the same text" {
+    let h = Heap.new()
+    let (a, b) = (h.items([.Whole(1), .Nothing]), h.items([.Number(1.0), .Nothing]))
+    let text = h.text("1")
+    assert h.key([a]) == h.key([b])
+    assert h.key([a]) != h.key([.Whole(1), .Nothing])
+    assert h.key([text]) != h.key([.Whole(1)])
+}
+
+test "zero and minus zero have the same key" {
+    let h = Heap.new()
+    assert h.key([.Number(-0.0)]) == h.key([.Number(0.0)])
+}
+
+test "a record has its fields in the order of their names" {
+    let h = Heap.new()
+    let (x, y) = (h.text("x"), h.text("y"))
+    let (a, b) = (h.record([(y, .Whole(2)), (x, .Whole(1))])?, h.record([(x, .Whole(1)), (y, .Whole(2))])?)
+    assert h.key([a]) == h.key([b])
+    assert h.same(a, b)
+}

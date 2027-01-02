@@ -1,0 +1,189 @@
+/// The functions that read the files of a part and the specs of other parts.
+namespace spec
+
+/// The path of a file in the folder of the program. The name must have no folder.
+pub fn Machine.plain_file(m: Machine, program: u64, name: str) -> str fails { Error } {
+    if name.is_empty() || name.contains("/") || name.starts_with(".") {
+        fail .Bad { message: "the file $name must be a name with no folder" }
+    }
+    std.path.join(m.programs[program].folder, name)
+}
+
+/// The path, if the file is in the folder of the program.
+priv fn Machine.inside(m: Machine, program: u64, path: str) -> str fails { Error } {
+    let folder = m.programs[program].folder.clone()
+    if path.starts_with("$folder/") {
+        let name = path[folder.len() + 1..path.len()].clone()
+        if !name.contains("/") { return path.clone() }
+    }
+    fail .Bad { message: "the file $path is not in the folder of the part" }
+}
+
+/// The path of a file that the spec names in `files`.
+priv fn Machine.listed_file(m: Machine, program: u64, key: str) -> str fails { Error } {
+    let .Some(name) = m.programs[program].files.lookup_str(key) else { fail .Bad { message: "the spec has no file $key" } }
+    m.plain_file(program, name)?
+}
+
+/// A number with a point or an exponent is a `.Number`, and all others are `.Whole`.
+priv fn json_number(n: std.json.Number) -> Value {
+    let whole: Option<i64> = try std.num.parse_i64(n.text)
+    if whole is .Some(x) { .Whole(x) } else { .Number(std.num.parse_f64(n.text) ?? std.f64.NAN) }
+}
+
+/// The JSON of a file as a value: a dict, a list, or a number.
+priv fn Machine.json_value(mut m: Machine, v: std.json.Value) -> Value {
+    match v {
+        .Null => .Nothing
+        .Bool { value } => .Flag(value)
+        .Number { value } => json_number(value)
+        .Str { value } => m.heap.text(value)
+        .List { items } => {
+            let list: Vec<Value> = []
+            for i in 0..items.len() { list.push(m.json_value(items[i])) }
+            m.heap.items(list)
+        }
+        .Object { keys, values } => {
+            let pairs: Vec<(Value, Value)> = []
+            for i in 0..keys.len() { pairs.push((m.heap.text(keys[i]), m.json_value(values[i]))) }
+            m.heap.table(pairs)
+        }
+    }
+}
+
+/// The newest folder `v1`, `v2`, ... in a folder, or none.
+priv fn Machine.newest_version(mut m: Machine, folder: str) -> Option<str> needs { std.sys.Fs } {
+    let best: Option<(u64, str)> = .None
+    for name in m.heap.names_in(folder) {
+        if !name.starts_with("v") { continue }
+        let n = std.num.parse_u64(name[1..name.len()]) ?? 0
+        if n == 0 { continue }
+        if best is .Some(b) { if b.0 >= n { continue } }
+        best = .Some((n, name.clone()))
+    }
+    if best is .Some(b) { .Some(b.1) } else { .None }
+}
+
+/// The path of the spec of a different part, for example `acoustic/bridges/plain` or `acoustic/bridges/plain/v2`. The specs
+/// are in `<catalog>/models/<slot>/<part>/<version>/<catalog>_<slot>_<part>__spec.json`.
+priv fn Machine.part_path(mut m: Machine, folder: str, name: str) -> str needs { std.sys.Fs } fails { Error } {
+    let parts = name.split("/")
+    if parts.len() != 3 && parts.len() != 4 { fail .Bad { message: "the part $name must be catalog/slot/part or catalog/slot/part/vN" } }
+    for p in parts { if p.is_empty() || p.contains(".") { fail .Bad { message: "the part $name is not correct" } } }
+    let words = folder.split("/")
+    let at = words.len()
+    while at > 0 && words[at - 1] != "models" { at -= 1 }
+    if at < 2 { fail .Bad { message: "the spec is not in a folder \"models\", so it can not use the part $name" } }
+    let root = std.text.join(words.slice(0, at - 2), "/")
+    let base = "$root/${parts[0]}/models/${parts[1]}/${parts[2]}"
+    let version: Option<str> = if parts.len() == 4 { .Some(parts[3].clone()) } else { m.newest_version(base) }
+    let inner = if version is .Some(v) { "$base/$v" } else { base }
+    let path = "$inner/${parts[0]}_${parts[1]}_${parts[2]}__spec.json"
+    if !file_exists(path) { fail .Missing { name: "the spec of the part $name" } }
+    path
+}
+
+/// The named values that the spec gives to a different spec.
+priv fn sorted_names(names: Vec<(str, Value)>) -> Vec<(str, Value)> {
+    let out = names.clone()
+    out.sort_by({ a, b => std.Ord.cmp(a.0, b.0) })
+    out
+}
+
+/// The same spec with other values for its parameters.
+priv fn Machine.with_params(mut m: Machine, program: u64, args: Arguments) -> Value needs { World } fails { Error } {
+    for (name, _) in args.names {
+        let id = m.heap.intern(name)
+        if !m.programs[program].params.contains(id) { fail .Bad { message: "with_params(): $name is not a parameter of the part" } }
+    }
+    let preset = args.names.clone()
+    for (name, v) in m.programs[program].preset { if !has_name(args.names, name) { preset.push((name.clone(), v)) } }
+    let path = m.programs[program].path.clone()
+    .Program(m.load(path, sorted_names(preset))?)
+}
+
+pub fn Machine.file_function(mut m: Machine, name: str, args: Arguments, program: u64) -> Option<Value>
+    needs { World } fails { Error, badbloodcad.Error } {
+    if name == "with_params" { return .Some(m.with_params(program, args)?) }
+    let folder = m.programs[program].folder.clone()
+    if name == "meta" {
+        for file in m.heap.names_in(folder) {
+            if !file.ends_with("__meta.json") { continue }
+            let found = m.read_json(std.path.join(folder, file))?
+            return .Some(m.json_value(found))
+        }
+        fail .Bad { message: "the folder of the part has no meta.json" }
+    }
+    if !["here", "exists", "read_json", "dxf", "part", "sibling"].to_vec().contains(name) { return .None }
+    if args.values.len() != 1 { fail .Bad { message: "$name() takes 1 argument" } }
+    let word = m.heap.str_of(args.values[0], "the value of $name()")?
+    .Some(match name {
+        "here" => m.heap.text(m.plain_file(program, word)?)
+        "exists" => .Flag(file_exists(m.inside(program, word)?))
+        "read_json" => {
+            let found = m.read_json(m.inside(program, word)?)?
+            m.json_value(found)
+        }
+        "dxf" => .Shape(dxf_shape(m.heap.read(m.listed_file(program, word)?)?)?)
+        "part" => {
+            let path = m.part_path(folder, word)?
+            .Program(m.load(path, [])?)
+        }
+        _ => {
+            let path = m.plain_file(program, "${m.programs[program].name}__spec--$word.json")?
+            if !file_exists(path) { fail .Bad { message: "there is no spec $path" } }
+            .Program(m.load(path, sorted_names(args.names))?)
+        }
+    })
+}
+
+test "a part uses the newest version of a different part" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        let m = Machine.new()
+        for n in ["2", "10"] {
+            write_example("/r/c/models/s/other/v$n/c_s_other__spec.json", "{\"name\": \"o\", \"params\": {\"N\": $n}}")?
+        }
+        let p = load_text(mut m, "/r/c/models/s/a", "a", r#"{"name": "a"}"#)?
+        assert answer(mut m, p, "part('c/s/other').N") == "10"
+        assert answer(mut m, p, "part('c/s/other/v2').N") == "2"
+        assert m.heap.reads.files == ["/r/c/models/s/a/a__spec.json", "/r/c/models/s/other/v10/c_s_other__spec.json", "/r/c/models/s/other/v2/c_s_other__spec.json"].to_vec()
+        assert m.heap.reads.folders == ["/r/c/models/s/other"].to_vec()
+        assert answer(mut m, p, "part('c/s/nothing').N") == "missing: the spec of the part c/s/nothing"
+        assert answer(mut m, p, "part('c/../other')").starts_with("bad: ")
+    }
+}
+
+test "a sibling gets its own values for the parameters" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        let m = Machine.new()
+        write_example("/p/a__spec--lid.json", r#"{"name": "a", "params": {"W": 1, "H": "=W + 1"}}"#)?
+        let p = load_text(mut m, "/p", "a", r#"{"name": "a"}"#)?
+        assert answer(mut m, p, "sibling('lid').H") == "2"
+        assert answer(mut m, p, "sibling('lid', W=5).H") == "6"
+        assert answer(mut m, p, "sibling('no').H").starts_with("bad: there is no spec")
+    }
+}
+
+test "with_params runs the same spec with other values" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        let m = Machine.new()
+        let p = load_text(mut m, "/p", "a", r#"{"name": "a", "params": {"W": 1, "D": 2, "H": "=W + D"}}"#)?
+        assert answer(mut m, p, "with_params(W=5).H") == "7"
+        assert answer(mut m, p, "with_params(X=5).H").starts_with("bad: with_params(): X is not a parameter")
+    }
+}
+
+test "a spec reads the files of its folder only" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        let m = Machine.new()
+        write_example("/p/a__meta.json", r#"{"title": "box", "sizes": [1, 2.5, null, true]}"#)?
+        let p = load_text(mut m, "/p", "a", r#"{"name": "a"}"#)?
+        assert answer(mut m, p, "meta()") == "{'title': 'box', 'sizes': (1, 2.5, None, True)}"
+        assert answer(mut m, p, "exists(here('a__meta.json'))") == "True"
+        assert answer(mut m, p, "exists(here('b.json'))") == "False"
+        assert answer(mut m, p, "read_json(here('a__meta.json'))['title']") == "'box'"
+        assert answer(mut m, p, "here('../secret')").starts_with("bad: ")
+        assert answer(mut m, p, "read_json('/q/a.json')").starts_with("bad: ")
+        assert answer(mut m, p, "dxf('OUTLINE')") == "bad: the spec has no file OUTLINE, in the expression \"dxf('OUTLINE')\""
+    }
+}

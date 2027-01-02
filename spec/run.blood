@@ -1,0 +1,173 @@
+/// Run the statements of a spec.
+namespace spec
+
+/// What comes after a statement.
+@derive(Copy)
+priv enum Flow { Next, Break, Continue, Return(Value) }
+
+pub fn Machine.run(mut m: Machine, at: u64, frame: u64) -> Flow needs { World } fails { Error, badbloodcad.Error } {
+    m.spend()?
+    match m.code.node(at) {
+        .Block(links) => {
+            for i in links.start..links.end {
+                let flow = m.run(m.code.linked(i), frame)?
+                if flow is .Next { continue }
+                return flow
+            }
+            .Next
+        }
+        .Let(names, a) => {
+            let value = m.eval(a, frame)?
+            m.assign(names, value, frame)?
+            .Next
+        }
+        .Change(op, a) => {
+            let name = m.heap.intern("part")
+            let before = m.name(name, frame)?
+            let value = m.eval(a, frame)?
+            m.set(frame, name, m.heap.binary(op, before, value)?)
+            .Next
+        }
+        .Do(a) => {
+            let _ = m.eval(a, frame)?
+            .Next
+        }
+        .If(condition, yes, no) => {
+            let is_yes = m.is_true(condition, frame)?
+            m.run(if is_yes { yes } else { no }, frame)?
+        }
+        .For(names, list, body) => m.run_loop(names, list, body, frame)?
+        .Return(a) => .Return(m.eval(a, frame)?)
+        .Break => .Break
+        .Continue => .Continue
+        .Stop(a) => {
+            let value = m.eval(a, frame)?
+            fail .Stop { message: m.heap.plain(value) }
+        }
+        .Try(body, name, other) => m.run_try(body, name, other, frame)?
+        .Engine(a, body) => {
+            let engine = m.eval(a, frame)?
+            m.need_engine(m.heap.str_of(engine, "the name of the kernel")?)?
+            m.run(body, frame)?
+        }
+        .Emit(a, node, is_once) => {
+            let name = m.eval(a, frame)?
+            for (other, _) in m.emitted {
+                if !m.heap.same(other, name) { continue }
+                if is_once { return .Next }
+                fail .Bad { message: "the output ${m.heap.plain(name)} is there two times" }
+            }
+            let (parent, program) = (m.frames[frame].parent, m.frames[frame].program)
+            let copy = m.open(parent, program)
+            m.frames[copy].values = m.frames[frame].values.clone()
+            m.outputs.push(Output { node, frame: copy })
+            m.emitted.push((name, .Output(m.outputs.len() - 1)))
+            .Next
+        }
+        .Unknown(name) => fail .Missing { name: "the statement ${m.heap.text_at(name)}" }
+        _ => fail .Bad { message: "this is not a statement" }
+    }
+}
+
+priv fn Machine.run_loop(mut m: Machine, names: u64, list: u64, body: u64, frame: u64) -> Flow
+    needs { World } fails { Error, badbloodcad.Error } {
+    let found = m.eval(list, frame)?
+    for item in m.heap.list_of(found, "the list of a loop")? {
+        m.assign(names, item, frame)?
+        match m.run(body, frame)? {
+            .Next | .Continue => {}
+            .Break => break
+            .Return(v) => return .Return(v)
+        }
+    }
+    .Next
+}
+
+/// Run the block. If the CAD kernel fails, or if the spec stops itself, run the other block.
+priv fn Machine.run_try(mut m: Machine, body: u64, name: Option<u64>, other: u64, frame: u64) -> Flow
+    needs { World } fails { Error, badbloodcad.Error } {
+    let (depth, text) = (m.depth, m.text)
+    let problem: Option<str> = .None
+    let flow = m.run(body, frame) catch {
+        Error.Missing { name: missing } => fail Error.Missing { name: missing }
+        Error.Bad { message } => fail Error.Bad { message }
+        Error.Stop { message } => {
+            problem = .Some(message)
+            .Next
+        }
+        badbloodcad.Error { op, message } => {
+            problem = .Some("$op: $message")
+            .Next
+        }
+    }
+    let .Some(message) = problem else { return flow }
+    m.depth = depth
+    m.text = text
+    if name is .Some(at) { m.set(frame, at, m.heap.text(message)) }
+    m.run(other, frame)?
+}
+
+/// Stop if the spec needs a kernel that does not run.
+pub fn Machine.need_engine(m: Machine, name: str) needs { badbloodcad.Engine } fails { Error } {
+    if name != engine_name() { fail .Missing { name: "the kernel $name" } }
+}
+
+/// The name of the kernel that runs, as badcad for Python writes it.
+pub fn engine_name() -> str needs { badbloodcad.Engine } { if badbloodcad.Engine.is_exact() { "occt" } else { "manifold" } }
+
+// The values come from the interpreter in Python.
+test "the functions and the parameters of a spec give the same values as in Python" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        assert differences([
+            ("WIDTH * 2", "40"),
+            ("area_of(2)", "8"),
+            ("area_of(w=3, h=4)", "12"),
+            ("area_of(2, h=5)", "10"),
+            ("first((1, 2, 3, 4))", "(2, 1)"),
+            ("walk(5)", "3"),
+            ("skip(6)", "(0, 2, 4)"),
+            ("safe(1)", "'good'"),
+            ("safe(0)", "'no: box'"),
+            ("both()", "(1, 2)"),
+            ("rest_of(1, a=2, b=3)", "(1, {'a': 2, 'b': 3})"),
+            ("LATE", "810.0"),
+        ])? == ""
+    }
+}
+
+test "a statement that this package does not know stops the spec" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        let m = Machine.new()
+        let p = load_text(mut m, "/p", "a", r#"{"name": "a", "defs": {"f": {"do": [{"hardware": "x"}]}}}"#)?
+        assert answer(mut m, p, "f()") == "missing: the statement {\"hardware\":\"x\"}"
+    }
+}
+
+test "a statement for a kernel that does not run stops the spec" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        let m = Machine.new()
+        let text = r#"{"name": "a", "defs": {"f": {"args": ["k"], "do": [{"engine": "k", "do": [{"return": "1"}]}]}}}"#
+        let p = load_text(mut m, "/p", "a", text)?
+        assert answer(mut m, p, "f('occt')") == "1"
+        assert answer(mut m, p, "f('manifold')") == "missing: the kernel manifold"
+    }
+}
+
+test "try catches an error of the kernel and not a fault of the spec" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        let m = Machine.new()
+        let text = r#"{"name": "a", "defs": {"f": {"args": ["k"], "do": [
+            {"try": [{"return": "1 / 0 if k == 'fault' else badcad.loft((badcad.square(1, 1),), (0,))"}], "except": [{"return": "'caught'"}]}]}}}"#
+        let p = load_text(mut m, "/p", "a", text)?
+        assert answer(mut m, p, "f('kernel')") == "'caught'"
+        assert answer(mut m, p, "f('fault')").starts_with("bad: a division by zero")
+    }
+}
+
+test "a spec that never stops gets an error" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        let m = Machine.new()
+        let p = load_text(mut m, "/p", "a", r#"{"name": "a", "defs": {"f": {"args": ["n"], "do": [{"return": "f(n + 1)"}]}}}"#)?
+        assert answer(mut m, p, "f(0)").starts_with("bad: the functions call each other more than")
+    }
+}

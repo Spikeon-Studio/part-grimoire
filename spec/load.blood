@@ -1,0 +1,390 @@
+/// Read the file of a spec.
+namespace spec
+
+pub fn Code.data(mut c: Code, mut h: Heap, v: std.json.Value) -> u64 {
+    match v {
+        .Null => c.add(.Constant(.Nothing))
+        .Bool { value } => c.add(.Constant(.Flag(value)))
+        .Number { value } => {
+            c.add(.Constant(json_number(value)))
+        }
+        .Str { value } => {
+            if value.starts_with("=") { return c.expression(mut h, value[1..value.len()].clone()) }
+            c.add(.Constant(h.text(value)))
+        }
+        .List { items } => {
+            let parts: Vec<u64> = []
+            for i in 0..items.len() { parts.push(c.data(mut h, items[i])) }
+            let links = c.link(parts)
+            c.add(.Sequence(links))
+        }
+        .Object { keys, values } => {
+            let parts: Vec<u64> = []
+            for i in 0..keys.len() {
+                parts.push(c.add(.Constant(h.text(keys[i]))))
+                parts.push(c.data(mut h, values[i]))
+            }
+            let links = c.link(parts)
+            c.add(.Table(links))
+        }
+    }
+}
+
+/// An expression of a statement.
+priv fn Code.written(mut c: Code, mut h: Heap, st: std.json.Value, key: str) -> u64 fails { Error } {
+    let .Some(v) = st.get_view(key) else { fail .Bad { message: "a statement has no \"$key\"" } }
+    let .Some(text) = v.as_str() else { fail .Bad { message: "the value of \"$key\" must be text" } }
+    c.expression(mut h, text)
+}
+
+/// The statements with this key, as one node. No key: no statements.
+priv fn Code.block(mut c: Code, mut h: Heap, st: std.json.Value, key: str) -> u64 fails { Error } {
+    let parts: Vec<u64> = []
+    if st.get_view(key) is .Some(list) {
+        for i in 0..list.len() { if list.at_view(i) is .Some(v) { parts.push(c.statement(mut h, v)?) } }
+    }
+    let links = c.link(parts)
+    c.add(.Block(links))
+}
+
+/// One name, or the names between the commas of `a, b`.
+priv fn Code.targets(mut c: Code, mut h: Heap, text: str) -> u64 {
+    let parts: Vec<u64> = []
+    for name in text.split(",") {
+        let word = name.trim()
+        if !word.is_empty() { parts.push(c.add(.Name(h.intern(word)))) }
+    }
+    if parts.len() == 1 && !text.contains(",") { return parts[0] }
+    let links = c.link(parts)
+    c.add(.Sequence(links))
+}
+
+priv const KEYWORDS: [str; 17] = [
+    "let", "part", "add", "cut", "for", "if", "call", "engine", "break", "continue", "stop", "try", "return", "emit", "with",
+    "print_out", "solid",
+]
+
+priv fn Code.statement(mut c: Code, mut h: Heap, st: std.json.Value) -> u64 fails { Error } {
+    let found = ""
+    for word in KEYWORDS {
+        if st.get_view(word).is_some() {
+            found = word.clone()
+            break
+        }
+    }
+    let node: Node = match found {
+        "let" => return c.lets(mut h, st)?
+        "part" => {
+            let name = c.add(.Name(h.intern("part")))
+            .Let(name, c.written(mut h, st, found)?)
+        }
+        "add" => .Change(.Add, c.written(mut h, st, found)?)
+        "cut" => .Change(.Subtract, c.written(mut h, st, found)?)
+        "for" => {
+            let names = c.loop_names(mut h, st)?
+            let list = c.written(mut h, st, "in")?
+            .For(names, list, c.block(mut h, st, "do")?)
+        }
+        "if" => {
+            let condition = c.written(mut h, st, found)?
+            let yes = c.block(mut h, st, "then")?
+            .If(condition, yes, c.block(mut h, st, "else")?)
+        }
+        "call" => .Do(c.written(mut h, st, found)?)
+        "engine" => {
+            let name = c.written(mut h, st, found)?
+            .Engine(name, c.block(mut h, st, "do")?)
+        }
+        "break" => .Break
+        "continue" => .Continue
+        "stop" => .Stop(c.written(mut h, st, found)?)
+        "try" => {
+            let body = c.block(mut h, st, found)?
+            let name: Option<u64> = if st.get_view("as") is .Some(v) { .Some(h.intern(v.as_str() ?? "")) } else { .None }
+            .Try(body, name, c.block(mut h, st, "except")?)
+        }
+        "return" => .Return(c.written(mut h, st, found)?)
+        "emit" => {
+            let name = c.written(mut h, st, found)?
+            let is_once = if st.get_view("once") is .Some(v) { v.as_bool() ?? false } else { false }
+            .Emit(name, c.written(mut h, st, "make")?, is_once)
+        }
+        _ => .Unknown(h.intern(if found.is_empty() { st.encode() } else { found }))
+    }
+    c.add(node)
+}
+
+priv fn Code.lets(mut c: Code, mut h: Heap, st: std.json.Value) -> u64 fails { Error } {
+    let parts: Vec<u64> = []
+    if st.get_view("let") is .Some(table) { if table is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let names = c.targets(mut h, keys[i])
+            let .Some(text) = values[i].as_str() else { fail .Bad { message: "the value of ${keys[i]} must be text" } }
+            let value = c.expression(mut h, text)
+            parts.push(c.add(.Let(names, value)))
+        }
+    } }
+    if parts.len() == 1 { return parts[0] }
+    let links = c.link(parts)
+    c.add(.Block(links))
+}
+
+priv fn Code.loop_names(mut c: Code, mut h: Heap, st: std.json.Value) -> u64 fails { Error } {
+    let .Some(names) = st.get_view("for") else { fail .Bad { message: "a loop has no names" } }
+    if names.as_str() is .Some(text) { return c.add(.Name(h.intern(text))) }
+    let parts: Vec<u64> = []
+    for i in 0..names.len() { if names.at_view(i) is .Some(v) { parts.push(c.add(.Name(h.intern(v.as_str() ?? "")))) } }
+    if parts.len() == 1 { return parts[0] }
+    let links = c.link(parts)
+    c.add(.Sequence(links))
+}
+
+/// The bytes of a file, or an error with its path.
+priv fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail .Bad { message: "can not read the file $path" } }
+}
+
+/// The bytes of a file. The heap remembers its path.
+pub fn Heap.read(mut h: Heap, path: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    if !h.reads.files.contains(path) { h.reads.files.push(path.clone()) }
+    read_file(path)?
+}
+
+/// The names in a folder. A folder that does not exist is empty.
+pub fn Heap.names_in(mut h: Heap, folder: str) -> Vec<str> needs { std.sys.Fs } {
+    if !h.reads.folders.contains(folder) { h.reads.folders.push(folder.clone()) }
+    [entry.name.clone() for entry in std.sys.Fs.list(folder) ?? []]
+}
+
+pub fn Machine.read_json(mut m: Machine, path: str) -> std.json.Value needs { std.sys.Fs } fails { Error } {
+    let bytes = m.heap.read(path)?
+    std.json.Value.parse_bytes(bytes) catch { std.json.Bad { .. } => fail .Bad { message: "$path is not JSON" } }
+}
+
+priv fn file_exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+priv fn text_of(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
+
+/// Load the spec in a file. Each value of `preset` replaces the parameter with its name. The result is the number of the
+/// program. The same file with the same values is loaded only one time.
+pub fn Machine.load(mut m: Machine, path: str, preset: Vec<(str, Value)>) -> u64 needs { World } fails { Error } {
+    let key = path.clone()
+    for (name, v) in preset { key.push("\n$name=${m.heap.key([v])}") }
+    if m.loaded.lookup_str(key) is .Some(at) { return at }
+    let spec = m.read_json(path)?
+    if text_of(spec, "name").is_empty() { fail .Bad { message: "the spec $path has no name" } }
+    let engine = text_of(spec, "engine")
+    if !engine.is_empty() { m.need_engine(engine)? }
+    let at = m.programs.len()
+    let globals = m.open(.None, at)
+    let folder = std.path.parent(path) catch { NotFound { .. } => "." }
+    m.programs.push(Program {
+        name: text_of(spec, "name"), folder, path: path.clone(), globals, files: Map.new(), later: Map.new(), params: [],
+        exports: Map.new(), preset: preset.clone(), outputs: .Value(0),
+    })
+    m.loaded.insert(key, at)
+    m.set(globals, m.heap.intern("NAME"), m.heap.text(text_of(spec, "name")))
+    m.set(globals, m.heap.intern("ENGINE"), if engine.is_empty() { .Nothing } else { m.heap.text(engine) })
+    m.add_parts(at, spec, [])?
+    for (name, v) in preset {
+        let id = m.heap.intern(name)
+        let _ = m.programs[at].later.remove(id)
+        m.set(globals, id, v)
+    }
+    if spec.get_view("exports") is .Some(table) { if table is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let node = m.code.expression(mut m.heap, values[i].as_str() ?? "")
+            m.programs[at].exports.insert(m.heap.intern(keys[i]), node)
+        }
+    } }
+    m.add_make(at, spec)?
+    m.programs[at].outputs = m.outputs_of(at, spec)?
+    at
+}
+
+/// Add the functions, the parameters, the texts, and the files of a spec and of the files that it includes.
+priv fn Machine.add_parts(mut m: Machine, at: u64, spec: std.json.Value, seen: Vec<str>) needs { World } fails { Error } {
+    if spec.get_view("include") is .Some(names) {
+        for i in 0..names.len() {
+            let .Some(v) = names.at_view(i) else { continue }
+            let name = v.as_str() ?? ""
+            if seen.contains(name) { fail .Bad { message: "the file $name includes itself" } }
+            let path = m.plain_file(at, name)?
+            let more = seen.clone()
+            more.push(name)
+            let inner = m.read_json(path)?
+            m.add_parts(at, inner, more)?
+        }
+    }
+    let globals = m.programs[at].globals
+    if spec.get_view("files") is .Some(table) { if table is .Object { keys, values } {
+        for i in 0..keys.len() { m.programs[at].files.insert(keys[i].clone(), values[i].as_str() ?? "") }
+    } }
+    if spec.get_view("text") is .Some(table) { if table is .Object { keys, values } {
+        for i in 0..keys.len() { m.set(globals, m.heap.intern(keys[i]), m.heap.text(values[i].as_str() ?? "")) }
+    } }
+    if spec.get_view("defs") is .Some(table) { if table is .Object { keys, values } {
+        for i in 0..keys.len() { m.add_def(at, keys[i], values[i])? }
+    } }
+    if spec.get_view("params") is .Some(table) { if table is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let node = m.code.data(mut m.heap, values[i])
+            let id = m.heap.intern(keys[i])
+            m.programs[at].later.insert(id, node)
+            m.programs[at].params.push(id)
+        }
+    } }
+}
+
+priv fn Machine.add_def(mut m: Machine, program: u64, name: str, def: std.json.Value) fails { Error } {
+    let names: Vec<u64> = []
+    if def.get_view("args") is .Some(args) {
+        for i in 0..args.len() { if args.at_view(i) is .Some(v) { names.push(m.heap.intern(v.as_str() ?? "")) } }
+    }
+    let defaults: Map<u64, u64> = Map.new()
+    if def.get_view("defaults") is .Some(table) { if table is .Object { keys, values } {
+        for i in 0..keys.len() { defaults.insert(m.heap.intern(keys[i]), m.code.data(mut m.heap, values[i])) }
+    } }
+    let rest: Option<u64> = if def.get_view("kwargs") is .Some(v) { .Some(m.heap.intern(v.as_str() ?? "")) } else { .None }
+    let body = m.code.block(mut m.heap, def, "do")?
+    let id = m.heap.intern(name)
+    m.defs.push(Def { name: id, program, names, rest, defaults, body, memo: Map.new() })
+    m.set(m.programs[program].globals, id, .Def(m.defs.len() - 1))
+}
+
+/// The function `make` of a spec with a list of steps. Each step gets the part of the step before it.
+priv fn Machine.add_make(mut m: Machine, program: u64, spec: std.json.Value) fails { Error } {
+    let id = m.heap.intern("make")
+    let globals = m.programs[program].globals
+    if m.frames[globals].values.contains(id) { return }
+    let .Some(steps) = spec.get_view("make") else { return }
+    let part = m.heap.intern("part")
+    let before = m.code.add(.Constant(.Nothing))
+    for i in 0..steps.len() {
+        let .Some(step) = steps.at_view(i) else { continue }
+        let block = m.code.block(mut m.heap, step, "do")?
+        let name = m.code.add(.Name(part))
+        let result = m.code.add(.Return(name))
+        let links = m.code.link([block, result])
+        let body = m.code.add(.Block(links))
+        m.defs.push(Def { name: id, program, names: [part], rest: .None, defaults: Map.new(), body, memo: Map.new() })
+        let step_node = m.code.add(.Constant(.Def(m.defs.len() - 1)))
+        let args = m.code.link([before])
+        before = m.code.add(.Call(step_node, args))
+    }
+    let body = m.code.add(.Return(before))
+    m.defs.push(Def { name: id, program, names: [], rest: .None, defaults: Map.new(), body, memo: Map.new() })
+    m.set(globals, id, .Def(m.defs.len() - 1))
+}
+
+priv fn Machine.outputs_of(mut m: Machine, program: u64, spec: std.json.Value) -> Outputs fails { Error } {
+    let id = m.heap.intern("outputs")
+    let name = m.programs[program].name.clone()
+    if m.frames[m.programs[program].globals].values.contains(id) {
+        let function = m.code.add(.Name(id))
+        let links = m.code.link([])
+        return .Value(m.code.add(.Call(function, links)))
+    }
+    let (names, texts): (Vec<str>, Vec<str>) = ([], [])
+    if spec.get_view("outputs") is .Some(found) {
+        if found.is_array() { return .Statements(m.code.block(mut m.heap, spec, "outputs")?) }
+        if found is .Object { keys, values } {
+            for i in 0..keys.len() {
+                names.push(keys[i].replace("{NAME}", name))
+                texts.push(values[i].as_str() ?? "")
+            }
+        }
+    } else {
+        names.push("${name}__model.step")
+        texts.push("make()")
+    }
+    let parts: Vec<u64> = []
+    for i in 0..names.len() {
+        parts.push(m.code.add(.Constant(m.heap.text(names[i]))))
+        let node = m.code.expression(mut m.heap, texts[i])
+        m.outputs.push(Output { node, frame: m.programs[program].globals })
+        parts.push(m.code.add(.Constant(.Output(m.outputs.len() - 1))))
+    }
+    let links = m.code.link(parts)
+    .Value(m.code.add(.Table(links)))
+}
+
+test "a spec loads only one time for each set of parameters" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        let m = Machine.new()
+        let first = load_text(mut m, "/p", "a", r#"{"name": "a", "params": {"W": 2, "H": "=W * 3"}}"#)?
+        assert m.load("/p/a__spec.json", [])? == first
+        let other = m.load("/p/a__spec.json", [("W", .Whole(5))])?
+        assert other != first
+        assert answer(mut m, first, "H") == "6"
+        assert answer(mut m, other, "H") == "15"
+    }
+}
+
+test "a parameter with a missing function stops only the expressions that use it" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        let m = Machine.new()
+        let p = load_text(mut m, "/p", "a", r#"{"name": "a", "params": {"W": 2, "COLOR": "=paint.red", "AGAIN": "=COLOR"}}"#)?
+        assert answer(mut m, p, "W") == "2"
+        assert answer(mut m, p, "AGAIN").starts_with("missing: ")
+        assert answer(mut m, p, "AGAIN").starts_with("missing: ")
+    }
+}
+
+test "two parameters that need each other give an error" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        let m = Machine.new()
+        let p = load_text(mut m, "/p", "a", r#"{"name": "a", "params": {"A": "=B", "B": "=A"}}"#)?
+        assert answer(mut m, p, "A").starts_with("bad: ")
+    }
+}
+
+test "a spec has the parts of the files that it includes" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        write_example("/p/base.json", r#"{"params": {"W": 2, "H": 3}, "text": {"SIGN": "= x"}}"#)?
+        let m = Machine.new()
+        let p = load_text(mut m, "/p", "a", r#"{"name": "a", "include": ["base.json"], "params": {"W": 7}}"#)?
+        assert answer(mut m, p, "(W, H, SIGN, NAME)") == "(7, 3, '= x', 'a')"
+    }
+}
+
+test "a file that includes itself gives an error" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        write_example("/p/base.json", r#"{"include": ["base.json"]}"#)?
+        let m = Machine.new()
+        let text = r#"{"name": "a", "include": ["base.json"]}"#
+        let found = load_text(mut m, "/p", "a", text) catch { e => { assert e.text() == "the file base.json includes itself"
+            return } }
+        assert found == std.u64.MAX
+    }
+}
+
+test "a spec gives other specs only the names that it exports" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        let m = Machine.new()
+        write_example("/r/c/models/s/other/c_s_other__spec.json", r#"{"name": "o", "params": {"W": 4}, "exports": {"TWICE": "W * 2"}}"#)?
+        let p = load_text(mut m, "/r/c/models/s/a", "a", r#"{"name": "a", "params": {"O": "=part('c/s/other')"}}"#)?
+        assert answer(mut m, p, "O.TWICE") == "8"
+        assert answer(mut m, p, "O.W") == "4"
+        assert answer(mut m, p, "O.nothing").starts_with("bad: ")
+    }
+}
+
+test "the steps of make give the part to each other" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        let m = Machine.new()
+        let steps = r#"[{"do": [{"part": "badcad.cube(2, 2, 2)"}]}, {"do": [{"cut": "badcad.cube(1, 1, 9)"}]}]"#
+        let p = load_text(mut m, "/p", "a", "{\"name\": \"a\", \"make\": $steps}")?
+        assert answer(mut m, p, "round(make().volume(), 6)") == "6.0"
+    }
+}
+
+test "a statement with a missing value gives an error" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        let m = Machine.new()
+        let text = r#"{"name": "a", "defs": {"f": {"do": [{"for": "i", "do": []}]}}}"#
+        let found = load_text(mut m, "/p", "a", text) catch { e => { assert e.text() == "a statement has no \"in\""
+            return } }
+        assert found == std.u64.MAX
+    }
+}
