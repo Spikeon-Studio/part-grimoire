@@ -1,0 +1,56 @@
+/// The rites of a chapter, in their order.
+namespace grimoire
+
+/// The rites of the ritual, and the rites that only the rubric defines. Such a rite comes after the rite `after`:
+/// `start` is before all rites, and an unknown rite is after all rites.
+priv fn all_rites(r: Ritual, texts: Vec<RiteText>) -> Vec<Rite> {
+    let out = r.rites.clone()
+    for t in texts {
+        let .Some(after) = t.after else { continue }
+        if r.has_rite(t.key) { continue }
+        let at = out.len()
+        for i in 0..out.len() { if out[i].key == after { at = i + 1 } }
+        if after == "start" { at = 0 }
+        let rite = Rite { key: t.key.clone(), title: t.title.clone(), text: t.text.clone(), is_free: true }
+        let next = [x.clone() for x in out[..at]]
+        next.push(rite)
+        for x in out[at..] { next.push(x.clone()) }
+        out = next
+    }
+    out
+}
+
+/// The rites of an incantation with the rites `a` and `b`, and of a rubric with these tables. For the tests.
+priv fn rites_with(tables: str) -> Vec<Rite> fails { Error, toml.Error } {
+    let r = Ritual.new()
+    r.rite("a")?
+    r.rite("b")?
+    all_rites(r, read_rites(entries_of(tables)?, "r.toml")?)
+}
+
+priv fn rites_keys(rites: Vec<Rite>) -> Vec<str> { [x.key.clone() for x in rites] }
+
+test "a rite of the rubric comes after the rite `after`" { assert rites_keys(rites_with("[rites.x]\nafter = 'a'")?) == ["a", "x", "b"] }
+
+test "a rite of the rubric with `after` start comes before all the rites" { assert rites_keys(rites_with("[rites.y]\nafter = 'start'")?) == ["y", "a", "b"] }
+
+test "a rite of the rubric after an unknown rite comes after all the rites" { assert rites_keys(rites_with("[rites.z]\nafter = '?'")?) == ["a", "b", "z"] }
+
+test "a rite of the rubric without `after` is not a new rite" { assert rites_keys(rites_with("[rites.q]\ntitle = 'Q'")?) == ["a", "b"] }
+
+test "a rite of the incantation keeps its place if the rubric has `after` for it" { assert rites_keys(rites_with("[rites.a]\nafter = 'b'")?) == ["a", "b"] }
+
+test "the rubric can add rites at the start, in the middle, and at the end" {
+    let all = rites_with("[rites.a]\nafter = 'b'\n[rites.x]\ntitle = 'X'\nafter = 'a'\n[rites.y]\nafter = 'start'\n[rites.z]\nafter = '?'\n[rites.q]\ntitle = 'Q'")?
+    assert [x.key.clone() for x in all] == ["y", "a", "x", "b", "z"]
+}
+
+test "a rite of the rubric keeps its title and its text" {
+    let all = rites_with("[rites.x]\ntitle = 'X'\ntext = 'Do it.'\nafter = 'a'")?
+    assert all[1].title == "X" && all[1].text == "Do it."
+}
+
+test "a rite of the rubric is free, and a rite of the incantation is not" {
+    let all = rites_with("[rites.x]\nafter = 'a'")?
+    assert all[1].is_free && !all[0].is_free
+}

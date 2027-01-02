@@ -1,5 +1,8 @@
 $ part-grimoire scry mantis
-ExoGuitar Mantis Wing Set v1.6 (occt engine), incantation mantis.py
+compile the incantation — done
+[1/2] talismans — 13.8 s  upper-left, lower-left, right, treble-horn, upper-left-cover, lower-left-cover, right-cover
+[2/2] ritual — 2.6 s  38 items, 8 rites
+ExoGuitar Mantis Wing Set v1.6 (occt engine), incantation mantis.blood
 
 aspect (default)
   talisman upper-left: exact, 280.4 cm³

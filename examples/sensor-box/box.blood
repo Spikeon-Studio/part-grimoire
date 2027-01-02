@@ -1,0 +1,76 @@
+/// A box for a small sensor board: its assembly, its wires, and the figure of its guide.
+namespace sensor_box
+
+pub fn talismans() -> grimoire.Talismans needs { badbloodcad.Kernel } fails { badbloodcad.Error } { grimoire.Talismans.of([("base", base()?), ("lid", lid()?)]) }
+
+pub fn ritual(parts: grimoire.Talismans) -> grimoire.Ritual needs { badbloodcad.Kernel } fails { grimoire.Error, badbloodcad.Error } {
+    let r = grimoire.Ritual.new()
+    for key in ["board", "wires", "lid"] { r.rite(key)? }
+    let at: (f64, f64, f64) = (0.0, 0.0, BOARD_Z)
+    r.talisman("base", parts.solid("base")?)?
+    r.reagent("Sensor board", at: at, solid: .Some(board()?), color: "#28703f", rite: "board")?
+    r.reagent("header", at: at, solid: .Some(header()?), color: "#3a3d42", rite: "board", phantom: true, line: .Never)?
+    for (x, y) in POSTS { r.reagent("M2x6 screw", at: (x, y, BOARD_Z + BOARD_T), rite: "board", explode: 1.7)? }
+    r.wiring("wires", wires(), [(.Number(n), pin(n)) for n in 1..11i64],
+        show: .Some(["Sensor board", "header"]), marks: [grimoire.callout((0.0, -5.0, BOARD_Z + BOARD_T + 3.0), "Sensor", (1.04, 0.62))])?
+    r.talisman("lid", parts.solid("lid")?, rite: "lid", explode: 0.8)?
+    for (x, y) in CORNERS { r.reagent("M3x10 screw", at: (x, y, HEIGHT + LID), rite: "lid", explode: 1.5)? }
+    r
+}
+
+/// The wires between the board and the computer.
+priv fn wires() -> Vec<grimoire.Wire> {
+    [
+        grimoire.Wire { name: "VCC", pin: .Number(1), signal: "3.3 V", color_name: "red", color: "#cf2a27" },
+        grimoire.Wire { name: "SDA", pin: .Number(3), signal: "GPIO 2", color_name: "blue", color: "#2749b0" },
+        grimoire.Wire { name: "SCL", pin: .Number(5), signal: "GPIO 3", color_name: "yellow", color: "#efc51c" },
+        grimoire.Wire { name: "GND", pin: .Number(6), signal: "Ground", color_name: "black", color: "#26282c" },
+    ]
+}
+
+pub fn figures(parts: grimoire.Talismans) -> Vec<(str, grimoire.Figure)> fails { grimoire.Error } {
+    let (x, y, top) = (LENGTH / 2.0, WIDTH / 2.0, HEIGHT + LID)
+    let box = grimoire.Figure {
+        objects: [("base", parts.solid("base")?, "#59636f"), ("lid", parts.solid("lid")?, "#c77f2a")],
+        camera: (-35.0, 30.0), size: 1200, text_size: 44.0,
+        marks: [
+            grimoire.dimension((-x, -y, 0.0), (x, -y, 0.0), "70 mm", (0.0, 0.09)),
+            grimoire.dimension((-x, y, 0.0), (-x, y, top), "25 mm", (-0.07, 0.0)),
+            grimoire.callout((0.0, 0.0, top), "Keep these openings free", (0.45, -0.06)),
+        ],
+    }
+    [("box", box)]
+}
+
+test "the box has two printed parts without errors" {
+    provide { badbloodcad.Kernel.Exact } {
+        let parts = talismans()?
+        parts.check()?
+        assert [t.name.clone() for t in parts.list] == ["base", "lid"]
+    }
+}
+
+test "the assembly has two parts, the board with its header, and six screws" {
+    provide { badbloodcad.Kernel.Exact } { assert ritual(talismans()?)?.items.len() == 10 }
+}
+
+test "the assembly has a rite for the board, the wires, and the lid" {
+    provide { badbloodcad.Kernel.Exact } {
+        let r = ritual(talismans()?)?
+        assert r.has_rite("board") && r.has_rite("wires") && r.has_rite("lid")
+    }
+}
+
+test "each wire has its own pin of the header" {
+    let used: Vec<str> = [w.pin.text() for w in wires()]
+    assert used == ["Pin 1", "Pin 3", "Pin 5", "Pin 6"]
+}
+
+test "the figure of the guide has the dimensions of the box" {
+    provide { badbloodcad.Kernel.Exact } {
+        let all = figures(talismans()?)?
+        assert all.len() == 1 && all[0].0 == "box"
+        assert all[0].1.marks[0] is .Dimension { text, .. } && text == "${LENGTH} mm".replace(".0", "")
+        assert all[0].1.marks[1] is .Dimension { text, .. } && text == "${HEIGHT + LID} mm".replace(".0", "")
+    }
+}

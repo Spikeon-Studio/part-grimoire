@@ -1,0 +1,61 @@
+/// The part of a talisman that the printer made before a pause.
+namespace grimoire
+
+/// The part of a talisman that the printer made before the pause. Its pocket is open.
+priv fn below(s: badbloodcad.Solid, top: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let b = s.bounds()?
+    let room = badbloodcad.cube(b.x1 - b.x0 + 2.0, b.y1 - b.y0 + 2.0, top - 0.001 + 1.0)?
+    s.common(room.translate(x: b.x0 - 1.0, y: b.y0 - 1.0, z: b.z0 - 1.0)?)?
+}
+
+/// The box around the part of a block before a pause at 4 mm. The block is 5 mm above the bed. For the tests.
+priv fn below_test_box() -> badbloodcad.Bounds needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    below(badbloodcad.cube(10.0, 10.0, 10.0)?.translate(z: 5.0)?, 4.0)?.bounds()?
+}
+
+test "the part of a talisman before a pause starts at its bottom" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = below_test_box()?
+        assert is_near(b.z0, 5.0)
+    }
+}
+
+test "the part of a talisman before a pause ends 0.001 mm below the top of the pocket" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = below_test_box()?
+        assert is_near(b.z1, 8.999)
+    }
+}
+
+test "the part of a talisman before a pause has its full width" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = below_test_box()?
+        assert is_near(b.x1, 10.0)
+    }
+}
+
+/// The same box for a block that is not at the origin. For the tests.
+priv fn below_test_far_box() -> badbloodcad.Bounds needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    below(badbloodcad.cube(10.0, 20.0, 10.0)?.translate(x: 70.0, y: -90.0, z: 5.0)?, 4.0)?.bounds()?
+}
+
+test "the part before a pause of a talisman that is far from the origin has its full width" {
+    provide { badbloodcad.Kernel.Exact } {
+        let far = below_test_far_box()?
+        assert is_near(far.x0, 70.0) && is_near(far.x1, 80.0)
+    }
+}
+
+test "the part before a pause of a talisman that is far from the origin has its full depth" {
+    provide { badbloodcad.Kernel.Exact } {
+        let far = below_test_far_box()?
+        assert is_near(far.y0, -90.0) && is_near(far.y1, -70.0)
+    }
+}
+
+test "the part before a pause of a talisman that is far from the origin ends at the pocket" {
+    provide { badbloodcad.Kernel.Exact } {
+        let far = below_test_far_box()?
+        assert is_near(far.z1, 8.999)
+    }
+}

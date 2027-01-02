@@ -1,7 +1,23 @@
 #!/usr/bin/env bash
-# Runs part-grimoire from this checkout without an install, for work on part-grimoire itself.
+# part-grimoire from this checkout, for work on part-grimoire itself. The scrying glass and the Claude plugin start
+# `part-grimoire` from the PATH, so put this folder first in the PATH. Build the program first:
+# container/run.sh 'blood build grimoire_cli.main -o out/grimoire --release'
 set -euo pipefail
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-python="${PART_GRIMOIRE_PYTHON:-${PART_GRIMOIRE_HOME:-$HOME/.local/share/part-grimoire}/venv/bin/python}"
-[[ -x "$python" ]] || python=python3
-PYTHONPATH="$here/src${PYTHONPATH:+:$PYTHONPATH}" exec "$python" -m partgrimoire "$@"
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+home="$here/out/home"
+mkdir -p "$home" "$here/out/tmp"
+# two programs can start at the same time, so change these files only if they are different
+link() { [ "$(readlink "$2" || true)" = "$1" ] || ln -sfn "$1" "$2"; }
+link "$here/grimoire" "$home/grimoire"
+link "$("$here/container/library.sh")/lib" "$home/badbloodcad"
+link "$here/cli/mcp/viewer.html" "$home/viewer.html"
+if ! cmp -s "$here/package.lock" "$home/package.lock"; then
+    cp "$here/package.lock" "$home/package.lock.$$"
+    mv -f "$home/package.lock.$$" "$home/package.lock"
+fi
+# `part-grimoire gaze` finds the window in the PATH, or in the build folders of this checkout
+glass="$here/glass/target"
+BADBLOODCAD_IMAGE="${BADBLOODCAD_IMAGE:-$("$here/container/image.sh")}"
+export BADBLOODCAD_IMAGE GRIMOIRE_HOME="${GRIMOIRE_HOME:-$home}" TMPDIR="${TMPDIR:-$here/out/tmp}"
+export PATH="$here/bin:$PATH:$glass/release:$glass/debug"
+exec "$here/out/grimoire" "$@"

@@ -1,0 +1,172 @@
+/// The bed of a printer, and the check of the positions of the talismans on it.
+namespace grimoire
+
+/// The question for the bed of a printer.
+@derive(std.Json)
+pub struct BedOrder {
+    pub slicer: str
+    pub printer: str
+}
+
+/// The corners of a bed in mm. The front left corner is (x0, y0), and it is not always (0, 0).
+@derive(Copy, std.Json)
+pub struct Bed {
+    pub x0: f64
+    pub y0: f64
+    pub x1: f64
+    pub y1: f64
+}
+
+pub fn Bed.width(b: Bed) -> f64 { b.x1 - b.x0 }
+
+pub fn Bed.depth(b: Bed) -> f64 { b.y1 - b.y0 }
+
+/// The bed from the machine profile of a printer.
+pub fn Presets.bed(p: Presets, printer: str) -> Bed fails { Error } {
+    let points: Vec<(f64, f64)> = []
+    for corner in p.flat("machine", printer)?.texts_of("printable_area") {
+        let v = [std.num.parse_f64(x) ?? std.f64.NAN for x in corner.split("x")]
+        if v.len() != 2 || std.f64.is_nan(v[0]) || std.f64.is_nan(v[1]) { fail Error { message: "the profile of $printer has a wrong corner of the bed: $corner" } }
+        points.push((v[0], v[1]))
+    }
+    if points.len() < 3 { fail Error { message: "the profile of $printer has no printable area, so [[manifestation.plates]] can not work" } }
+    let out = Bed { x0: points[0].0, y0: points[0].1, x1: points[0].0, y1: points[0].1 }
+    for (x, y) in points { out = Bed { x0: std.f64.min(out.x0, x), y0: std.f64.min(out.y0, y), x1: std.f64.max(out.x1, x), y1: std.f64.max(out.y1, y) } }
+    out
+}
+
+/// The largest error of a position in mm.
+priv const BED_ERROR: f64 = 1e-3
+
+/// A talisman at its position on the bed.
+priv struct Shadow {
+    priv name: str
+    priv box: Bed
+    priv shape: badbloodcad.Shape
+}
+
+/// Stop if a talisman is not on a plate, is not fully on the bed, or is nearer than `gap` to a different talisman. A position
+/// starts at the front left corner of the bed.
+pub fn check_spots(plates: Vec<PlateSpots>, talismans: Talismans, bed: Bed, gap: f64) needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let placed: Vec<str> = []
+    for plate in plates { for s in plate.spots { placed.push(s.name.clone()) } }
+    for name in placed {
+        if !talismans.list.any({ t => t.name == name }) { fail Error { message: "[[manifestation.plates]] has ${quoted(name)}, but the incantation makes no such talisman" } }
+    }
+    let missing = [t.name.clone() for t in talismans.list if !placed.contains(t.name)]
+    if !missing.is_empty() { fail Error { message: "[[manifestation.plates]] has no position for ${std.text.join(missing, ", ")}" } }
+    for k in 0..plates.len() {
+        let shadows: Vec<Shadow> = []
+        for s in plates[k].spots {
+            let new = shadow_of(s, talismans.solid(s.name)?, bed)?
+            let b = new.box
+            if b.x0 < bed.x0 - BED_ERROR || b.y0 < bed.y0 - BED_ERROR || b.x1 > bed.x1 + BED_ERROR || b.y1 > bed.y1 + BED_ERROR {
+                fail Error { message: "${s.name} is not fully on plate ${k + 1}: the bed is ${general(bed.width())} x ${general(bed.depth())} mm" }
+            }
+            for other in shadows {
+                if are_near(new, other, gap)? { fail Error { message: "${s.name} and ${other.name} are nearer than ${general(gap)} mm on plate ${k + 1}" } }
+            }
+            shadows.push(new)
+        }
+    }
+}
+
+priv fn shadow_of(s: PlateSpot, solid: badbloodcad.Solid, bed: Bed) -> Shadow needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let turned = if s.turn == 0.0 { solid } else { solid.rotate(z: s.turn)? }
+    let b = turned.bounds()?
+    let (x, y) = (bed.x0 + s.x - (b.x0 + b.x1) / 2.0, bed.y0 + s.y - (b.y0 + b.y1) / 2.0)
+    Shadow { name: s.name.clone(), box: Bed { x0: b.x0 + x, y0: b.y0 + y, x1: b.x1 + x, y1: b.y1 + y }, shape: turned.project()?.translate(x: x, y: y)? }
+}
+
+priv fn are_near(a: Shadow, b: Shadow, gap: f64) -> bool needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    // most of the talismans are far away, so compare the boxes first
+    if a.box.x0 - gap >= b.box.x1 || b.box.x0 - gap >= a.box.x1 || a.box.y0 - gap >= b.box.y1 || b.box.y0 - gap >= a.box.y1 { return false }
+    !a.shape.offset(gap, join: .Round)?.common(b.shape)?.is_empty()?
+}
+
+/// The bed of a printer whose profile has these corners. For the tests.
+priv fn bed_of_corners(corners: str) -> Bed fails { Error } {
+    let p = Presets.new("Fake Slicer", "")
+    p.add("machine", "a", std.bytes.of_str("{\"name\": \"Printer A\", \"printable_area\": [$corners]}")[..])
+    p.bed("Printer A")?
+}
+
+test "the bed of a printer comes from its profile" {
+    let b = bed_of_corners("\"0x0\", \"256x0\", \"256x200\", \"0x200\"")?
+    assert b.width() == 256.0 && b.depth() == 200.0
+}
+
+test "the front left corner of a bed can be different from zero" {
+    let b = bed_of_corners("\"-10x-20\", \"110x-20\", \"110x100\", \"-10x100\"")?
+    assert b.x0 == -10.0 && b.y0 == -20.0 && b.x1 == 110.0 && b.y1 == 100.0
+}
+
+test "a profile without a printable area is an error" {
+    assert error_message(try bed_of_corners("")) == "the profile of Printer A has no printable area, so [[manifestation.plates]] can not work"
+}
+
+test "a profile with a wrong corner of the bed is an error" {
+    assert error_message(try bed_of_corners("\"0x0\", \"wide\", \"1x1\"")) == "the profile of Printer A has a wrong corner of the bed: wide"
+}
+
+/// The message of the check for a long block of 40 x 10 mm and a cube of 10 mm on a bed of 100 x 80 mm, or `ok`. For the tests.
+priv fn bed_message(plates: str, x0: f64, gap: f64) -> str needs { badbloodcad.Kernel } fails { badbloodcad.Error, toml.Error } {
+    let parts = Talismans.of([("long", badbloodcad.cube(40.0, 10.0, 5.0)?), ("small", badbloodcad.cube(10.0, 10.0, 10.0)?)])
+    let spots = plates_of_text(plates)?
+    try {
+        check_spots(spots, parts, Bed { x0, y0: x0, x1: x0 + 100.0, y1: x0 + 80.0 }, gap)?
+        "ok"
+    } catch {
+        Error { message } => message
+        badbloodcad.Error { message, .. } => message
+    }
+}
+
+test "two talismans with a sufficient distance are correct" {
+    provide { badbloodcad.Kernel.Exact } { assert bed_message("[{ long = [20, 5], small = [47, 5] }]", 0.0, 1.0)? == "ok" }
+}
+
+test "two talismans that are too near are an error" {
+    provide { badbloodcad.Kernel.Exact } { assert bed_message("[{ long = [20, 5], small = [45.5, 5] }]", 0.0, 1.0)? == "small and long are nearer than 1 mm on plate 1" }
+}
+
+test "the rubric can select a smaller distance between the talismans" {
+    provide { badbloodcad.Kernel.Exact } { assert bed_message("[{ long = [20, 5], small = [45.5, 5] }]", 0.0, 0.4)? == "ok" }
+}
+
+test "talismans on different plates can have the same position" {
+    provide { badbloodcad.Kernel.Exact } { assert bed_message("[{ long = [20, 5] }, { small = [20, 5] }]", 0.0, 1.0)? == "ok" }
+}
+
+test "a talisman that is not fully on the bed is an error" {
+    provide { badbloodcad.Kernel.Exact } { assert bed_message("[{ long = [20, 5] }, { small = [96, 5] }]", 0.0, 1.0)? == "small is not fully on plate 2: the bed is 100 x 80 mm" }
+}
+
+test "a turn changes the space that a talisman needs" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert bed_message("[{ long = [5, 20], small = [50, 50] }]", 0.0, 1.0)? == "long is not fully on plate 1: the bed is 100 x 80 mm"
+        assert bed_message("[{ long = [5, 20, 90], small = [50, 50] }]", 0.0, 1.0)? == "ok"
+    }
+}
+
+test "a position starts at the front left corner of the bed" {
+    provide { badbloodcad.Kernel.Exact } { assert bed_message("[{ long = [20, 5], small = [95, 75] }]", -50.0, 1.0)? == "ok" }
+}
+
+test "a talisman without a position is an error" {
+    provide { badbloodcad.Kernel.Exact } { assert bed_message("[{ long = [20, 5] }]", 0.0, 1.0)? == "[[manifestation.plates]] has no position for small" }
+}
+
+test "a position for an unknown talisman is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert bed_message("[{ long = [20, 5], small = [50, 50], x = [1, 1] }]", 0.0, 1.0)? == "[[manifestation.plates]] has 'x', but the incantation makes no such talisman"
+    }
+}
+
+test "the check uses the outline of a talisman and not only its box" {
+    provide { badbloodcad.Kernel.Exact } {
+        let corner = badbloodcad.cube(40.0, 40.0, 5.0)?.cut(badbloodcad.cube(30.0, 30.0, 5.0)?.translate(x: 10.0, y: 10.0)?)?
+        let parts = Talismans.of([("corner", corner), ("small", badbloodcad.cube(10.0, 10.0, 10.0)?)])
+        check_spots(plates_of_text("[{ corner = [20, 20], small = [30, 30] }]")?, parts, Bed { x0: 0.0, y0: 0.0, x1: 100.0, y1: 100.0 }, 1.0)?
+    }
+}

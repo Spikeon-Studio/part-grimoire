@@ -1,0 +1,188 @@
+/// The picture of a pause: the talisman as the print is at the pause, and each entrapped item above its pocket.
+namespace grimoire
+
+/// The camera of the pictures of the pauses: azimuth and elevation.
+priv const PAUSE_CAMERA: (f64, f64) = (-35.0, 50.0)
+
+/// Add the picture of each pause to the album. `lift` is the distance of the items above their pockets.
+priv fn add_pauses(mut album: Album, rubric: Rubric, bound: Bound, talismans: Talismans, lift: f64) needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let s = rubric.scrying.clone()
+    let spec = ViewSpec { camera: .Some(PAUSE_CAMERA) }.over(s.view)
+    for n in 0..bound.pauses.len() {
+        let p = bound.pauses[n].clone()
+        let scene = pause_scene(mut album.figures, p, talismans, rubric.tincture(p.talisman), lift)?
+        let view = frame(album, [scene.clone()], spec, s.size, false, s.style.margin)
+        album.shots.push(Shot { path: pause_picture(n, p.talisman), note: "pause ${n + 1} of the print", scene, view })
+    }
+}
+
+priv fn pause_scene(mut figures: Vec<Body>, p: Pause, talismans: Talismans, color: str, lift: f64) -> Scene needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let out = Scene { key: "printing-${p.talisman}", items: [] }
+    for t in talismans.list {
+        if t.name != p.talisman { continue }
+        out.items.push(Placed { figure: figures.len() })
+        figures.push(figure_of(t.name, below(t.solid, p.top)?, color)?)
+    }
+    for part in p.parts {
+        out.items.push(Placed { figure: figures.len(), shift: (0.0, 0.0, lift) })
+        figures.push(figure_of(part.name, part.placed()?, part.color)?)
+        if !part.is_phantom { out.lines.push((part.at, moved(part.at, UP, lift))) }
+    }
+    out.focus = [i for i in 0..out.items.len()]
+    out
+}
+
+priv fn pause_picture(n: u64, talisman: str) -> str { "images/pauses/${numbered(n, talisman)}.png" }
+
+/// A base, and an album with the pictures of its pauses. For the tests.
+priv fn album_of_pauses(pauses: Vec<Pause>, tables: str, lift: f64) -> Album needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let base = badbloodcad.cube(40.0, 20.0, 16.0, center: true)?.translate(z: 8.0)?
+    let album = Album { figures: [], talismans: 0 }
+    let rubric = test_rubric("[tinctures]\nbase = \"#123456\"\n[scrying]\nsize = 40\n$tables")?
+    add_pauses(mut album, rubric, Bound { rites: [], items: [], pauses: pauses.clone() }, Talismans.of([("base", base)]), lift)?
+    album
+}
+
+/// The album of a pause with one pin, and of a pause with two pins. For the tests.
+priv fn pause_test_album(tables: str, lift: f64) -> Album needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let pin = FastenerPart { name: "pin", solid: badbloodcad.cube(1.0, 1.0, 1.0)?, at: (-4.0, 0.0, 6.0), axis: UP, direction: UP, color: "#0000ff", role: .End }
+    let first = Pause { talisman: "base", z: 4.4, top: 4.4, items: ["pin"], parts: [pin.clone()] }
+    let second = Pause { talisman: "base", z: 6.6, top: 6.6, items: ["pin", "pin"], parts: [pin.clone(), FastenerPart { at: (-14.0, 0.0, 6.0), ..pin }] }
+    album_of_pauses([first, second], tables, lift)?
+}
+
+test "each pause has a picture with its number and its talisman" {
+    provide { badbloodcad.Kernel.Exact } {
+        let album = pause_test_album("", 10.0)?
+        assert [s.path.clone() for s in album.shots] == ["images/pauses/01-base.png", "images/pauses/02-base.png"]
+    }
+}
+
+test "the note of a picture has the number of the pause" {
+    provide { badbloodcad.Kernel.Exact } {
+        let album = pause_test_album("", 10.0)?
+        assert album.shots[1].note == "pause 2 of the print"
+    }
+}
+
+test "the picture of a pause shows the talisman and each item" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = pause_test_album("", 10.0)?.shots[1].scene.clone()
+        assert s.items.len() == 3
+    }
+}
+
+test "the camera of a pause shows the talisman and each item" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = pause_test_album("", 10.0)?.shots[1].scene.clone()
+        assert s.focus == [0, 1, 2]
+    }
+}
+
+test "the talisman in the picture of a pause does not move" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = pause_test_album("", 10.0)?.shots[1].scene.clone()
+        assert s.items[0].shift == ORIGIN
+    }
+}
+
+test "an item in the picture of a pause is above its pocket" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = pause_test_album("", 10.0)?.shots[1].scene.clone()
+        assert s.items[1].shift == (0.0, 0.0, 10.0)
+    }
+}
+
+test "the scene of a pause has the name of the talisman" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = pause_test_album("", 10.0)?.shots[1].scene.clone()
+        assert s.key == "printing-base"
+    }
+}
+
+test "each pin in the picture of a pause has a line to its pocket" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = pause_test_album("", 10.0)?.shots[1].scene.clone()
+        assert s.lines.len() == 2
+    }
+}
+
+test "the line of an item in the picture of a pause is as long as the lift" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = pause_test_album("", 10.0)?.shots[1].scene.clone()
+        assert is_near(s.lines[0].1.2 - s.lines[0].0.2, 10.0)
+    }
+}
+
+test "the talisman in the picture of a pause has the color of the rubric" {
+    provide { badbloodcad.Kernel.Exact } {
+        let album = pause_test_album("", 10.0)?
+        let s = album.shots[1].scene.clone()
+        assert album.figures[s.items[0].figure].color == "#123456"
+    }
+}
+
+test "the picture of a pause shows the two halves of a magnet, but only one line" {
+    provide { badbloodcad.Kernel.Exact } {
+        let album = album_of_pauses([magnet_test_pause()?], "", 10.0)?
+        assert album.shots[0].scene.items.len() == 3 && album.shots[0].scene.lines.len() == 1
+    }
+}
+
+test "the picture of a pause shows two entrapped nuts with a line for each nut" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (t, traps) = trap_chapter()?
+        let album = album_of_pauses(pauses_of(plan_pauses(t, traps)?.trapped, .None), "", 10.0)?
+        assert album.shots[1].scene.items.len() == 3 && album.shots[1].scene.lines.len() == 2
+    }
+}
+
+test "the picture of a pause uses the figures after the figures of the album" {
+    provide { badbloodcad.Kernel.Exact } {
+        let pin = FastenerPart { name: "pin", solid: badbloodcad.cube(1.0, 1.0, 1.0)?, at: (5.0, 5.0, 6.0), axis: UP, direction: UP, color: "#0000ff", role: .End }
+        let pause = Pause { talisman: "base", z: 6.0, top: 6.0, items: ["pin"], parts: [pin] }
+        let album = Album { figures: test_figures(), talismans: 0 }
+        add_pauses(mut album, test_rubric("")?, Bound { rites: [], items: [], pauses: [pause] }, Talismans.of([("base", badbloodcad.cube(10.0, 10.0, 10.0)?)]), 10.0)?
+        assert album.figures.len() == 4 && [i.figure for i in album.shots[0].scene.items] == [2, 3]
+    }
+}
+
+test "the talisman in the picture of a pause has no material above the pocket" {
+    provide { badbloodcad.Kernel.Exact } {
+        let album = pause_test_album("", 10.0)?
+        // the points of a mesh are x, y, z of each point
+        let points = album.figures[album.shots[0].scene.items[0].figure].mesh.points.clone()
+        for i in 0..points.len() / 3 { assert points[3 * i + 2] <= 4.4 }
+    }
+}
+
+test "the longer side of the picture of a pause has the size of the rubric" {
+    provide { badbloodcad.Kernel.Exact } {
+        let view = pause_test_album("", 10.0)?.shots[0].view
+        assert std.num.max(view.width, view.height) == 40
+    }
+}
+
+test "the zoom of the rubric makes the picture of a pause larger" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (usual, large) = (pause_test_album("", 10.0)?.shots[0].view, pause_test_album("zoom = 1.5", 10.0)?.shots[0].view)
+        assert std.f64.abs(large.px / usual.px - 1.5) < 1e-9
+    }
+}
+
+test "the margin of the rubric makes the talisman in the picture of a pause smaller" {
+    provide { badbloodcad.Kernel.Exact } {
+        // the picture is 1 + 2 × margin times as wide as the scene
+        let (none, wide) = (pause_test_album("margin = 0", 10.0)?.shots[0].view, pause_test_album("margin = 0.25", 10.0)?.shots[0].view)
+        assert std.f64.abs(none.px / wide.px - 1.5) < 1e-9
+    }
+}
+
+test "the camera of a pause looks down at an angle of 50 degrees" { assert PAUSE_CAMERA == (-35.0, 50.0) }
+
+test "the camera of the rubric does not change the camera of a pause" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (usual, other) = (pause_test_album("", 10.0)?.shots[0].view, pause_test_album("camera = [80, 5]", 10.0)?.shots[0].view)
+        assert usual.axes.forward == other.axes.forward
+    }
+}

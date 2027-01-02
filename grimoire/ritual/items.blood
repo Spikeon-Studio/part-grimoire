@@ -1,0 +1,113 @@
+/// The talismans of a ritual: the printed parts.
+namespace grimoire
+
+pub struct TalismanOptions {
+    pub rite: str = ""
+    pub direction: (f64, f64, f64) = UP
+    pub explode: f64 = 1.0
+    /// A color `#rrggbb`. No text gives the color of the rubric.
+    pub color: str = ""
+    pub phantom: bool = false
+    /// The rites whose pictures do not show the talisman.
+    pub absent: Vec<str> = []
+    /// Where the picture of all the rites shows it.
+    pub place: Unveiled = .Automatic
+}
+
+/// Add a printed part.
+pub fn Ritual.talisman(mut r: Ritual, name: str, solid: badbloodcad.Solid, options: TalismanOptions = TalismanOptions {}) fails { Error } {
+    r.items.push(Item {
+        name: name.clone(), is_printed: true, solid: .Some(solid), color: options.color.clone(), rite: options.rite.clone(),
+        direction: unit(options.direction)?, explode: options.explode, seat: (0.0, 0.0, 0.0), axis: (0.0, 0.0, 1.0), spin: 0.0,
+        is_phantom: options.phantom, absent: options.absent.clone(), place: options.place,
+    })
+}
+
+/// The item of a talisman with these options. For the tests.
+priv fn item_of_talisman(options: TalismanOptions) -> Item needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let r = Ritual.new()
+    r.talisman("base", badbloodcad.cube(1.0, 1.0, 1.0)?, options)?
+    r.items[0].clone()
+}
+
+test "a talisman in a ritual is a printed item with its name" {
+    provide { badbloodcad.Kernel.Exact } {
+        let base = item_of_talisman(TalismanOptions {})?
+        assert base.name == "base" && base.is_printed
+    }
+}
+
+test "a talisman in a ritual keeps its solid" {
+    provide { badbloodcad.Kernel.Exact } {
+        let r = Ritual.new()
+        r.talisman("cap", badbloodcad.cube(2.0, 1.0, 1.0)?)?
+        assert r.items[0].solid is .Some(s) && std.f64.abs(s.volume()? - 2.0) < 1e-9
+    }
+}
+
+test "a talisman is there from the start if the caller gives no rite" {
+    provide { badbloodcad.Kernel.Exact } { assert item_of_talisman(TalismanOptions {})?.rite == "" }
+}
+
+test "a talisman has the color of the rubric if the caller gives no color" {
+    provide { badbloodcad.Kernel.Exact } { assert item_of_talisman(TalismanOptions {})?.color == "" }
+}
+
+test "a talisman moves up if the caller gives no direction" {
+    provide { badbloodcad.Kernel.Exact } { assert item_of_talisman(TalismanOptions {})?.direction == (0.0, 0.0, 1.0) }
+}
+
+test "a talisman has the factor 1 if the caller gives none" {
+    provide { badbloodcad.Kernel.Exact } { assert item_of_talisman(TalismanOptions {})?.explode == 1.0 }
+}
+
+test "a talisman is not a phantom if the caller does not say it" {
+    provide { badbloodcad.Kernel.Exact } { assert !item_of_talisman(TalismanOptions {})?.is_phantom }
+}
+
+test "a talisman is not entrapped" {
+    provide { badbloodcad.Kernel.Exact } { assert !item_of_talisman(TalismanOptions {})?.is_entrapped }
+}
+
+test "a talisman keeps its rite" {
+    provide { badbloodcad.Kernel.Exact } { assert item_of_talisman(TalismanOptions { rite: "a" })?.rite == "a" }
+}
+
+test "the direction of a talisman has the length 1" {
+    provide { badbloodcad.Kernel.Exact } { assert item_of_talisman(TalismanOptions { direction: (0.0, 2.0, 0.0) })?.direction == (0.0, 1.0, 0.0) }
+}
+
+test "a talisman keeps its factor of the distance" {
+    provide { badbloodcad.Kernel.Exact } { assert item_of_talisman(TalismanOptions { explode: 0.5 })?.explode == 0.5 }
+}
+
+test "a talisman keeps its color" {
+    provide { badbloodcad.Kernel.Exact } { assert item_of_talisman(TalismanOptions { color: "#112233" })?.color == "#112233" }
+}
+
+test "a talisman with the option `phantom` is a phantom" {
+    provide { badbloodcad.Kernel.Exact } { assert item_of_talisman(TalismanOptions { phantom: true })?.is_phantom }
+}
+
+test "a talisman can not have a direction with the length 0" {
+    provide { badbloodcad.Kernel.Exact } {
+        let one = badbloodcad.cube(1.0, 1.0, 1.0)?
+        let r = Ritual.new()
+        assert error_message(try r.talisman("x", one, direction: (0.0, 0.0, 0.0))) == "a direction or axis can not be (0, 0, 0)"
+    }
+}
+
+test "a talisman is in all the pictures if the caller does not say it" {
+    provide { badbloodcad.Kernel.Exact } {
+        let i = item_of_talisman(TalismanOptions {})?
+        assert i.absent.is_empty() && i.place is .Automatic
+    }
+}
+
+test "a talisman keeps the rites that do not show it" {
+    provide { badbloodcad.Kernel.Exact } { assert item_of_talisman(TalismanOptions { absent: ["a"] })?.absent == ["a"] }
+}
+
+test "a talisman keeps its place in the unveiling" {
+    provide { badbloodcad.Kernel.Exact } { assert item_of_talisman(TalismanOptions { place: .At(UP) })?.place.moves() == .Some((UP, ORIGIN)) }
+}

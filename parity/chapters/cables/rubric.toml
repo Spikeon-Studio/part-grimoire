@@ -1,0 +1,112 @@
+[chapter]
+name = "cables"
+title = "Two trays & a \"cable\""
+version = "1.0"
+description = "A tray and a cover that you assemble apart, with cables that change their shape."
+incantation = "cables.blood"
+
+[tinctures]
+tray = "#59636f"
+cover = "#c77f2a"
+
+[scrying]
+size = 500
+sigil_size = 300
+
+[page]
+outputs = ["stl", "bound", "sigil", "rites", "unveiling", "manifestation", "reagents", "text", "guide", "spell"]
+
+[reagents."M3x8 screw"]
+kind = "screw"
+d = 3
+length = 8
+price = 5
+pack = 50
+tincture = "#e8590c"
+
+[reagents.tray]
+label = "Tray <A>"
+row = "bottom"
+
+[reagents."knob left"]
+label = "Knob"
+
+[reagents."knob right"]
+same_as = "knob left"
+
+[reagents.clip]
+fastener = true
+row = "top"
+
+[reagents.board]
+notes = "Buy the board without a header."
+
+[rites.board]
+title = "Put the board in the tray"
+text = "Do not push on the **chip**."
+warnings = ["Hold the board at its edges.", "Do not touch the `pins`."]
+camera = [-30, 40]
+
+[rites.board-wires]
+title = "Connect the wires"
+text = "1. Connect GND first.\n2. Connect the other wires."
+cautions = ["The two plugs are almost the same."]
+
+[rites.glass]
+title = "Put the glass in the cover"
+camera = [-30, 25]
+
+[rites.close]
+title = "Turn the cover, and close it"
+explode = 20
+
+[rites.hang]
+title = "Hang it"
+items = { "tray" = 0.5, "cover" = 0.75 }
+
+[scrying.unveiling]
+camera = [-40, 20]
+
+[manifestation]
+printer = "Bambu Lab P1S 0.4 nozzle"
+gap = 2
+
+[manifestation.settings]
+wall_loops = 3
+wall_loop_count = 4
+
+[[manifestation.plates]]
+tray = [80, 60, 90]
+cover = [160.5, 60]
+
+[[manifestation.plates]]
+"knob left" = [50, 50]
+"knob right" = [62, 50, 45]
+
+[guide]
+paper = "a4"
+subtitle = "A guide with **all** the types of blocks."
+facts = [["Size", "60 x 40 mm"], ["Mass", "less than 100 g"]]
+tools = ["Hex key, 2.5 mm"]
+material = [["Tape", "10 mm wide & thin"]]
+checks_text = "Measure these *before* you print."
+checks = [["Board", "40 x 20 mm", "Change `BOARD`"], ["Glass", "30 mm", "Print again"]]
+notes = "### More\n\n- Work on a soft surface.\n- Keep the box."
+
+[[guide.pages]]
+title = "Read this first"
+place = "start"
+
+[[guide.pages.blocks]]
+text = "The guide has two assemblies.\n\n1. The tray\n2. The cover"
+
+[[guide.pages.blocks]]
+figure = "cut"
+
+[[guide.pages]]
+title = "Use it"
+
+[[guide.pages.blocks]]
+figure = "front"
+beside = true
+text = "| Key | Function |\n| --- | --- |\n| Left | Off |\n| Right | **On** |"

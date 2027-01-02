@@ -1,0 +1,169 @@
+/// Run an MCP tool.
+namespace grimoire_cli
+
+/// Do the work of a tool. `work` is the folder for the workspace of a program.
+priv fn run_tool(name: str, a: Arguments, work: str) -> ToolReply needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock } fails { grimoire.Error } {
+    match name {
+        "show_page" => show_page(a.text("page"))?,
+        "page_picture" => page_picture(a.text("page"), a.text("picture"), a.number("max_px"))?,
+        "page_mesh" => page_mesh(a.text("page"))?,
+        "augur" => json_reply(std.json.encode(read_signs()), 2),
+        "inscribe" => json_reply(std.json.encode(write_new_chapter(a.text("folder"), a.text("name"))?), 2),
+        "scry" => json_reply(std.json.encode(scry_chapter(usual_options(full_path(a.text("chapter")), [], "", USUAL, work)?)?), 2),
+        "cast" => cast_tool(a, work)?,
+        "divine" => divine_tool(a, work)?,
+        "read_page" => read_page(a.text("page"), a.texts("parts"))?,
+        "view" => view_picture(a.text("page"), a.text("picture"), a.number("max_px"))?,
+        "lore" => {
+            let names = read_lore(a.text("kind"), a.text("printer"), a.text("familiar"))?
+            ToolReply { content: [text_item(n) for n in names], data: grimoire.json_object([("result", std.json.encode(names))]) }
+        }
+        _ => fail grimoire.Error { message: "Unknown tool: $name" },
+    }
+}
+
+/// A reply with one JSON text. Claude reads the lines easily.
+priv fn json_reply(text: str, indent: u64) -> ToolReply {
+    let pretty: Option<str> = try std.json.format_pretty_with(text, std.json.PrettyOptions { indent })
+    ToolReply { content: [text_item(pretty ?? text)] }
+}
+
+priv fn read_page(path: str, parts: Vec<str>) -> ToolReply needs { std.sys.Env, std.sys.Fs } fails { grimoire.Error } {
+    let known = ["colophon", "reagents", "readme", "files"]
+    let unknown = ["'$p'" for p in parts if !known.any({ k => k == p })]
+    if !unknown.is_empty() { fail grimoire.Error { message: "unknown parts [${std.text.join(unknown, ", ")}]: use colophon, reagents, readme, files" } }
+    let wanted: Vec<str> = if parts.is_empty() { ["colophon", "reagents"] } else { parts.clone() }
+    let pages: Vec<str> = []
+    for page in pages_of(path)? { pages.push(page_parts(page, wanted)?) }
+    json_reply(grimoire.json_object([("pages", grimoire.json_list(pages))]), 2)
+}
+
+priv fn view_picture(path: str, key: str, size: u64) -> ToolReply needs { std.sys.Env, std.sys.Fs } fails { grimoire.Error } {
+    let page = one_page(path)?
+    let file = picture_path(page, key)?
+    ToolReply { content: [text_item("$key of ${name_of(page)}: $file"), picture_item(small_copy(file, size)?)] }
+}
+
+priv fn test_arguments(tool: str, text: str) -> Arguments fails { std.json.Bad } {
+    let given = std.json.Value.parse(text)?
+    for t in tools() { if t.name == tool && (try read_arguments(t.parameters, given)) is .Ok(a) { return a } }
+    Arguments { values: [] }
+}
+
+priv fn item_text(r: ToolReply, i: u64) -> str { if r.content[i] is .Text { text } { text.clone() } else { "" } }
+
+/// The reply of a tool on the disk of `write_test_pages`. For the tests.
+priv fn tool_reply(tool: str, given: str) -> ToolReply fails { grimoire.Error, std.sys.IoError, std.Malformed, std.json.Bad } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sim.SimClockStore(), std.sim.SimClock, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        write_test_pages()?
+        run_tool(tool, test_arguments(tool, given)?, "/w")?
+    }
+}
+
+/// The message of the error of a tool on the disk of `write_test_pages` with the chapter `/c`. The home folder has no
+/// packages, and the workspace is `/w`.
+priv fn tool_error(tool: str, given: str) -> str fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sim.SimClockStore(), std.sim.SimClock, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        write_test_pages()?
+        write_small_chapter("/c", "namespace x\n\npub fn talismans() {}\n")?
+        std.sys.Env.TestControl.set("GRIMOIRE_HOME", "/g")
+        write_test_file("/g/package.lock", "")?
+        match try run_tool(tool, test_arguments(tool, given)?, "/w") {
+            .Ok(_) => "",
+            .Err(e) => e.message,
+        }
+    }
+}
+
+test "the tool read_page gives the colophon and the reagents if the request has no parts" {
+    assert item_text(tool_reply("read_page", "{\"page\":\"/c/pages/x\"}")?, 0) == "{\n  \"pages\": [\n    {\n      \"page\": \"/c/pages/x\",\n      \"colophon\": {\n        \"variant\": {\n          \"n\": 2\n        },\n        \"warnings\": [\n          \"be careful\"\n        ]\n      },\n      \"reagents\": {\n        \"total\": 1.5,\n        \"unpriced\": [\n          \"a\"\n        ],\n        \"lines\": [\n          {\n            \"name\": \"a\"\n          }\n        ]\n      }\n    }\n  ]\n}"
+}
+
+test "the tool read_page gives only the parts of the request" {
+    assert item_text(tool_reply("read_page", "{\"page\":\"/c/pages/x\",\"parts\":[\"readme\"]}")?, 0) == "{\n  \"pages\": [\n    {\n      \"page\": \"/c/pages/x\",\n      \"readme\": \"# X\"\n    }\n  ]\n}"
+}
+
+test "the tool read_page refuses unknown parts" {
+    assert tool_error("read_page", "{\"page\":\"/c\",\"parts\":[\"a\",\"files\",\"b\"]}")? == "unknown parts ['a', 'b']: use colophon, reagents, readme, files"
+}
+
+test "the tool view gives the path of the sigil if the request has no picture" {
+    assert item_text(tool_reply("view", "{\"page\":\"/c/pages/x\"}")?, 0) == "sigil of x: /c/pages/x/images/thumbnail.png"
+}
+
+test "the tool view gives a text and a picture" {
+    let seen = tool_reply("view", "{\"page\":\"/c/pages/x\"}")?
+    assert seen.content.len() == 2
+    assert seen.content[1] is .Image { .. }
+}
+
+test "the tool view gives no data for the viewer" { assert tool_reply("view", "{\"page\":\"/c/pages/x\"}")?.data.is_empty() }
+
+test "the tool show_page gives data for the viewer" { assert !tool_reply("show_page", "{\"page\":\"/c/pages/x\"}")?.data.is_empty() }
+
+test "the tool page_picture gives data for the viewer" { assert !tool_reply("page_picture", "{\"page\":\"/c/pages/x\",\"picture\":\"sigil\"}")?.data.is_empty() }
+
+test "the tool page_mesh is an error for a page without a bound form" {
+    assert tool_error("page_mesh", "{\"page\":\"/c/pages/x\"}")? == "/c/pages/x has no bound form (assembly/*.3mf)"
+}
+
+test "the tool inscribe gives the files of the new chapter" {
+    assert item_text(tool_reply("inscribe", "{\"folder\":\"/n/box\"}")?, 0) == "{\n  \"rubric\": \"/n/box/rubric.toml\",\n  \"incantation\": \"/n/box/box.blood\"\n}"
+}
+
+test "the tool augur gives the signs" { assert item_text(tool_reply("augur", "{}")?, 0).contains("\"required\": true") }
+
+test "the tool lore refuses an unknown kind of profile" { assert tool_error("lore", "{\"kind\":\"x\"}")? == "kind 'x': use machine, process, or filament" }
+
+test "a tool with an unknown name is an error" { assert tool_error("nothing", "{}")? == "Unknown tool: nothing" }
+
+test "the tool scry makes its workspace in the folder of its call" {
+    assert tool_error("scry", "{\"chapter\":\"/c\"}")?.starts_with("can not make the workspace /w: ")
+}
+
+test "the tool scry is an error for a chapter that does not exist" { assert tool_error("scry", "{\"chapter\":\"/none\"}")? == "/none: no rubric.toml or rubric.json found" }
+
+test "the tool cast is an error for a chapter that does not exist" { assert tool_error("cast", "{\"chapter\":\"/none\"}")? == "/none: no rubric.toml or rubric.json found" }
+
+test "the tool divine is an error for a chapter that does not exist" { assert tool_error("divine", "{\"chapter\":\"/none\"}")? == "/none: no rubric.toml or rubric.json found" }
+
+test "the tool inscribe gives the name of the request to the incantation" {
+    assert item_text(tool_reply("inscribe", "{\"folder\":\"/n/box\",\"name\":\"lid\"}")?, 0).contains("\"/n/box/lid.blood\"")
+}
+
+test "the tool view shows the picture of the request" {
+    assert item_text(tool_reply("view", "{\"page\":\"/c/pages/x\",\"picture\":\"rite:lid\"}")?, 0) == "rite:lid of x: /c/pages/x/images/steps/01-lid.png"
+}
+
+test "the tool view makes the picture as small as the request says" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        write_test_pages()?
+        let small = picture_item(small_copy("/c/pages/x/images/thumbnail.png", 4)?)
+        assert tool_reply("view", "{\"page\":\"/c/pages/x\",\"max_px\":4}")?.content[1] == small
+    }
+}
+
+test "the tool page_picture makes the picture as small as the request says" {
+    assert tool_reply("page_picture", "{\"page\":\"/c/pages/x\",\"picture\":\"sigil\",\"max_px\":4}")?.data.contains("\"width\":4")
+}
+
+test "the tool lore refuses an unknown slicer" { assert tool_error("lore", "{\"kind\":\"machine\",\"familiar\":\"x\"}")?.contains("'x'") }
+
+test "the tool lore gives a text and the data for each profile" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        answer_use_slicer(folder, "")?
+        let reply = run_tool("lore", test_arguments("lore", "{\"kind\":\"machine\"}")?, "/w")?
+        remove_folder(folder)?
+        assert reply.content == [text_item("Printer A")]
+        assert reply.data == "{\"result\":[\"Printer A\"]}"
+    }
+}
+
+test "a JSON reply has the text with lines" { assert item_text(json_reply("{\"a\":[1]}", 1), 0) == "{\n \"a\": [\n  1\n ]\n}" }
+
+test "a reply with a text that is not JSON has the same text" { assert item_text(json_reply("{", 2), 0) == "{" }
+
+test "a page tool reads only the pages of its path" {
+    assert item_text(tool_reply("read_page", "{\"page\":\"/c/pages/x--n-2\",\"parts\":[\"readme\"]}")?, 0).contains("\"page\": \"/c/pages/x--n-2\"")
+}

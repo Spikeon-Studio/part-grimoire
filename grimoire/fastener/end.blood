@@ -1,0 +1,66 @@
+/// What holds the screw at its tip.
+namespace grimoire
+
+@derive(Copy, Eq)
+pub enum InsertMount { Front, Back }
+
+/// The `grip` is the thickness of the part below the seat. All the distances are in mm.
+pub enum End {
+    /// The screw cuts its own thread in a pilot hole in the plastic. The clearance hole goes to the depth `grip`.
+    Threaded { grip: f64 = 0.0 }
+    /// The screw goes through the part into an item that is not in the model. The cut is a clearance hole.
+    Through { grip: f64 = 0.0 }
+    /// A T-nut in the slot of a rail. The outer face of the rail is at `grip` below the seat. For a horizontal screw, the
+    /// long side of the nut is horizontal. For a rail in a different direction, give `spin: 90.0` to `install`.
+    RailNut { style: NutStyle = .SlideIn, grip: f64 = 0.0, series: str = "2020" }
+    /// A heat-set insert. A front insert goes in from the side of the head, and its top is at `grip` below the seat. A back
+    /// insert goes in from the opposite face, and its end is at `recess` below that face. A back insert can not pull out.
+    HeatSetInsert { mount: InsertMount = .Front, grip: f64 = 0.0, recess: f64 = 0.0 }
+    /// A nut in a pocket that opens at the opposite face. Its depth below that face is `recess`. The pocket of an entrapped
+    /// nut is closed: the print stops before the layer that covers it, and a person puts in the nut.
+    Nut { shape: NutShape = .Hex, recess: f64 = 0.0, entrapped: bool = false }
+}
+
+priv fn grip_of(end: End) -> f64 {
+    match end {
+        .Threaded { grip } | .Through { grip } | .RailNut { grip, .. } | .HeatSetInsert { grip, .. } => grip,
+        .Nut { .. } => 0.0,
+    }
+}
+
+priv fn end_recess(end: End) -> f64 {
+    match end {
+        .HeatSetInsert { recess, .. } | .Nut { recess, .. } => recess,
+        _ => 0.0,
+    }
+}
+
+test "grip_of gives the grip of a threaded end" { assert grip_of(.Threaded { grip: 3.0 }) == 3.0 }
+
+test "grip_of gives the grip of a through end" { assert grip_of(.Through { grip: 2.0 }) == 2.0 }
+
+test "grip_of gives the grip of a rail nut" { assert grip_of(.RailNut { grip: 7.0 }) == 7.0 }
+
+test "grip_of gives the grip of an insert" { assert grip_of(.HeatSetInsert { grip: 4.0, recess: 1.0 }) == 4.0 }
+
+test "grip_of gives 0 for a nut" { assert grip_of(.Nut { recess: 2.0 }) == 0.0 }
+
+test "end_recess gives 0 for a threaded end" { assert end_recess(.Threaded { grip: 3.0 }) == 0.0 }
+
+test "end_recess gives 0 for a through end" { assert end_recess(.Through { grip: 2.0 }) == 0.0 }
+
+test "end_recess gives 0 for a rail nut" { assert end_recess(.RailNut { grip: 7.0 }) == 0.0 }
+
+test "end_recess gives the recess of an insert" { assert end_recess(.HeatSetInsert { grip: 4.0, recess: 1.0 }) == 1.0 }
+
+test "end_recess gives the recess of a nut" { assert end_recess(.Nut { recess: 2.0 }) == 2.0 }
+
+test "a rail nut slides in if the caller gives no style" { assert End.RailNut { grip: 1.0 } is .RailNut { style, .. } && style == .SlideIn }
+
+test "a rail nut is for the rail 2020 if the caller gives no series" { assert End.RailNut { grip: 1.0 } is .RailNut { series, .. } && series == "2020" }
+
+test "an insert goes in from the front if the caller gives no mount" { assert End.HeatSetInsert {} is .HeatSetInsert { mount, .. } && mount == .Front }
+
+test "a nut is a hex nut if the caller gives no shape" { assert End.Nut {} is .Nut { shape, .. } && shape == .Hex }
+
+test "a nut is not entrapped if the caller does not ask for it" { assert End.Nut {} is .Nut { entrapped, .. } && !entrapped }

@@ -1,0 +1,181 @@
+/// The meshes in a 3MF file, at their places on the plates.
+namespace grimoire
+
+/// A transform of 3MF: 12 numbers, row by row, for row vectors.
+priv struct Transform {
+    priv n: [f64; 12]
+}
+
+priv const NO_TRANSFORM: Transform = Transform { n: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0] }
+
+priv fn transform_of(text: str) -> Transform {
+    let out = Transform { n: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0] }
+    let list = [std.num.parse_f64(x) ?? 0.0 for x in text.split(" ") if !x.is_empty()]
+    if list.len() == 12 { for i in 0..12u64 { out.n[i] = list[i] } }
+    out
+}
+
+priv fn Transform.at(t: Transform, p: (f64, f64, f64)) -> (f64, f64, f64) {
+    let v = [p.0 * t.n[i] + p.1 * t.n[3 + i] + p.2 * t.n[6 + i] + t.n[9 + i] for i in 0..3u64]
+    (v[0], v[1], v[2])
+}
+
+/// The transform that does `first`, and then `second`.
+priv fn combined(first: Transform, second: Transform) -> Transform {
+    let origin = second.at((first.n[9], first.n[10], first.n[11]))
+    let out = Transform { n: [0.0; 12] }
+    for row in 0..3u64 {
+        for i in 0..3u64 {
+            for k in 0..3u64 { out.n[3 * row + i] += first.n[3 * row + k] * second.n[3 * k + i] }
+        }
+    }
+    out.n[9] = origin.0
+    out.n[10] = origin.1
+    out.n[11] = origin.2
+    out
+}
+
+/// The transform for a turn around the vertical axis in degrees.
+priv fn turn_of(degrees: f64) -> Transform {
+    let a = degrees * std.f64.PI / 180.0
+    let (c, s) = (std.f64.cos(a), std.f64.sin(a))
+    Transform { n: [c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0] }
+}
+
+priv const MAIN_MODEL: str = "3D/3dmodel.model"
+
+/// The mesh of each object of the build, on its plate: the id of the object and its mesh.
+pub fn PrintFile.meshes(f: PrintFile) -> Vec<(str, badbloodcad.Mesh)> fails { Error } {
+    let models: std.Map<str, Model> = std.Map.new()
+    let _ = models.put(MAIN_MODEL.clone(), read_model(f.bytes(MAIN_MODEL)?[..], MAIN_MODEL)?)
+    let build = (models.lookup_str(MAIN_MODEL) ?? Model {}).build
+    let out: Vec<(str, badbloodcad.Mesh)> = []
+    for item in build {
+        let mesh = badbloodcad.Mesh { points: [], triangles: [] }
+        f.add_meshes(mut models, mut mesh, item, MAIN_MODEL, 0)?
+        if !mesh.triangles.is_empty() { out.push((item.id.clone(), mesh)) }
+    }
+    out
+}
+
+/// The points of an object with its parts, after a turn around the vertical axis in degrees. They do not have the position of the object
+/// on its plate.
+pub fn PrintFile.object_points(f: PrintFile, id: str, turn: f64) -> Vec<f64> fails { Error } {
+    let models: std.Map<str, Model> = std.Map.new()
+    let mesh = badbloodcad.Mesh { points: [], triangles: [] }
+    f.add_meshes(mut models, mut mesh, Part { path: "", id: id.clone(), place: turn_of(turn) }, MAIN_MODEL, 0)?
+    if mesh.points.is_empty() { fail Error { message: "the print project has no object $id" } }
+    mesh.points
+}
+
+/// Add the mesh of an object and of its parts. `path` is the file that uses the object.
+priv fn PrintFile.add_meshes(f: PrintFile, mut models: std.Map<str, Model>, mut mesh: badbloodcad.Mesh, part: Part, path: str, depth: u64) fails { Error } {
+    let from = if part.path.is_empty() { path.clone() } else { std.text.trim_matches(part.path, "/") }
+    if !models.contains_str(from) { let _ = models.put(from.clone(), read_model(f.bytes(from)?[..], from)?) }
+    let .Some(model) = models.lookup_str(from) else { return }
+    let .Some(object) = model.objects.find({ o => o.id == part.id }) else { return }
+    if depth > 20 { fail Error { message: "$from: the object ${part.id} is a part of itself" } }
+    let base = mesh.points.len() / 3
+    let p = object.mesh.points[..]
+    for i in 0..p.len() / 3 {
+        let (x, y, z) = part.place.at((p[3 * i], p[3 * i + 1], p[3 * i + 2]))
+        for v in [x, y, z] { mesh.points.push(v) }
+    }
+    for t in object.mesh.triangles { mesh.triangles.push(base + t) }
+    for c in object.parts { f.add_meshes(mut models, mut mesh, Part { place: combined(c.place, part.place), ..c.clone() }, from, depth + 1)? }
+}
+
+/// The mesh of a block as XML. For the tests.
+priv fn block_xml(size: f64) -> str {
+    let m = test_block(size, 0.0)
+    let points = std.text.join(["<vertex x=\"${m.points[3 * i]}\" y=\"${m.points[3 * i + 1]}\" z=\"${m.points[3 * i + 2]}\"/>" for i in 0..m.points.len() / 3], "")
+    let triangles = std.text.join(["<triangle v1=\"${m.triangles[3 * i]}\" v2=\"${m.triangles[3 * i + 1]}\" v3=\"${m.triangles[3 * i + 2]}\"/>" for i in 0..m.triangles.len() / 3], "")
+    "<mesh><vertices>$points</vertices><triangles>$triangles</triangles></mesh>"
+}
+
+/// A 3MF file as the command line of Bambu Studio writes it without OpenGL: links to the plate pictures, but no
+/// pictures. The block of 10 mm is at (128, 128). For the tests.
+priv fn test_cli_file() -> PrintFile fails { Error } {
+    test_print_file([
+        (MAIN_MODEL, "<model xmlns:p=\"p\"><resources><object id=\"2\"><components><component p:path=\"/3D/Objects/a.model\" objectid=\"1\" transform=\"1 0 0 0 1 0 0 0 1 0 0 0\"/></components></object></resources><build><item objectid=\"2\" transform=\"1 0 0 0 1 0 0 0 1 128 128 0\"/></build></model>"),
+        ("3D/Objects/a.model", "<model><resources><object id=\"1\">${block_xml(10.0)}</object></resources></model>"),
+        (MODEL_SETTINGS, "<config><object id=\"2\"/><plate><metadata key=\"plater_id\" value=\"1\"/><metadata key=\"gcode_file\" value=\"\"/><model_instance><metadata key=\"object_id\" value=\"2\"/></model_instance></plate></config>"),
+        (PROJECT_SETTINGS, "{\"filament_colour\": [\"#1E1E1E\"]}"),
+    ])?
+}
+
+/// A quarter turn, and then a move. For the tests.
+priv fn model_turn() -> Transform { transform_of("0 1 0 -1 0 0 0 0 1 5 6 7") }
+
+/// The meshes of a print file that has only this model. For the tests.
+priv fn model_meshes(text: str) -> Vec<(str, badbloodcad.Mesh)> fails { Error } { test_print_file([(MAIN_MODEL, text.clone())])?.meshes()? }
+
+/// The error message for a print file that has only this model. For the tests.
+priv fn model_error(text: str) -> str { if (try model_meshes(text)) is .Err(e) { e.message.clone() } else { "" } }
+
+test "a transform turns and moves a point as a row vector" {
+    let turn = model_turn()
+    assert turn.at((1.0, 0.0, 0.0)) == (5.0, 7.0, 7.0)
+}
+
+test "a point stays with no transform" { assert NO_TRANSFORM.at((1.0, 2.0, 3.0)) == (1.0, 2.0, 3.0) }
+
+test "a combined transform does the first transform before the second transform" {
+    let turn = model_turn()
+    let both = combined(turn, transform_of("2 0 0 0 1 0 0 0 1 0 0 1"))
+    assert both.at((1.0, 0.0, 0.0)) == (10.0, 7.0, 8.0) && both.at((0.0, 1.0, 2.0)) == (8.0, 6.0, 10.0)
+}
+
+test "a transform reads a word that is not a number as zero" { assert transform_of("1 0 0 0 1 0 0 0 1 x 0 0").n == NO_TRANSFORM.n }
+
+test "an empty text gives no transform" { assert transform_of("").n == NO_TRANSFORM.n }
+
+test "a text with less than 12 numbers gives no transform" { assert transform_of("1 2").n == NO_TRANSFORM.n }
+
+test "a build with one item gives one mesh with the identifier of the item" {
+    let list = test_cli_file()?.meshes()?
+    assert list.len() == 1 && list[0].0 == "2"
+}
+
+test "the mesh of a block in a print file has 12 triangles" {
+    let list = test_cli_file()?.meshes()?
+    assert list[0].1.triangles.len() == 36
+}
+
+test "the mesh of a print file is at the position of its item in the build" {
+    let list = test_cli_file()?.meshes()?
+    let m = list[0].1
+    assert m.points[..3] == [128.0, 128.0, 0.0]
+}
+
+test "the mesh of a block of 10 mm in a print file has a volume of 1000 mm3" {
+    let list = test_cli_file()?.meshes()?
+    let m = list[0].1
+    assert std.f64.abs(m.volume() - 1000.0) < 1e-6
+}
+
+test "the mesh of an object includes each of its components" {
+    let list = model_meshes("<model><object id=\"1\">${block_xml(10.0)}</object><object id=\"3\"><component objectid=\"1\" transform=\"1 0 0 0 1 0 0 0 1 20 0 0\"/><component objectid=\"1\"/></object><item objectid=\"3\"/></model>")?
+    assert std.f64.abs(list[0].1.volume() - 2000.0) < 1e-6
+}
+
+test "the transform of a component comes before the transform of the build" {
+    let list = model_meshes("<model><object id=\"1\">${block_xml(1.0)}</object><object id=\"3\"><component objectid=\"1\" transform=\"2 0 0 0 2 0 0 0 2 1 0 0\"/></object><item objectid=\"3\" transform=\"3 0 0 0 1 0 0 0 1 10 0 0\"/></model>")?
+    assert list[0].1.points[..3] == [13.0, 0.0, 0.0]
+}
+
+test "a component without a path is in the same file as its object" {
+    let f = test_print_file([
+        (MAIN_MODEL, "<model><object id=\"9\"><component path=\"/3D/a.model\" objectid=\"3\"/></object><item objectid=\"9\"/></model>"),
+        ("3D/a.model", "<model><object id=\"1\">${block_xml(2.0)}</object><object id=\"3\"><component objectid=\"1\"/></object></model>"),
+    ])?
+    assert std.f64.abs(f.meshes()?[0].1.volume() - 8.0) < 1e-6
+}
+
+test "an item of the build without an object gives no mesh" {
+    assert test_print_file([(MAIN_MODEL, "<model><build><item objectid=\"3\"/></build></model>")])?.meshes()?.is_empty()
+}
+
+test "an object that is a part of itself is an error" {
+    assert model_error("<model><object id=\"1\">${block_xml(1.0)}<component objectid=\"1\"/></object><item objectid=\"1\"/></model>") == "3D/3dmodel.model: the object 1 is a part of itself"
+}

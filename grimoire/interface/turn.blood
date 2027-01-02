@@ -1,0 +1,76 @@
+/// The matrix that turns the frame of a STEP file to the frame of a part, and the half of a solid.
+namespace grimoire
+
+priv fn vector_text(v: (f64, f64, f64)) -> str { "(${general(v.0)}, ${general(v.1)}, ${general(v.2)})" }
+
+/// The matrix that turns the directions `from` to the directions `to`, and moves the origin to `at`: 3 rows of 4 numbers.
+/// The two directions of each pair are perpendicular.
+priv fn turn_matrix(from: ((f64, f64, f64), (f64, f64, f64)), to: ((f64, f64, f64), (f64, f64, f64)), at: (f64, f64, f64)) -> [f64; 12] fails { Error } {
+    let (a, b) = (unit(from.0)?, unit(from.1)?)
+    let (c, d) = (unit(to.0)?, unit(to.1)?)
+    let file = (a, b, cross(a, b))
+    let f = cross(c, d)
+    let (r0, r1, r2) = (turn_row(file, (c.0, d.0, f.0)), turn_row(file, (c.1, d.1, f.1)), turn_row(file, (c.2, d.2, f.2)))
+    [r0.0, r0.1, r0.2, at.0, r1.0, r1.1, r1.2, at.1, r2.0, r2.1, r2.2, at.2]
+}
+
+/// One row of the matrix: how much of the axes x, y, and z of the file goes to one axis of the part.
+priv fn turn_row(file: ((f64, f64, f64), (f64, f64, f64), (f64, f64, f64)), part: (f64, f64, f64)) -> (f64, f64, f64) {
+    moved(moved(moved(ORIGIN, file.0, part.0), file.1, part.1), file.2, part.2)
+}
+
+/// A large box around `solid` with all its points p that have p . up >= offset.
+priv fn half_space(up: (f64, f64, f64), offset: f64, solid: badbloodcad.Solid) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let b = solid.bounds()?
+    let size = 2.0 * length((b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0)) + 10.0
+    let middle = ((b.x0 + b.x1) / 2.0, (b.y0 + b.y1) / 2.0, (b.z0 + b.z1) / 2.0)
+    let at = moved(middle, up, offset - dot(middle, up))
+    badbloodcad.cube(size, size, size)?.translate(x: -size / 2.0, y: -size / 2.0)?.orient(up, origin: at)?
+}
+
+/// The box of a half of a solid of 10 x 20 x 30 mm that is far from the origin. For the tests.
+priv fn interface_turn_half(up: (f64, f64, f64), offset: f64) -> str needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let body = badbloodcad.cube(10.0, 20.0, 30.0)?.translate(x: 1000.0, y: -2000.0, z: 3000.0)?
+    bounds_text(body.common(half_space(up, offset, body)?)?)?
+}
+
+test "half_space keeps the part of a far solid after an x" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert interface_turn_half((1.0, 0.0, 0.0), 1004.0)? == "1004 -2000 3000 1010 -1980 3030"
+    }
+}
+
+test "half_space keeps the part of a far solid after a y" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert interface_turn_half((0.0, 1.0, 0.0), -1985.0)? == "1000 -1985 3000 1010 -1980 3030"
+    }
+}
+
+test "half_space keeps the part of a far solid before a z if up is -z" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert interface_turn_half((0.0, 0.0, -1.0), -3010.0)? == "1000 -2000 3000 1010 -1980 3010"
+    }
+}
+
+test "turn_matrix for equal directions only moves the origin" {
+    let (y, z) = ((0.0f64, 1.0f64, 0.0f64), (0.0f64, 0.0f64, 1.0f64))
+    assert turn_matrix((z, y), (z, y), (4.0, 5.0, 6.0))? == [1.0, 0.0, 0.0, 4.0, 0.0, 1.0, 0.0, 5.0, 0.0, 0.0, 1.0, 6.0]
+}
+
+test "turn_matrix turns the two directions and the direction perpendicular to them" {
+    let (x, y, z) = ((1.0f64, 0.0f64, 0.0f64), (0.0f64, 1.0f64, 0.0f64), (0.0f64, 0.0f64, 1.0f64))
+    // +x of the file is y x z of the file, and it goes to z x x of the part
+    assert turn_matrix((y, z), (z, x), ORIGIN)? == [0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+}
+
+test "turn_row adds the axes of the file with the numbers of the part" {
+    assert turn_row(((0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)), (2.0, 3.0, 4.0)) == (4.0, 2.0, 3.0)
+}
+
+test "vector_text gives the three numbers of a direction" { assert vector_text((1.0, -0.5, 0.0)) == "(1, -0.5, 0)" }
+
+test "turn_matrix can turn the axes to directions that are not parallel to an axis" {
+    let sevenths = [7.0 * v for v in turn_matrix(((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)), ((2.0, 3.0, 6.0), (3.0, -6.0, 2.0)), ORIGIN)?]
+    let want: Vec<f64> = [2.0, 3.0, 6.0, 0.0, 3.0, -6.0, 2.0, 0.0, 6.0, 2.0, -3.0, 0.0]
+    for i in 0..want.len() { assert is_near(sevenths[i], want[i]) }
+}

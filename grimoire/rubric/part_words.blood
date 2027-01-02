@@ -1,0 +1,58 @@
+/// How the guide shows an item of the bill of materials.
+namespace grimoire
+
+/// The row of the number of a part in the numbered exploded view: above the picture, or below it.
+@derive(Copy, Eq)
+pub enum NumberRow { Top, Bottom }
+
+/// The keys of the guide in a table `[reagents."<name>"]`. They are also for a talisman.
+pub struct PartWords {
+    /// The name in the parts list. An empty text gives the name of the item.
+    pub label: str = ""
+    /// The name of an item that is the same. The two items get one number.
+    pub same_as: str = ""
+    /// A fastener gets a letter. No value: the kind of the reagent selects this.
+    pub fastener: Option<bool> = .None
+    pub row: Option<NumberRow> = .None
+}
+
+/// Check and read these keys. The other keys of the table stay for the caller.
+priv fn read_part_words(entries: Vec<toml.Entry>, at: Place) -> PartWords fails { Error } {
+    for k in part_keys() { if find_value(entries, k.name) is .Some(v) { check_value(k.kind, v, k.choices, at.key(k.name))? } }
+    PartWords {
+        label: text_or(entries, "label", ""), same_as: text_or(entries, "same_as", ""),
+        fastener: if find_value(entries, "fastener") is .Some(.Bool(v)) { .Some(v) } else { .None },
+        row: match text_or(entries, "row", "") {
+            "top" => .Some(.Top),
+            "bottom" => .Some(.Bottom),
+            _ => .None,
+        },
+    }
+}
+
+/// The words of an item with these keys.
+priv fn part_words_of(text: str) -> PartWords fails { Error, toml.Error } {
+    read_part_words(entries_of(text)?, Place { file: "r.toml", table: "[reagents.\"a\"]" })?
+}
+
+test "a part has its label" { assert part_words_of("label = 'Lid'")?.label == "Lid" }
+
+test "a part has the name of the part that is the same" { assert part_words_of("same_as = 'left'")?.same_as == "left" }
+
+test "a part can be a fastener" { assert part_words_of("fastener = true")?.fastener == .Some(true) }
+
+test "a part can be no fastener" { assert part_words_of("fastener = false")?.fastener == .Some(false) }
+
+test "the number of a part can be in the top row" { assert part_words_of("row = 'top'")?.row == .Some(.Top) }
+
+test "the number of a part can be in the bottom row" { assert part_words_of("row = 'bottom'")?.row == .Some(.Bottom) }
+
+test "a part without these keys has no words" {
+    let w = part_words_of("kind = 'screw'")?
+    assert w.label.is_empty() && w.same_as.is_empty() && w.fastener is .None && w.row is .None
+}
+
+test "a part with a number for its label is an error" {
+    let message = error_message(try read_part_words(entries_of("label = 3")?, Place { file: "r.toml", table: "[reagents.\"a\"]" }))
+    assert message == "r.toml: [reagents.\"a\"] label must be a string, not 3"
+}

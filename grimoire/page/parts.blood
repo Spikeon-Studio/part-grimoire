@@ -1,0 +1,141 @@
+/// The files with the talismans and with the assembled part.
+namespace grimoire
+
+/// The mesh and the exact solid of each talisman. A wanted STEP file always comes with its STL file.
+pub fn Page.add_parts(mut p: Page, talismans: Talismans) needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    for t in talismans.list {
+        let name = slug(t.name)
+        p.files.push(file("parts/$name.stl", t.solid.stl()?, "${t.name}: mesh for printing"))
+        if !p.build.rubric.wants("step") { continue }
+        let meshes: Vec<str> = if t.solid.is_exact()? { [] } else { [name.clone()] }
+        if p.has_step(meshes)? { p.files.push(file("parts/$name.step", t.solid.step()?, "${t.name}: exact solid")) }
+    }
+}
+
+/// True if no solid is only a mesh, so a STEP file is possible.
+pub fn Page.has_step(mut p: Page, meshes: Vec<str>) -> bool fails { Error } {
+    if meshes.is_empty() { return true }
+    if !p.build.rubric.chapter.is_exact { return false }
+    let message = "not exact solids (a mesh operation made them), so no STEP file: ${std.text.join(meshes, ", ")}"
+    if !p.allow_mesh { fail Error { message: "$message. Change the operation, or use --allow-mesh to skip STEP." } }
+    p.build.warnings.push(message)
+    false
+}
+
+pub fn Page.add_assembly(mut p: Page, bound: Bound) needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let base = "assembly/${slug(p.build.rubric.chapter.name)}"
+    p.files.push(file("$base.stl", bound.stl()?, "the assembled part as one mesh"))
+    p.files.push(file("$base.3mf", badbloodcad.save_3mf(bound.parts())?, "the assembled part, one named object for each item"))
+    if p.has_step(bound.mesh_names()?)? {
+        let step = badbloodcad.step_assembly(p.build.rubric.chapter.name, bound.parts())?
+        p.files.push(file("$base.step", step, "the assembled part, one named and coloured solid for each item"))
+    }
+}
+
+/// A page with no files. For the tests.
+priv fn test_page(tables: str) -> Page fails { Error } {
+    Page {
+        build: Build { rubric: test_rubric(tables)?, aspect: Aspect { values: [] }, seal: "0123456789abcdef", warnings: [] },
+        files: [], allow_mesh: false,
+    }
+}
+
+priv fn paths(p: Page) -> Vec<str> { [f.path.clone() for f in p.files] }
+
+/// Two talismans and one reagent. For the tests.
+priv fn test_chapter(rubric: Rubric) -> (Talismans, Bound) needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let t = Talismans.of([("Big Lid", badbloodcad.cube(10.0, 10.0, 1.0)?), ("base", badbloodcad.cube(10.0, 10.0, 2.0)?)])
+    let r = Ritual.of(t)?
+    r.reagent("pin", at: (0.0, 0.0, 1.0), solid: .Some(badbloodcad.cube(1.0, 1.0, 4.0)?))?
+    (t, r.bind(rubric)?)
+}
+
+test "a page with only STL files has one file for each talisman" {
+    provide { badbloodcad.Kernel.Exact } {
+        let p = test_page("[page]\noutputs = [\"stl\"]")?
+        let (t, _) = test_chapter(p.build.rubric)?
+        p.add_parts(t)?
+        assert paths(p) == ["parts/big-lid.stl", "parts/base.stl"]
+    }
+}
+
+test "the note of an STL file has the name of its talisman" {
+    provide { badbloodcad.Kernel.Exact } {
+        let p = test_page("[page]\noutputs = [\"stl\"]")?
+        let (t, _) = test_chapter(p.build.rubric)?
+        p.add_parts(t)?
+        assert p.files[0].note == "Big Lid: mesh for printing"
+    }
+}
+
+test "the STL file of a talisman has the mesh of this talisman" {
+    provide { badbloodcad.Kernel.Exact } {
+        let p = test_page("[page]\noutputs = [\"stl\"]")?
+        let (t, _) = test_chapter(p.build.rubric)?
+        p.add_parts(t)?
+        assert p.files[1].bytes == t.solid("base")?.stl()?
+    }
+}
+
+test "the STL file of the assembled part has the mesh of all the items" {
+    provide { badbloodcad.Kernel.Exact } {
+        let p = test_page("")?
+        let (_, b) = test_chapter(p.build.rubric)?
+        p.add_assembly(b)?
+        assert p.files[0].bytes == b.stl()?
+    }
+}
+
+test "a page with STEP files has the STL file and the STEP file of each talisman" {
+    provide { badbloodcad.Kernel.Exact } {
+        let p = test_page("[page]\noutputs = [\"step\"]")?
+        let (t, _) = test_chapter(p.build.rubric)?
+        p.add_parts(t)?
+        assert paths(p) == ["parts/big-lid.stl", "parts/big-lid.step", "parts/base.stl", "parts/base.step"]
+    }
+}
+
+/// A page of the mesh engine with the talismans and the assembled part.
+priv fn parts_of_meshes() -> Page needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let p = test_page("engine = \"manifold\"\n[page]\noutputs = [\"stl\", \"step\", \"bound\"]")?
+    let (t, b) = test_chapter(p.build.rubric)?
+    p.add_parts(t)?
+    p.add_assembly(b)?
+    p
+}
+
+test "a page of the mesh engine has no STEP files" {
+    provide { badbloodcad.Kernel.Mesh } {
+        let p = parts_of_meshes()?
+        assert paths(p) == ["parts/big-lid.stl", "parts/base.stl", "assembly/x.stl", "assembly/x.3mf"]
+    }
+}
+
+test "a page of the mesh engine has no warning for the STEP files" {
+    provide { badbloodcad.Kernel.Mesh } {
+        let p = parts_of_meshes()?
+        assert p.build.warnings.is_empty()
+    }
+}
+
+test "a page can have STEP files if all its solids are exact" {
+    let p = test_page("")?
+    assert p.has_step([])?
+}
+
+test "a mesh on the exact engine is an error with the names of the meshes" {
+    let p = test_page("")?
+    let want = "not exact solids (a mesh operation made them), so no STEP file: a, b. Change the operation, or use --allow-mesh to skip STEP."
+    assert error_message(try p.has_step(["a", "b"])) == want
+}
+
+test "a page that permits meshes has no STEP file for a mesh" {
+    let p = Page { allow_mesh: true, ..test_page("")? }
+    assert !p.has_step(["a"])?
+}
+
+test "a page that permits meshes has a warning for a mesh" {
+    let p = Page { allow_mesh: true, ..test_page("")? }
+    p.has_step(["a"])?
+    assert p.build.warnings == ["not exact solids (a mesh operation made them), so no STEP file: a"]
+}

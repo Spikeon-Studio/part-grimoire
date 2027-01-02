@@ -1,0 +1,144 @@
+/// The pixels of a line of text.
+namespace grimoire
+
+/// How much of each pixel a shape covers, from 0 to 255.
+priv struct Coverage {
+    priv width: u64
+    priv height: u64
+    priv values: Vec<u8>
+}
+
+/// The outlines of letters as a path in pixels. `x` and `y` are the place of a letter, and `each` is the size of one unit of the font.
+priv struct LetterPath {
+    priv path: svg.PathBuf
+    priv x: f64
+    priv y: f64
+    priv each: f64
+}
+
+impl text.font.OutlineSink for LetterPath {
+    fn move_to(mut sink: LetterPath, x: f32, y: f32) { sink.path.move_to(sink.x + x.to_f64() * sink.each, sink.y - y.to_f64() * sink.each) }
+    fn line_to(mut sink: LetterPath, x: f32, y: f32) { sink.path.line_to(sink.x + x.to_f64() * sink.each, sink.y - y.to_f64() * sink.each) }
+    fn quad_to(mut sink: LetterPath, cx: f32, cy: f32, x: f32, y: f32) {
+        sink.path.quad_to(sink.x + cx.to_f64() * sink.each, sink.y - cy.to_f64() * sink.each, sink.x + x.to_f64() * sink.each, sink.y - y.to_f64() * sink.each)
+    }
+    fn cubic_to(mut sink: LetterPath, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
+        sink.path.cubic_to(
+            sink.x + c1x.to_f64() * sink.each, sink.y - c1y.to_f64() * sink.each, sink.x + c2x.to_f64() * sink.each,
+            sink.y - c2y.to_f64() * sink.each, sink.x + x.to_f64() * sink.each, sink.y - y.to_f64() * sink.each,
+        )
+    }
+    fn close(mut sink: LetterPath) { sink.path.close() }
+}
+
+priv const WHITE: u32 = 0xffffffff
+
+/// The pixels that a line of text covers in a picture of this size. `at` is the middle of the left side of the line. Each letter
+/// starts at a whole pixel. `edge` makes the letters thicker on all the sides.
+priv fn cover_of(fonts: Fonts, line: str, size: u64, is_bold: bool, at: (f64, f64), edge: f64, shape: (u64, u64)) -> Coverage fails { Error } {
+    let face = fonts.face(is_bold)
+    let (x, y) = (std.f64.floor(at.0), std.f64.floor(at.1))
+    let below = fonts.middle(size, is_bold).to_f64() + if at.1 - y > 0.5 { 1.0 } else { 0.0 }
+    let out = LetterPath { path: svg.path_buf_new(256), x, y: y + below, each: size.to_f64() / face.metrics().units_per_em.to_f64() }
+    let scratch = text.font.Scratch.new()
+    try {
+        for l in fonts.letters(line, size, is_bold).0 {
+            out.x = x + std.f64.floor(l.x.to_f64() / 64.0 + at.0 - x + 0.5)
+            face.outline_into(l.glyph, mut scratch, mut out)?
+        }
+    } catch { e => fail Error { message: "can not draw the text \"$line\": $e" } }
+    try {
+        let canvas = svg.canvas_try_new(shape.0, shape.1)?
+        let work = svg.raster_scratch_new(shape.0, shape.1)
+        svg.raster_fill_solid(mut canvas, out.path, svg.tf_identity(), .NonZero, WHITE, mut work)
+        if edge > 0.0 {
+            let border = svg.path_buf_new(256)
+            let style = svg.StrokeStyle { width: 2.0 * edge, cap: .Round, join: .Round, miter_limit: 4.0 }
+            svg.expand_stroke(out.path, style, 0.05, mut svg.stroke_scratch_new(), mut border)
+            svg.raster_fill_solid(mut canvas, border, svg.tf_identity(), .NonZero, WHITE, mut work)
+        }
+        Coverage { width: shape.0, height: shape.1, values: [canvas.pixels[4 * i + 3] for i in 0..shape.0 * shape.1] }
+    } catch { e => fail Error { message: "can not draw the text \"$line\": ${svg.error_message(e)}" } }
+}
+
+/// The cover with a quarter turn: the start of the line goes to the bottom.
+priv fn turned_cover(c: Coverage) -> Coverage {
+    let out = Coverage { width: c.height, height: c.width, values: Vec.filled(c.values.len(), 0) }
+    for y in 0..c.height { for x in 0..c.width { out.values[(c.width - 1 - x) * out.width + y] = c.values[y * c.width + x] } }
+    out
+}
+
+/// The cover of a line of text as text, with a size of 10 pixels: `#` is a full pixel, `.` is an empty one, and `+` is between them.
+priv fn letters_sketch(line: str, at: (f64, f64), edge: f64, shape: (u64, u64)) -> str fails { Error } { cover_sketch(cover_of(font_for_tests()?, line, 10, false, at, edge, shape)?) }
+
+priv fn cover_sketch(c: Coverage) -> str {
+    let out = ""
+    for y in 0..c.height {
+        for x in 0..c.width { out.push(if c.values[y * c.width + x] == 255 { "#" } else if c.values[y * c.width + x] == 0 { "." } else { "+" }) }
+        out.push("\n")
+    }
+    out
+}
+
+test "a letter stands on its line" {
+    // the letter starts 1 pixel after the point, and it is 4 x 7 pixels
+    assert letters_sketch("n", (1.0, 5.0), 0.0, (8, 10))? == """
+        ........
+        ..####..
+        ..####..
+        ..####..
+        ..####..
+        ..####..
+        ..####..
+        ..####..
+        ........
+        ........
+
+        """
+}
+
+test "the next letter starts at the end of the letter before it" { assert letters_sketch("nn", (0.0, 5.0), 0.0, (12, 3))? == "............\n.####..####.\n.####..####.\n" }
+
+test "a letter starts at the nearest whole pixel" {
+    assert letters_sketch("n", (0.4, 5.0), 0.0, (7, 2))? == ".......\n.####..\n"
+    assert letters_sketch("n", (0.6, 5.0), 0.0, (7, 2))? == ".......\n..####.\n"
+}
+
+test "a line of text stands at the nearest whole pixel" {
+    assert letters_sketch("n", (0.0, 5.5), 0.0, (6, 3))? == "......\n.####.\n.####.\n"
+    assert letters_sketch("n", (0.0, 5.6), 0.0, (6, 3))? == "......\n......\n.####.\n"
+}
+
+test "an edge makes a letter thicker on all the sides" {
+    let c = cover_of(font_for_tests()?, "n", 10, false, (2.0, 6.0), 2.0, (12, 13))?
+    let row = cover_sketch(c).split("\n")[5].clone()
+    assert row == ".########..." && c.values[12 + 4] == 255 && c.values[11 * 12 + 4] == 0
+}
+
+test "the corner of an edge is round" {
+    let c = cover_of(font_for_tests()?, "n", 10, false, (2.0, 6.0), 2.0, (12, 13))?
+    assert c.values[1] < 128 && c.values[2 * 12 + 2] > 128
+}
+
+test "a text that is larger than its picture draws only the visible part" { assert letters_sketch("n", (0.0, 1.0), 0.0, (3, 2))? == ".##\n.##\n" }
+
+test "a cover with a quarter turn has its start at the bottom" {
+    let c = turned_cover(Coverage { width: 3, height: 2, values: [1, 2, 3, 4, 5, 6] })
+    assert c.width == 2 && c.height == 3 && c.values == [3, 6, 2, 5, 1, 4]
+}
+
+test "a high cover with a quarter turn is wide" {
+    let c = turned_cover(Coverage { width: 2, height: 3, values: [1, 2, 3, 4, 5, 6] })
+    assert c.width == 3 && c.height == 2 && c.values == [2, 4, 6, 1, 3, 5]
+}
+
+test "a text for a picture that is too large is an error" {
+    assert error_message(try letters_sketch("n", (0.0, 0.0), 0.0, (100000, 1))).starts_with("can not draw the text \"n\": ")
+}
+
+test "the second letter of a bold text starts later, because a bold letter is wider" {
+    let fonts = font_for_tests()?
+    let normal = cover_of(fonts, "nn", 10, false, (0.0, 5.0), 0.0, (14, 10))?
+    let bold = cover_of(fonts, "nn", 10, true, (0.0, 5.0), 0.0, (14, 10))?
+    assert normal.values != bold.values
+}

@@ -1,0 +1,14 @@
+Package {
+    name: "grimoire_cli"
+    src: "."
+    entry: "grimoire_cli.main"
+    caps: [.Fs, .Stdio, .Env, .Process, .Clock]
+    test_caps: [.Fs, .Stdio, .Env, .Process]
+    deps: [
+        Dep { name: "grimoire", allow_ffi: true }
+        Dep { name: "jsonrpc", source: .Blood }
+        Dep { name: "mcp", source: .Blood }
+        Dep { name: "mcp.stdio", source: .Blood, caps: [.Stdio] }
+        Dep { name: "toml", source: .Blood }
+    ]
+}

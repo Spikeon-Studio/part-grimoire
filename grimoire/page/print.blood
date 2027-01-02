@@ -1,0 +1,363 @@
+/// The stage that makes the print files.
+namespace grimoire
+
+priv const ORIENT_WARNING: str = "the slicer did not turn the printed parts to a print orientation, because the pauses for the entrapped items need the orientation of the model"
+
+/// Ask the slicer for the print files, and give the pauses of the print. The STL files are already in the page.
+pub fn Page.add_print(mut p: Page, mut progress: Progress, talismans: Talismans, trapped: Vec<Trapped>) -> Vec<Pause> needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error } {
+    if !p.build.rubric.wants("manifestation") {
+        if !trapped.is_empty() { p.build.warnings.push(NO_PRINT_FILE.clone()) }
+        return pauses_of(trapped, .None)
+    }
+    let order = p.print_order(trapped)
+    let label = slicer_of(order.slicer)?.label
+    progress.stage("manifestation with the familiar ($label)")
+    let m = p.build.rubric.manifestation.clone()
+    if !m.plates.is_empty() { check_spots(m.plates, talismans, Familiar.print_bed(BedOrder { slicer: order.slicer.clone(), printer: order.printer.clone() })?, m.gap)? }
+    if order.orient && !trapped.is_empty() && m.plates.is_empty() {
+        order.orient = false
+        p.build.warnings.push(ORIENT_WARNING.clone())
+    }
+    for name in order.parts {
+        for f in p.files { if f.path == "parts/$name" { write_work_file("${order.folder}/$name", f.bytes)? } }
+    }
+    let report = Familiar.make_print(order)?
+    let base = "print/${slug(p.build.rubric.chapter.name)}"
+    let project = read_print("${order.folder}/$PROJECT_FILE")?
+    if !order.settings.keys().is_empty() { p.copy_settings(project)? }
+    p.files.push(file("$base.3mf", project, "$label project for ${order.printer}"))
+    for s in report.ignored { p.build.warnings.push("the print file does not have ${s.key} = ${shown_setting(order.settings.text_of(s.key) ?? "")} from [manifestation.settings] (its value is ${s.value}); `part-grimoire lore` and the slicer show the correct names") }
+    if order.slice { p.files.push(file("$base.gcode.3mf", read_print("${order.folder}/$SLICED_FILE")?, "sliced plate (G-code 3MF), ready to print")) }
+    progress.done(report.note())
+    p.build.print = .Some(report.clone())
+    pauses_of(trapped, .Some(report.layers))
+}
+
+/// A number, or a text with quote marks, as a person writes it in the rubric.
+priv fn shown_setting(value: str) -> str { if (try std.num.parse_f64(value)) is .Ok(_) { value.clone() } else { quoted(value) } }
+
+/// Put the settings of the print project in the 3MF file of the assembled part. Then the slicer uses them for that file too.
+priv fn Page.copy_settings(mut p: Page, project: Vec<u8>) fails { Error } {
+    let path = "assembly/${slug(p.build.rubric.chapter.name)}.3mf"
+    for i in 0..p.files.len() {
+        if p.files[i].path != path { continue }
+        let f = PrintFile.read(p.files[i].bytes[..], path)?
+        f.put(PROJECT_SETTINGS, PrintFile.read(project[..], "the print project")?.bytes(PROJECT_SETTINGS)?[..])?
+        p.files[i].bytes = f.to_bytes()
+    }
+}
+
+/// The order for the slicer. Each STL file of the page is a part of the print.
+priv fn Page.print_order(p: Page, trapped: Vec<Trapped>) -> PrintOrder {
+    let m = p.build.rubric.manifestation.clone()
+    PrintOrder {
+        slicer: m.familiar, printer: m.printer, process: m.process, filament: m.filament, color: m.tincture, bed_type: m.bed_type,
+        arrange: m.arrange, orient: m.orient, slice: m.slice, timeout: m.timeout, settings: m.settings, folder: p.scratch.clone(),
+        parts: [f.path["parts/".len()..].clone() for f in p.files if f.path.starts_with("parts/") && f.path.ends_with(".stl")],
+        plates: [PlateSpots { spots: [PlateSpot { name: "${slug(s.name)}.stl", ..s.clone() } for s in plate.spots] } for plate in m.plates],
+        stops: [PrintStop { part: "${slug(t.talisman)}.stl", top: t.top, item: t.label.clone() } for t in trapped],
+    }
+}
+
+/// A page with one STL file. For the tests.
+priv fn print_page(tables: str) -> Page fails { Error } {
+    let p = test_page(tables)?
+    p.files = [file("parts/big-lid.stl", [1, 2], ""), file("parts/big-lid.step", [3], ""), file("a.stl", [4], "")]
+    p.scratch = "/s/print"
+    p
+}
+
+priv fn test_trapped() -> Vec<Trapped> { [Trapped { talisman: "Big Lid", top: 6.55, label: "nut", parts: [] }] }
+
+/// The page of `print_page` after the stage of the print files.
+priv fn print_made(tables: str, trapped: Vec<Trapped>) -> Page needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error } {
+    let p = print_page(tables)?
+    p.add_print(mut Progress { total: 1 }, Talismans.of([]), trapped)?
+    p
+}
+
+test "a print without entrapped items has no pauses" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        let p = print_page("[manifestation]\nprinter = \"P\"")?
+        assert p.add_print(mut Progress { total: 1 }, Talismans.of([]), [])?.is_empty()
+    }
+}
+
+test "a page has the print project and the sliced file after its other files" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        let p = print_made("", [])?
+        assert paths(p)[3..].to_vec() == ["print/x.3mf", "print/x.gcode.3mf"]
+    }
+}
+
+test "a page has only the print project if the rubric wants no sliced file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        let p = print_made("[manifestation]\nslice = false", [])?
+        assert paths(p)[3..].to_vec() == ["print/x.3mf"]
+    }
+}
+
+test "the note of the print project has the slicer and the printer" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        let p = print_made("[manifestation]\nprinter = \"P\"", [])?
+        assert p.files[3].note == "Bambu Studio project for P"
+    }
+}
+
+test "a print without entrapped items has no warnings" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        let p = print_made("", [])?
+        assert p.build.warnings.is_empty()
+    }
+}
+
+test "the stage of the print files shows the slicer, the time, and the mass of the filament" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        print_made("", [])?
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == "[1/1] manifestation with the familiar (Bambu Studio) — 0.0 s  fake, 0 h 1 min, 1.0 g\n"
+    }
+}
+
+test "the slicer gets the STL files of the page in the folder of the order" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        print_made("", [])?
+        assert std.sys.Fs.read("/s/print/big-lid.stl")? == [1, 2]
+    }
+}
+
+test "the build keeps the report of the slicer" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        let .Some(report) = print_made("", [])?.build.print else { assert false }
+        assert report.backend == "fake"
+    }
+}
+
+test "the pause for an entrapped item is at the top of a layer" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        let p = print_page("")?
+        let pauses = p.add_print(mut Progress { total: 1 }, Talismans.of([]), test_trapped())?
+        assert pauses.len() == 1 && pauses[0].z == 6.8
+    }
+}
+
+test "a print with entrapped items has a warning that the slicer did not turn the parts" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        let p = print_made("", test_trapped())?
+        assert p.build.warnings == [ORIENT_WARNING]
+    }
+}
+
+test "a print with entrapped items has no warning if the rubric keeps the orientation" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        let next = print_made("[manifestation]\norient = false", test_trapped())?
+        assert next.build.warnings.is_empty()
+    }
+}
+
+/// The message of the error of `print_made`, or an empty text.
+priv fn print_error(tables: str, trapped: Vec<Trapped>) -> str needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    try {
+        let _ = print_made(tables, trapped)?
+        ""
+    } catch {
+        Error { message } => message
+        badbloodcad.Error { message, .. } => message
+    }
+}
+
+/// The order that the slicer gets for the page of `print_page`.
+priv fn print_order_made(tables: str, trapped: Vec<Trapped>) -> PrintOrder needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error, std.json.Bad } {
+    print_made(tables, trapped)?
+    std.json.decode<PrintOrder>(read_text("/s/order.json")?)?
+}
+
+test "the slicer gets the print order of the page" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        let want = print_page("[manifestation]\nprinter = \"P\"")?.print_order([])
+        assert std.json.encode(print_order_made("[manifestation]\nprinter = \"P\"", [])?) == std.json.encode(want)
+    }
+}
+
+test "the slicer gets a stop for each entrapped item" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        let order = print_order_made("", test_trapped())?
+        assert [(s.part.clone(), s.top, s.item.clone()) for s in order.stops] == [("big-lid.stl", 6.55, "nut")]
+    }
+}
+
+test "the slicer gets the order to turn the parts if the print has no entrapped items" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        let order = print_order_made("", [])?
+        assert order.orient
+    }
+}
+
+test "the slicer gets the order to keep the orientation if the print has entrapped items" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        let order = print_order_made("", test_trapped())?
+        assert !order.orient
+    }
+}
+
+/// The order for the page of `print_page` with one entrapped nut.
+priv fn print_order_of(keys: str) -> PrintOrder fails { Error } { print_page("[manifestation]\n$keys")?.print_order(test_trapped()) }
+
+test "the parts of a print order are the STL files in the folder `parts`" { assert print_order_of("")?.parts == ["big-lid.stl"] }
+
+test "a print order without entrapped items has no stops" { assert print_page("")?.print_order([]).stops.is_empty() }
+
+test "a stop of a print order has the STL file of its talisman" { assert print_order_of("")?.stops[0].part == "big-lid.stl" }
+
+test "a stop of a print order has the height of the pocket" { assert print_order_of("")?.stops[0].top == 6.55 }
+
+test "a stop of a print order has the name of the entrapped item" { assert print_order_of("")?.stops[0].item == "nut" }
+
+test "a print order has the folder for the files of the slicer" { assert print_order_of("")?.folder == "/s/print" }
+
+test "a print order has the printer of the rubric" { assert print_order_of("printer = \"P\"")?.printer == "P" }
+
+test "a print order has the process of the rubric" { assert print_order_of("process = \"Q\"")?.process == "Q" }
+
+test "a print order has the filament of the rubric" { assert print_order_of("filament = \"F\"")?.filament == "F" }
+
+test "a print order has the slicer of the rubric" { assert print_order_of("familiar = \"anycubic\"")?.slicer == "anycubic" }
+
+test "a print order has the color of the filament from the rubric" { assert print_order_of("tincture = \"#010203\"")?.color == "#010203" }
+
+test "a print order has the bed type of the rubric" { assert print_order_of("bed_type = \"B\"")?.bed_type == "B" }
+
+test "a print order usually asks for the sliced file" { assert print_order_of("")?.slice }
+
+test "a print order does not ask for the sliced file if the rubric refuses it" { assert !print_order_of("slice = false")?.slice }
+
+test "a print order usually asks the slicer to arrange the parts" { assert print_order_of("")?.arrange }
+
+test "a print order does not ask the slicer to arrange the parts if the rubric refuses it" { assert !print_order_of("arrange = false")?.arrange }
+
+test "a print order usually asks the slicer to turn the parts" { assert print_order_of("")?.orient }
+
+test "a print order does not ask the slicer to turn the parts if the rubric refuses it" { assert !print_order_of("orient = false")?.orient }
+
+test "a print order has the time limit of the rubric" { assert print_order_of("timeout = 5")?.timeout == 5 }
+
+test "a print order has the settings of the rubric" {
+    assert print_order_of("settings = { sparse_infill_density = '15%' }")?.settings.text() == "{\"sparse_infill_density\":\"15%\"}"
+}
+
+test "a page without print files has no pauses if it has no entrapped items" {
+    provide { badbloodcad.Kernel.Exact, std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, Familiar.None } {
+        let p = print_page("[manifestation]\nenabled = false")?
+        assert p.add_print(mut Progress { total: 1 }, Talismans.of([]), [])?.is_empty()
+    }
+}
+
+test "a page without print files has no warning if it has no entrapped items" {
+    provide { badbloodcad.Kernel.Exact, std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, Familiar.None } {
+        let p = print_made("[manifestation]\nenabled = false", [])?
+        assert p.build.warnings.is_empty()
+    }
+}
+
+test "a pause without a print file is at the top of the pocket" {
+    provide { badbloodcad.Kernel.Exact, std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, Familiar.None } {
+        let p = print_page("[manifestation]\nenabled = false")?
+        assert p.add_print(mut Progress { total: 1 }, Talismans.of([]), test_trapped())?[0].z == 6.55
+    }
+}
+
+test "an entrapped item without a print file gives a warning" {
+    provide { badbloodcad.Kernel.Exact, std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, Familiar.None } {
+        let p = print_made("[manifestation]\nenabled = false", test_trapped())?
+        assert p.build.warnings == [NO_PRINT_FILE]
+    }
+}
+
+test "a page without print files has no report of the slicer" {
+    provide { badbloodcad.Kernel.Exact, std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, Familiar.None } {
+        let p = print_made("[manifestation]\nenabled = false", test_trapped())?
+        assert p.build.print is .None
+    }
+}
+
+test "a program without a slicer can not make print files" {
+    provide { badbloodcad.Kernel.Exact, std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, Familiar.None } {
+        assert print_error("", []) == "this program has no slicer (bambu)"
+    }
+}
+
+test "a print file with a different wall generator is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        write_work_file("/s/walls", std.bytes.of_str("classic"))?
+        let message = print_error("", [])
+        assert message.contains("wall_generator") && message.contains("classic")
+    }
+}
+
+/// The page after its print files, with these keys of [manifestation]. The page has the talismans `Big Lid` and `base`. For the tests.
+priv fn print_with_plates(keys: str, trapped: Vec<Trapped>) -> Page needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error } {
+    let p = print_page("[manifestation]\n$keys")?
+    let (t, _) = test_chapter(p.build.rubric)?
+    p.add_print(mut Progress { total: 1 }, t, trapped)?
+    p
+}
+
+/// The positions of the two talismans on one plate. For the tests.
+priv const PRINT_PLATES: str = "[[manifestation.plates]]\n\"Big Lid\" = [50, 60]\nbase = [100, 60, 90]\n"
+
+test "a print order has the position of each talisman with the name of its STL file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        print_with_plates(PRINT_PLATES, [])?
+        let order = std.json.decode<PrintOrder>(read_text("/s/order.json")?)?
+        assert order.plates.len() == 1
+        assert [(s.name.clone(), s.x, s.y, s.turn) for s in order.plates[0].spots] == [("big-lid.stl", 50.0, 60.0, 0.0), ("base.stl", 100.0, 60.0, 90.0)]
+    }
+}
+
+test "a talisman that is not on the bed of the printer is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        let p = print_page("[manifestation]\n[[manifestation.plates]]\n\"Big Lid\" = [300, 60]\nbase = [100, 60]")?
+        let (t, _) = test_chapter(p.build.rubric)?
+        let out: Option<Vec<Pause>> = try p.add_print(mut Progress { total: 1 }, t, [])
+        assert out is .None && !is_file("/s/order.json")
+    }
+}
+
+test "a print with positions has no warning about the orientation, because the rubric gives it" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } { assert print_with_plates(PRINT_PLATES, test_trapped())?.build.warnings.is_empty() }
+}
+
+test "a setting that the slicer does not know gives a warning with a text in quote marks" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        let p = print_with_plates("settings = { unknown = \"15%\" }", [])?
+        assert p.build.warnings == ["the print file does not have unknown = '15%' from [manifestation.settings] (its value is None); `part-grimoire lore` and the slicer show the correct names"]
+    }
+}
+
+test "a number in the warning about a setting has no quote marks" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } { assert print_with_plates("settings = { unknown = 4 }", [])?.build.warnings[0].starts_with("the print file does not have unknown = 4 from ") }
+}
+
+test "a setting that the slicer knows gives no warning" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } { assert print_with_plates("settings = { wall_loops = 4 }", [])?.build.warnings.is_empty() }
+}
+
+/// True if the 3MF file of the assembled part gets the settings of the print project. For the tests.
+priv fn print_copies_settings(keys: str) -> bool needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error } {
+    let p = print_page("[manifestation]\n$keys")?
+    p.files.push(file("assembly/x.3mf", test_print_file([("a", "1")])?.to_bytes(), ""))
+    let _ = p.add_print(mut Progress { total: 1 }, Talismans.of([]), [])?
+    for f in p.files {
+        if f.path != "assembly/x.3mf" { continue }
+        let m = PrintFile.read(f.bytes[..], "x")?
+        return m.has("a") && m.has(PROJECT_SETTINGS) && print_settings(m)?.text_of("wall_generator") == .Some("arachne")
+    }
+    false
+}
+
+test "the 3MF file of the assembled part gets the settings of the print project if the rubric has settings" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } { assert print_copies_settings("settings = { wall_loops = 4 }")? }
+}
+
+test "the 3MF file of the assembled part stays as it is if the rubric has no settings" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } { assert !print_copies_settings("")? }
+}

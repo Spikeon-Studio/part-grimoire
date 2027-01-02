@@ -1,0 +1,40 @@
+/// A chapter on the disk.
+namespace grimoire_cli
+
+/// A chapter that the command read from the disk.
+pub struct Chapter {
+    /// The rubric.
+    priv file: str
+    priv folder: str
+    priv rubric: grimoire.Rubric
+    priv sources: Vec<grimoire.ChapterFile>
+    /// The namespace of the incantation.
+    priv name: str
+}
+
+priv fn read_chapter(path: str) -> Chapter needs { std.sys.Fs } fails { grimoire.Error } {
+    let file = grimoire.find_rubric(path)?
+    let rubric = grimoire.load_rubric(file)?
+    let folder = grimoire.folder_of(file)
+    let sources = grimoire.read_sources(folder, rubric.folder)?
+    let name = chapter_namespace(sources, rubric.chapter.incantation)?
+    Chapter { file, folder, rubric, sources, name }
+}
+
+/// The chapter `/c` in its folder, or from the path of its rubric.
+priv fn chapter_in_test(path: str) -> Chapter fails { grimoire.Error, std.sys.IoError } {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_small_chapter("/c", "namespace x.y\n")?
+        write_test_file("/c/pages/old.blood", "namespace old\n")?
+        read_chapter(path)?
+    }
+}
+
+test "the program finds a chapter by its folder and by its rubric" {
+    assert chapter_in_test("/c")?.file == "/c/rubric.toml"
+    assert chapter_in_test("/c/rubric.toml")?.folder == "/c"
+}
+
+test "the name of a chapter is the namespace of its incantation" { assert chapter_in_test("/c")?.name == "x.y" }
+
+test "a chapter has its Blood files, but not the files in the folder of its pages" { assert [s.path.clone() for s in chapter_in_test("/c")?.sources] == ["x.blood"] }

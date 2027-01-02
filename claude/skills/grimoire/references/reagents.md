@@ -17,8 +17,8 @@ length = 12
 
 Then use it in the ritual by its name:
 
-```python
-r.reagent("M3x12 screw", at=(-9, 0, 20), axis=(0, 0, 1), rite="latch")
+```text
+r.reagent("M3x12 screw", at: (-9.0, 0.0, 20.0), axis: (0.0, 0.0, 1.0), rite: "latch")?
 ```
 
 The [rubric reference](rubric.md#reagent-kinds) lists each kind with its dimensions. Each kind has its seat at the origin and its axis along +z. The axis points out of the part. A screw has its head above the seat and its shank below. A magnet, an insert, a nut, a washer, and a rod are below the seat.
@@ -38,14 +38,14 @@ The [rubric reference](rubric.md#reagent-kinds) lists each kind with its dimensi
 
 ## Screws, nuts, washers, and inserts
 
-For screws, use `partgrimoire.fasteners`. One call to `install()` gives the holes in the talismans. It also gives the reagents: the screw, the washer, and the nut or the insert. It has metric and imperial sizes. See [Fasteners](fasteners.md).
+For screws, use `grimoire.install`. One call gives the holes in the talismans. It also gives the reagents: the screw, the washer, and the nut or the insert. It has metric and imperial sizes. See [Fasteners](fasteners.md).
 
 ## Other shapes
 
 For a shape that is not a kind, give the solid in the incantation. Build it with its seat at the origin and its axis along +z:
 
-```python
-r.reagent("Bracket", at=(0, 0, 5), axis=(1, 0, 0), solid=bracket())
+```text
+r.reagent("Bracket", at: (0.0, 0.0, 5.0), axis: (1.0, 0.0, 0.0), solid: .Some(bracket()?))?
 ```
 
 ## Prices
@@ -93,7 +93,7 @@ If the chapter makes a [guide](guide.md), or if `[page] numbers` is `true`, each
 
 ## Phantoms
 
-A phantom is an item that shows in the pictures but is not a part of the product. An example is a rail that the part attaches to. Give `phantom=True` to `talisman()` or `reagent()`. A phantom is not in the reagent list.
+A phantom is an item that shows in the pictures but is not a part of the product. An example is a rail that the part attaches to. Give `phantom: true` to `talisman` or `reagent`. A phantom is not in the reagent list.
 
 ![A cable as a phantom shows how to use the part. The cable is not in the reagent list.](https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/docs/assets/figures/phantom.png)
 

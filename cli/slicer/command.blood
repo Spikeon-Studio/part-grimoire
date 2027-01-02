@@ -1,0 +1,162 @@
+/// The command that starts the slicer.
+namespace grimoire_cli
+
+/// The command that runs the slicer with these arguments. `folder` has all the files of the run. A memory limit stops
+/// a slicer that uses too much memory, before the computer has no more memory and the kernel stops other programs.
+priv fn SlicerProgram.words(p: SlicerProgram, args: Vec<str>, folder: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { grimoire.Error } {
+    let limit = slicer_memory()?
+    let out: Vec<str> = []
+    if p.backend == .Docker {
+        let user = "${number_of(["id", "-u"])?}:${number_of(["id", "-g"])?}"
+        out = ["docker", "run", "--rm", "--memory", limit.clone(), "--memory-swap", limit.clone(), "-u", user, "-v", "$folder:/work", "-w", "/work", p.image.clone()]
+        // the container has the folder as /work
+        for a in args { out.push(a.replace(folder, "/work")) }
+        return out
+    }
+    let has_bus = std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") is .Some(d) && (std.sys.Fs.exists("$d/bus") ?? false)
+    if has_bus && has_program("systemd-run") {
+        out = ["systemd-run", "--user", "--scope", "--quiet", "-p", "MemoryMax=${std.text.ascii_upper_str(limit)}", "-p", "MemorySwapMax=0"]
+    }
+    if p.slicer.needs_locale { for w in ["env", "LC_ALL=C.UTF-8"] { out.push(w.clone()) } }
+    if std.sys.Env.var_non_empty("DISPLAY") is .None && has_program("xvfb-run") { for w in ["xvfb-run", "-a"] { out.push(w.clone()) } }
+    if p.backend == .Flatpak {
+        for w in ["flatpak", "run", "--filesystem=$folder", "--command=${p.slicer.flatpak_command}", p.slicer.flatpak.clone()] { out.push(w.clone()) }
+    } else {
+        for w in p.command { out.push(w.clone()) }
+    }
+    for a in args { out.push(a.clone()) }
+    out
+}
+
+priv fn number_of(words: Vec<str>) -> str needs { std.sys.Process } fails { grimoire.Error } { std.text.trim(run_words(words, "", 10)?.out_text()).clone() }
+
+/// Run the slicer in the folder.
+pub fn SlicerProgram.run(p: SlicerProgram, args: Vec<str>, folder: str) -> Ran needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { grimoire.Error } {
+    let r = match try run_words(p.words(args, folder)?, folder, p.timeout) {
+        .Ok(r) => r,
+        .Err(e) => fail grimoire.Error { message: "can not start ${p.slicer.label}: ${e.message}" },
+    }
+    if r.timed_out { fail grimoire.Error { message: "${p.slicer.label} did not stop in ${p.timeout} s" } }
+    r
+}
+
+/// A false slicer in `folder`. It writes its arguments to `args.txt`, and it copies `project` and `sliced`. For the tests.
+priv fn fake_slicer(folder: str, walls: str) -> SlicerProgram needs { std.sys.Fs, std.sys.Process } fails { grimoire.Error, std.sys.IoError } {
+    write_test_profiles("$folder/profiles")?
+    let script = """
+        echo "$$*" >> $folder/args.txt
+        from=project; to=
+        while [ $$# -gt 0 ]; do
+            case "$$1" in --slice) from=sliced;; --export-3mf) to="$$2";; esac
+            shift
+        done
+        [ -f $folder/$$from ] || { echo "bad"; echo "error: no plate"; exit 1; }
+        cp $folder/$$from "$$to"
+        """
+    write_script("$folder/slicer.sh", script)?
+    let f = grimoire.PrintFile.new()
+    let settings = "{\"wall_generator\": \"$walls\", \"different_settings_to_system\": [\"wall_generator\", \"\", \"\"]}"
+    f.put("Metadata/project_settings.config", std.bytes.of_str(settings)[..])?
+    let model = "<config><object id=\"1\"><metadata key=\"name\" value=\"a.stl\"/></object><plate><metadata key=\"plater_id\" value=\"1\"/><model_instance><metadata key=\"object_id\" value=\"1\"/></model_instance></plate></config>"
+    f.put("Metadata/model_settings.config", std.bytes.of_str(model)[..])?
+    let mesh = "<mesh><vertices><vertex x=\"0\" y=\"0\" z=\"0\"/><vertex x=\"10\" y=\"0\" z=\"0\"/><vertex x=\"0\" y=\"10\" z=\"0\"/><vertex x=\"0\" y=\"0\" z=\"10\"/></vertices><triangles><triangle v1=\"0\" v2=\"1\" v3=\"2\"/><triangle v1=\"0\" v2=\"1\" v3=\"3\"/></triangles></mesh>"
+    f.put("3D/3dmodel.model", std.bytes.of_str("<model><resources><object id=\"1\">$mesh</object></resources><build><item objectid=\"1\" transform=\"1 0 0 0 1 0 0 0 1 9 9 9\"/></build></model>")[..])?
+    write_bytes("$folder/project", f.to_bytes())?
+    f.put("Metadata/slice_info.config", std.bytes.of_str("<config><plate><metadata key=\"prediction\" value=\"60\"/><metadata key=\"weight\" value=\"2\"/><object name=\"a.stl\"/></plate></config>")[..])?
+    write_bytes("$folder/sliced", f.to_bytes())?
+    std.sys.Fs.make_dir_all("$folder/w")?
+    SlicerProgram { command: ["$folder/slicer.sh"], profiles: "$folder/profiles", timeout: 20, ..test_program(.Native, "bambu")? }
+}
+
+priv fn fake_order() -> grimoire.PrintOrder {
+    grimoire.PrintOrder { slicer: "bambu", printer: "Printer A", process: "Fine @A", filament: "PLA", color: "#123456", settings: grimoire.Fields.new(), parts: ["a.stl"] }
+}
+
+/// The arguments for the slicer. For the tests.
+priv fn command_args() -> Vec<str> { ["--x", "/w/a.stl;/w/b.stl"] }
+
+test "the Docker command starts with the memory limit" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess } {
+        let docker = test_program(.Docker, "bambu")?.words(command_args(), "/w")?
+        assert docker[..7].to_vec() == ["docker", "run", "--rm", "--memory", "12g", "--memory-swap", "12g"]
+    }
+}
+
+test "the Docker command has the number of the user and the number of the group" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess } {
+        let docker = test_program(.Docker, "bambu")?.words(command_args(), "/w")?
+        assert docker[7] == "-u" && docker[8].contains(":")
+        for i in docker[8].split(":") {
+            let n: Option<u64> = try std.num.parse_u64(i)
+            assert n is .Some(_)
+        }
+    }
+}
+
+test "the Docker command gives the folder to the image as /work" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess } {
+        let docker = test_program(.Docker, "bambu")?.words(command_args(), "/w")?
+        assert docker[9..].to_vec() == ["-v", "/w:/work", "-w", "/work", "img", "--x", "/work/a.stl;/work/b.stl"]
+    }
+}
+
+test "the native command has the words of the slicer and then the arguments" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess } {
+        assert test_program(.Native, "bambu")?.words(command_args(), "/w")? == ["sh", "/x y/s.sh", "--x", "/w/a.stl;/w/b.stl"]
+    }
+}
+
+test "the Flatpak command of Anycubic Slicer Next has a UTF-8 locale and a virtual screen" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        write_programs(folder, ["xvfb-run", "systemd-run"])?
+        std.sys.Env.TestControl.set("XDG_RUNTIME_DIR", folder)
+        let anycubic = test_program(.Flatpak, "anycubic")?
+        assert anycubic.words([], "/w")? == ["env", "LC_ALL=C.UTF-8", "xvfb-run", "-a", "flatpak", "run", "--filesystem=/w", "--command=anycubic-slicer-wrapper", "com.anycubic.AnycubicSlicer"]
+        remove_folder(folder)?
+    }
+}
+
+test "a computer with systemd limits the memory of a native slicer" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        write_programs(folder, ["xvfb-run", "systemd-run"])?
+        std.sys.Env.TestControl.set("XDG_RUNTIME_DIR", folder)
+        write_test_file("$folder/bus", "")?
+        std.sys.Env.TestControl.set("DISPLAY", ":0")
+        assert test_program(.Native, "bambu")?.words([], "/w")? == ["systemd-run", "--user", "--scope", "--quiet", "-p", "MemoryMax=12G", "-p", "MemorySwapMax=0", "sh", "/x y/s.sh"]
+        remove_folder(folder)?
+    }
+}
+
+test "a memory limit that is not correct gives no command" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess } {
+        std.sys.Env.TestControl.set("PARTGRIMOIRE_SLICER_MEMORY", "x")
+        let p = test_program(.Native, "bambu")?
+        assert failure_text(try p.words([], "/w")) == "PARTGRIMOIRE_SLICER_MEMORY='x': use a size such as 8g or 12000m"
+    }
+}
+
+/// A native slicer with this command and a time limit of 1 second. For the tests.
+priv fn command_program(command: Vec<str>) -> SlicerProgram fails { grimoire.Error } { SlicerProgram { command: command.clone(), ..test_program(.Native, "bambu")? } }
+
+test "the slicer runs in the folder with the arguments" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess } {
+        let p = command_program(["sh", "-c", "echo \"$$1\"; pwd", "sh"])?
+        assert p.run(["a b"], "/tmp")?.out_text() == "a b\n/tmp\n"
+    }
+}
+
+test "a slicer that does not stop before its time limit is an error" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess } {
+        let .Err(e) = try command_program(["sleep"])?.run(["5"], "/tmp") else { assert false }
+        assert e.message == "Bambu Studio did not stop in 1 s"
+    }
+}
+
+test "a slicer whose program is not on the computer is an error" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess } {
+        let .Err(e) = try command_program(["/does/not/exist"])?.run([], "/tmp") else { assert false }
+        assert e.message.starts_with("can not start Bambu Studio: ")
+    }
+}

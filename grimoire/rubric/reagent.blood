@@ -1,0 +1,189 @@
+/// The reagents of the rubric: their prices, their dimensions, and their colors.
+namespace grimoire
+
+pub struct Price {
+    /// The price of one pack in dollars.
+    pub price: f64
+    pub pack: i64
+    pub url: str
+    pub notes: str = ""
+}
+
+/// The price of one item.
+pub fn Price.unit(p: Price) -> f64 { p.price / p.pack.to_f64() }
+
+pub struct Reagent {
+    pub name: str
+    pub price: Option<Price>
+    /// A color `#rrggbb`, or no text.
+    pub color: str
+    /// The kind and the dimensions. A reagent that has only a price has none.
+    pub model: Vec<toml.Entry>
+    /// How the guide shows the item.
+    pub words: PartWords = PartWords {}
+}
+
+priv fn read_reagents(raw: Vec<toml.Entry>, file: str) -> Vec<Reagent> fails { Error } {
+    let out: Vec<Reagent> = []
+    for e in table(raw, "reagents", file)? {
+        let at = Place { file: file.clone(), table: "[reagents.\"${e.key}\"]" }
+        out.push(read_reagent(e.key, rows(.Some(e.value.clone()), at)?, at)?)
+    }
+    out
+}
+
+priv fn read_reagent(name: str, row: Vec<toml.Entry>, at: Place) -> Reagent fails { Error } {
+    let price = read_price(row, at)?
+    if find_value(row, "tincture") is .Some(c) { check_value(.Color, c, [], at.key("tincture"))? }
+    let words = read_part_words(row, at)?
+    let others: Vec<str> = ["price", "pack", "url", "notes", "tincture"]
+    for k in part_keys() { others.push(k.name.clone()) }
+    let model = [e.clone() for e in row if !others.contains(e.key)]
+    if !model.is_empty() && find_value(model, "kind") is .None {
+        fail at.error("has dimensions (${std.text.join([e.key.clone() for e in model], ", ")}) but no \"kind\"")
+    }
+    Reagent { name: name.clone(), price, color: std.text.ascii_lower_str(text_or(row, "tincture", "")), model, words }
+}
+
+priv fn read_price(row: Vec<toml.Entry>, at: Place) -> Option<Price> fails { Error } {
+    let pack = find_value(row, "pack") ?? .Int(1)
+    let .Some(price) = find_value(row, "price") else {
+        if find_value(row, "pack") is .Some(_) { fail at.error("has a pack but no \"price\"") }
+        return .None
+    }
+    check_value(.Whole, pack, [], at.key("pack"))?
+    let count = if pack is .Int(v) { v } else { 1 }
+    if count < 1 { fail at.error("pack must be 1 or more") }
+    check_value(.Number, price, [], at.key("price"))?
+    .Some(Price { price: number(price), pack: count, url: plain(find_value(row, "url") ?? .Str("")), notes: plain(find_value(row, "notes") ?? .Str("")) })
+}
+
+test "the price of one item is the price of the pack divided by the number of its items" {
+    assert Price { price: 6.99, pack: 100, url: "" }.unit() == 0.0699
+}
+
+/// The price of the reagent `a` with these keys.
+priv fn reagent_price(text: str) -> Option<Price> fails { Error, toml.Error } {
+    read_price(entries_of(text)?, Place { file: "r.toml", table: "[reagents.\"a\"]" })?
+}
+
+test "a price without a pack is the price of one item" {
+    let .Some(p) = reagent_price("price = 2")? else { assert false }
+    assert p.price == 2.0 && p.pack == 1
+}
+
+test "a price without a link has an empty link" {
+    let .Some(p) = reagent_price("price = 2")? else { assert false }
+    assert p.url == ""
+}
+
+test "a price without notes has empty notes" {
+    let .Some(p) = reagent_price("price = 2")? else { assert false }
+    assert p.notes == ""
+}
+
+test "a price can be a decimal number" {
+    let .Some(q) = reagent_price("price = 2.5\npack = 50\nurl = 'u'")? else { assert false }
+    assert q.price == 2.5
+}
+
+test "a price has the number of items in its pack" {
+    let .Some(q) = reagent_price("price = 2.5\npack = 50\nurl = 'u'")? else { assert false }
+    assert q.pack == 50
+}
+
+test "a price has its link" {
+    let .Some(q) = reagent_price("price = 2.5\npack = 50\nurl = 'u'")? else { assert false }
+    assert q.url == "u"
+}
+
+test "a price has its notes" {
+    let .Some(q) = reagent_price("price = 2.5\nnotes = 'n'")? else { assert false }
+    assert q.notes == "n"
+}
+
+test "a reagent without the key `price` has no price" { assert reagent_price("kind = 'screw'")? is .None }
+
+/// The error for the reagent `a` with these keys.
+priv fn reagent_error(text: str) -> str fails { toml.Error } {
+    error_message(try read_reagent("a", entries_of(text)?, Place { file: "r.toml", table: "[reagents.\"a\"]" }))
+}
+
+test "a reagent with a pack and no price is an error" { assert reagent_error("pack = 2")? == "r.toml: [reagents.\"a\"] has a pack but no \"price\"" }
+
+test "a reagent with 0 items in its pack is an error" {
+    assert reagent_error("price = 1\npack = 0")? == "r.toml: [reagents.\"a\"] pack must be 1 or more"
+}
+
+test "a reagent with a decimal number of items in its pack is an error" {
+    assert reagent_error("price = 1\npack = 1.5")? == "r.toml: [reagents.\"a\"] pack must be a whole number, not 1.5"
+}
+
+test "a reagent with a text for its price is an error" {
+    assert reagent_error("price = 'a'")? == "r.toml: [reagents.\"a\"] price must be a number, not 'a'"
+}
+
+test "a reagent with dimensions and no kind is an error" {
+    assert reagent_error("d = 3\nlength = 4")? == "r.toml: [reagents.\"a\"] has dimensions (d, length) but no \"kind\""
+}
+
+test "a reagent with the name of a color is an error" {
+    assert reagent_error("tincture = 'red'")? == "r.toml: [reagents.\"a\"] tincture must be a colour \"#rrggbb\", not 'red'"
+}
+
+/// The reagent `a` with these keys.
+priv fn reagent_of(text: str) -> Reagent fails { Error, toml.Error } {
+    read_reagent("a", entries_of(text)?, Place { file: "r.toml", table: "[reagents.\"a\"]" })?
+}
+
+/// A reagent with a model, a price, and a color.
+priv fn reagent_full() -> Reagent fails { Error, toml.Error } {
+    reagent_of("kind = 'screw'\nd = 3\nprice = 1\npack = 2\nurl = 'u'\nnotes = 'n'\ntincture = '#AABBCC'")?
+}
+
+test "a reagent keeps its name" {
+    let r = reagent_full()?
+    assert r.name == "a"
+}
+
+test "the color of a reagent has small letters" {
+    let r = reagent_full()?
+    assert r.color == "#aabbcc"
+}
+
+test "a reagent with a model can have a price" {
+    let r = reagent_full()?
+    assert r.price is .Some(_)
+}
+
+test "the model of a reagent has only its kind and its dimensions" {
+    let r = reagent_full()?
+    assert [e.key.clone() for e in r.model] == ["kind", "d"]
+}
+
+test "a reagent with only a price has no model" {
+    let only_price = reagent_of("price = 1")?
+    assert only_price.model.is_empty()
+}
+
+test "a reagent without a tincture has no color" {
+    let only_price = reagent_of("price = 1")?
+    assert only_price.color == ""
+}
+
+test "a reagent with only words for the guide has no model" { assert reagent_of("label = 'A'\nsame_as = 'b'\nfastener = true\nrow = 'top'")?.model.is_empty() }
+
+test "a reagent has its words for the guide" { assert reagent_of("label = 'A'")?.words.label == "A" }
+
+test "a reagent with a wrong word for the guide is an error" {
+    assert reagent_error("row = 'left'")? == "r.toml: [reagents.\"a\"] row must be one of 'top', 'bottom', not 'left'"
+}
+
+test "the reagents of the rubric keep their order" {
+    let list = read_reagents(entries_of("[reagents.b]\nprice = 1\n[reagents.\"M3 a\"]\nkind = 'screw'")?, "r.toml")?
+    assert [r.name.clone() for r in list] == ["b", "M3 a"]
+}
+
+test "a reagent that is not a table is an error" {
+    assert error_message(try read_reagents(entries_of("[reagents]\na = 3")?, "r.toml")) == "r.toml: [reagents.\"a\"] must be a table"
+}

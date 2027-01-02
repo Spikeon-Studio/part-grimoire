@@ -1,0 +1,91 @@
+/// The seat of an item in the edge of a part, and the solid material around it.
+namespace grimoire
+
+/// The point `out` mm out of the shape, and `side` mm along the edge.
+priv fn beside_edge(e: EdgePoint, out: f64, side: f64) -> (f64, f64) {
+    (e.at.0 + e.normal.0 * out - e.normal.1 * side, e.at.1 + e.normal.1 * out + e.normal.0 * side)
+}
+
+pub struct EdgeBlock {
+    pub width: f64
+    /// How far the block goes into the part.
+    pub depth: f64
+    pub out: f64 = 1.0
+}
+
+/// The seat and the axis of an item that goes into the edge at the height `z`. The axis points out of the part.
+pub fn EdgePoint.frame(e: EdgePoint, z: f64) -> ((f64, f64, f64), (f64, f64, f64)) { ((e.at.0, e.at.1, z), (e.normal.0, e.normal.1, 0.0)) }
+
+/// A rectangle at the edge point. Add it to the `keep` of a shell, so that there is solid material behind a screw.
+pub fn EdgePoint.block(e: EdgePoint, size: EdgeBlock) -> badbloodcad.Shape needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let half = size.width / 2.0
+    badbloodcad.polygon([beside_edge(e, size.out, -half), beside_edge(e, size.out, half), beside_edge(e, -size.depth, half), beside_edge(e, -size.depth, -half)])?
+}
+
+/// The box around a block at the lower side of the plate of the edge tests. For the tests.
+priv fn edge_block_test(size: EdgeBlock) -> badbloodcad.Bounds needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    edge_point(edge_test_plate()?, (0.0, -50.0))?.block(size)?.bounds()?
+}
+
+test "the area of an edge block is its width times its depth and its part out of the shape" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = edge_point(edge_test_plate()?, (0.0, -50.0))?.block(width: 10.0, depth: 6.0)?
+        assert is_near(b.area()?, 70.0)
+    }
+}
+
+test "an edge block goes 1 mm out of the shape if the caller gives no distance" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(edge_block_test(EdgeBlock { width: 10.0, depth: 6.0 })?.y0, -36.0)
+    }
+}
+
+test "an edge block goes into the shape to the depth that the caller gives" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(edge_block_test(EdgeBlock { width: 10.0, depth: 6.0 })?.y1, -29.0)
+    }
+}
+
+test "an edge block has the width that the caller gives" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = edge_block_test(EdgeBlock { width: 10.0, depth: 6.0 })?
+        assert is_near(b.x0, -5.0) && is_near(b.x1, 5.0)
+    }
+}
+
+test "an edge block goes out of the shape to the distance that the caller gives" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(edge_block_test(EdgeBlock { width: 10.0, depth: 6.0, out: 3.0 })?.y0, -38.0)
+    }
+}
+
+test "an edge block at the left side goes into the shape along x" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = EdgePoint { at: (0.0, 12.0), normal: (-1.0, 0.0) }.block(width: 4.0, depth: 6.0)?.bounds()?
+        assert is_near(b.x0, -1.0) && is_near(b.x1, 6.0) && is_near(b.y0, 10.0)
+    }
+}
+
+test "the usual part of an edge block out of the shape is 1 mm" { assert EdgeBlock { width: 1.0, depth: 1.0 }.out == 1.0 }
+
+/// A point on the left side of a shape. For the tests.
+priv fn edge_test_point() -> EdgePoint { EdgePoint { at: (0.0, 12.0), normal: (-1.0, 0.0) } }
+
+test "the seat of an item in the edge is at the height that the caller gives" {
+    let e = edge_test_point()
+    assert e.frame(5.0).0 == (0.0, 12.0, 5.0)
+}
+
+test "the axis of an item in the edge is horizontal and points out of the shape" {
+    let e = edge_test_point()
+    assert e.frame(5.0).1 == (-1.0, 0.0, 0.0)
+}
+
+test "a point beside the left side of a shape is out of the shape and along the edge" {
+    let e = edge_test_point()
+    assert beside_edge(e, 2.0, 3.0) == (-2.0, 9.0)
+}
+
+test "a point beside the upper side of a shape is out of the shape and along the edge" {
+    assert beside_edge(EdgePoint { at: (7.0, 30.0), normal: (0.0, 1.0) }, 2.0, 3.0) == (4.0, 32.0)
+}

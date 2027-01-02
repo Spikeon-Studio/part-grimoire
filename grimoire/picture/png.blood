@@ -1,0 +1,59 @@
+/// Write and read a picture with the package `image`.
+namespace grimoire
+
+/// The largest picture that the program reads, in pixels.
+priv const MOST_READ: u64 = 100_000_000
+
+/// The bytes of a PNG file. If no pixel is transparent, the file has no alpha values.
+priv fn png_bytes(p: Picture) -> Vec<u8> fails { Error } {
+    try { image.png_encode(image_of(p))? } catch { e => fail Error { message: "can not write a picture with ${p.width} × ${p.height} pixels: $e" } }
+}
+
+/// Read a picture file. `name` is the name of the file in an error message.
+priv fn read_picture(bytes: [u8], name: str) -> Picture fails { Error } {
+    try { picture_of(image.decode(bytes, image.Caps { max_pixels: MOST_READ })?) } catch { e => fail Error { message: "$name is not a picture that the program can read: $e" } }
+}
+
+priv fn image_of(p: Picture) -> image.Image { image.Image { w: p.width.to_u32(), h: p.height.to_u32(), pixels: p.pixels.clone() } }
+
+priv fn picture_of(move p: image.Image) -> Picture { Picture { width: p.w.to_u64(), height: p.h.to_u64(), pixels: p.pixels } }
+
+/// A picture of 5 x 6 pixels with different values. For the tests.
+priv fn png_test_picture() -> Picture { Picture { width: 5, height: 6, pixels: [((i * i * 7 + i / 5) % 256).to_u8() for i in 0..4u64 * 5 * 6] } }
+
+test "a PNG file starts with the 8 bytes of the format" { assert png_bytes(png_test_picture())?[0..8] == [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] }
+
+test "a PNG file keeps the size of the picture" {
+    let same = read_picture(png_bytes(png_test_picture())?[..], "a")?
+    assert same.width == 5 && same.height == 6
+}
+
+test "a PNG file keeps the pixels of the picture" { assert read_picture(png_bytes(png_test_picture())?[..], "a")?.pixels == png_test_picture().pixels }
+
+test "the PNG file of a picture with transparent pixels has alpha values" {
+    // the byte 25 is the kind: 6 has the alpha values, and 2 has only the colors
+    assert png_bytes(png_test_picture())?[25] == 6
+}
+
+test "the PNG file of a picture without transparent pixels has only colors" { assert png_bytes(Picture { width: 1, height: 1, pixels: [7, 8, 9, 255] })?[25] == 2 }
+
+/// The bytes of a PNG file with one pixel. For the tests.
+priv fn png_one_pixel() -> Vec<u8> fails { Error } { png_bytes(Picture { width: 1, height: 1, pixels: [7, 8, 9, 255] })? }
+
+/// True if these bytes give the error for a file that is not a picture. For the tests.
+priv fn png_is_refused(bytes: [u8]) -> bool {
+    let .Err(e) = try read_picture(bytes, "x") else { return false }
+    e.message.starts_with("x is not a picture that the program can read: ")
+}
+
+test "a text is not a picture" { assert png_is_refused(b"a text that is not a picture, but is long") }
+
+test "an empty file is not a picture" { assert png_is_refused([]) }
+
+test "a PNG file without its end is not a picture" { assert png_is_refused(png_one_pixel()?.slice(0, 40)[..]) }
+
+test "a PNG file with a damaged byte is not a picture" {
+    let damaged = png_one_pixel()?
+    damaged[43] = damaged[43] ^ 0xff
+    assert png_is_refused(damaged[..])
+}

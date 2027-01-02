@@ -1,0 +1,120 @@
+/// The first line of an item in the bill of materials, and its position.
+namespace grimoire
+
+priv fn comes_before(a: BomLine, b: BomLine) -> bool {
+    if a.is_printed != b.is_printed { a.is_printed } else { a.name < b.name }
+}
+
+/// A line with no items. A printed part with no price costs its filament.
+priv fn new_line(item: BoundItem, rubric: Rubric) -> BomLine needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let line = BomLine {
+        name: item.name.clone(), is_printed: item.is_printed, qty: 0, used_in: [], unit_price: .None, pack: 1, url: "", grams: .None,
+    }
+    if item.is_printed {
+        let grams = item.solid.volume()? / 1000.0 * rubric.materia.density
+        line.grams = .Some(grams)
+        line.unit_price = .Some(grams / 1000.0 * rubric.materia.price_per_kg)
+    }
+    if rubric.reagent(item.name) is .Some(r) && r.price is .Some(p) {
+        line.unit_price = .Some(p.unit())
+        line.pack = p.pack
+        line.url = p.url.clone()
+    }
+    line
+}
+
+/// A printed block of 1 cm³ with the name `a`. For the tests.
+priv fn bom_test_item() -> BoundItem needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    BoundItem { name: "a", is_printed: true, solid: badbloodcad.cube(10.0, 10.0, 10.0)?, color: "", rite: "", is_phantom: false }
+}
+
+/// The new line for the block. For the tests.
+priv fn bom_test_line(tables: str) -> BomLine needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } { new_line(bom_test_item()?, test_rubric(tables)?)? }
+
+test "a printed part of 1 cm³ costs 0.0248 with the usual filament" {
+    provide { badbloodcad.Kernel.Exact } {
+        let plain_line = bom_test_line("")?
+        assert std.f64.abs((plain_line.unit_price ?? 0.0) - 0.0248) < 1e-12
+    }
+}
+
+test "a new line for an item that is not printed has no mass" {
+    provide { badbloodcad.Kernel.Exact } {
+        let line = new_line(BoundItem { is_printed: false, ..bom_test_item()? }, test_rubric("")?)?
+        assert line.grams is .None
+    }
+}
+
+test "a new line for an item that is not printed has no price if the rubric has none" {
+    provide { badbloodcad.Kernel.Exact } {
+        let line = new_line(BoundItem { is_printed: false, ..bom_test_item()? }, test_rubric("")?)?
+        assert line.unit_price is .None
+    }
+}
+
+test "a new line of the bill of materials has no items" {
+    provide { badbloodcad.Kernel.Exact } {
+        let plain_line = bom_test_line("")?
+        assert plain_line.qty == 0
+    }
+}
+
+test "a new line of the bill of materials has no rites" {
+    provide { badbloodcad.Kernel.Exact } {
+        let plain_line = bom_test_line("")?
+        assert plain_line.used_in.is_empty()
+    }
+}
+
+test "the price of the rubric for a pack replaces the cost of the filament" {
+    provide { badbloodcad.Kernel.Exact } {
+        let priced = bom_test_line("[reagents.a]\nprice = 3\npack = 2")?
+        assert priced.unit_price == .Some(1.5)
+    }
+}
+
+test "a printed part can have a pack in the rubric" {
+    provide { badbloodcad.Kernel.Exact } {
+        let priced = bom_test_line("[reagents.a]\nprice = 3\npack = 2")?
+        assert priced.pack == 2
+    }
+}
+
+test "a printed part with a price in the rubric keeps its mass" {
+    provide { badbloodcad.Kernel.Exact } {
+        let priced = bom_test_line("[reagents.a]\nprice = 3\npack = 2")?
+        assert std.f64.abs((priced.grams ?? 0.0) - 1.24) < 1e-12
+    }
+}
+
+test "a printed part is before a screw with an earlier name" {
+    let (a, b) = (test_line("a", false, 1, .None), test_line("b", true, 1, .None))
+    assert comes_before(b, a)
+}
+
+test "a screw is not before a printed part with a later name" {
+    let (a, b) = (test_line("a", false, 1, .None), test_line("b", true, 1, .None))
+    assert !comes_before(a, b)
+}
+
+test "two screws are in the order of their names" {
+    let a = test_line("a", false, 1, .None)
+    assert comes_before(a, test_line("b", false, 1, .None))
+}
+
+test "a line of the bill of materials is not before itself" {
+    let a = test_line("a", false, 1, .None)
+    assert !comes_before(a, a)
+}
+
+test "a new line of the bill of materials has a pack of 1 if the rubric has no price" {
+    provide { badbloodcad.Kernel.Exact } { assert bom_test_line("")?.pack == 1 }
+}
+
+test "a new line of the bill of materials has the link of the rubric" {
+    provide { badbloodcad.Kernel.Exact } { assert bom_test_line("[reagents.a]\nprice = 3\nurl = 'https://x.test/a'")?.url == "https://x.test/a" }
+}
+
+test "a new line of the bill of materials has no link if the rubric has none" {
+    provide { badbloodcad.Kernel.Exact } { assert bom_test_line("")?.url == "" }
+}

@@ -3,7 +3,7 @@ name = "demo"
 title = "Demo"
 version = "1.0"
 description = "Describe the part here."
-incantation = "demo.py"
+incantation = "demo.blood"
 
 [tinctures]
 default = "#8f9296"

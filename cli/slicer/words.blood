@@ -1,0 +1,75 @@
+/// The words of a command in the settings file.
+namespace grimoire_cli
+
+/// Divide a command into its words, as a shell does. The path of a file that exists is one word, also if it has spaces.
+priv fn split_command(command: str) -> Vec<str> needs { std.sys.Fs } fails { grimoire.Error } {
+    if grimoire.is_file(command) { [command.clone()] } else { shell_words(command)? }
+}
+
+/// The characters `'` and `"` make one word of a text with spaces, and `\` keeps the next character.
+priv fn shell_words(text: str) -> Vec<str> fails { grimoire.Error } {
+    let out: Vec<str> = []
+    let word: Vec<u8> = []
+    let (is_open, quote, is_escaped) = (false, 0u8, false)
+    for c in std.bytes.of_str(text) {
+        if is_escaped {
+            if quote == '"' && c != '"' && c != '\\' { word.push('\\') }
+            word.push(c)
+            is_escaped = false
+        } else if c == '\\' && quote != '\'' {
+            is_escaped = true
+            is_open = true
+        } else if quote != 0 {
+            if c == quote { quote = 0 } else { word.push(c) }
+        } else if c == '\'' || c == '"' {
+            quote = c
+            is_open = true
+        } else if c == ' ' || c == '\t' || c == '\n' {
+            if is_open { out.push(std.text.from_utf8_lossy(word[..])) }
+            word = []
+            is_open = false
+        } else {
+            word.push(c)
+            is_open = true
+        }
+    }
+    if quote != 0 || is_escaped { fail grimoire.Error { message: "the command has a quote mark or a backslash with no end: $text" } }
+    if is_open { out.push(std.text.from_utf8_lossy(word[..])) }
+    out
+}
+
+test "an empty command has no words" { assert shell_words("")? == [] }
+
+test "a command can have one word" { assert shell_words("a")? == ["a"] }
+
+test "spaces and tabs divide a command, and they are not in its words" { assert shell_words("  a  bc\t")? == ["a", "bc"] }
+
+test "the quote marks of a command keep the spaces in a word" { assert shell_words("sh '/a b/c' \"d e\"f")? == ["sh", "/a b/c", "d ef"] }
+
+test "a backslash keeps a space in a word, and two quote marks make an empty word" { assert shell_words("a\\ b ''")? == ["a b", ""] }
+
+test "a backslash between quote marks stays, but not before a double quote mark" { assert shell_words("\"a\\\"b\\c\" 'x\\y'")? == ["a\"b\\c", "x\\y"] }
+
+test "a word of a command can have a letter with an accent" { assert shell_words("é")? == ["é"] }
+
+test "a command with an open single quote mark is an error" { assert failure_text(try shell_words("'a")) == "the command has a quote mark or a backslash with no end: 'a" }
+
+test "a command with an open double quote mark is an error" { assert failure_text(try shell_words("\"a")) == "the command has a quote mark or a backslash with no end: \"a" }
+
+test "a command with a backslash at its end is an error" { assert failure_text(try shell_words("a\\")) == "the command has a quote mark or a backslash with no end: a\\" }
+
+test "the error of an incorrect command shows the command" {
+    let .Err(e) = try shell_words("b 'a") else { assert false }
+    assert e.message == "the command has a quote mark or a backslash with no end: b 'a"
+}
+
+test "a path with a space is two words if there is no file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } { assert split_command("/a b/c")? == ["/a", "b/c"] }
+}
+
+test "the path of a file is one word, also if it has a space" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_test_file("/a b/c", "")?
+        assert split_command("/a b/c")? == ["/a b/c"]
+    }
+}

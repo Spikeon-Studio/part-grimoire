@@ -1,0 +1,86 @@
+/// The two printed parts of the box.
+namespace sensor_box
+
+priv const LENGTH: f64 = 70.0
+priv const WIDTH: f64 = 50.0
+priv const HEIGHT: f64 = 22.0
+priv const WALL: f64 = 2.4
+/// The thickness of the lid.
+priv const LID: f64 = 3.0
+
+/// The screws of the lid.
+priv const CORNERS: [(f64, f64); 4] = [(-30.0, -20.0), (-30.0, 20.0), (30.0, -20.0), (30.0, 20.0)]
+
+/// A block with its center at a point.
+priv fn block(size: (f64, f64, f64), at: (f64, f64, f64)) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    badbloodcad.cube(size.0, size.1, size.2, center: true)?.translate(x: at.0, y: at.1, z: at.2)?
+}
+
+priv fn base() -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let body = block((LENGTH, WIDTH, HEIGHT), (0.0, 0.0, HEIGHT / 2.0))?
+    body = body.cut(block((LENGTH - 2.0 * WALL, WIDTH - 2.0 * WALL, HEIGHT), (0.0, 0.0, HEIGHT / 2.0 + WALL))?)?
+    for (x, y) in CORNERS {
+        body = body.add(block((8.0, 8.0, HEIGHT), (x, y, HEIGHT / 2.0))?)?
+        body = body.cut(badbloodcad.cylinder(h: 12.0, d: 2.6)?.translate(x: x, y: y, z: HEIGHT - 11.0)?)?
+    }
+    for (x, y) in POSTS {
+        body = body.add(badbloodcad.cylinder(h: BOARD_Z, d: 6.0)?.translate(x: x, y: y)?)?
+        body = body.cut(badbloodcad.cylinder(h: BOARD_Z, d: 1.6)?.translate(x: x, y: y, z: 1.0)?)?
+    }
+    // the opening for the cable
+    body.cut(block((10.0, 6.0, 7.0), (LENGTH / 2.0, 0.0, BOARD_Z + 5.0))?)?
+}
+
+priv fn lid() -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let plate = block((LENGTH, WIDTH, LID), (0.0, 0.0, HEIGHT + LID / 2.0))?
+    for (x, y) in CORNERS { plate = plate.cut(badbloodcad.cylinder(h: LID + 2.0, d: 3.4)?.translate(x: x, y: y, z: HEIGHT - 1.0)?)? }
+    // the openings for the air
+    for k in -3..4i64 { plate = plate.cut(block((3.0, 20.0, LID + 2.0), (6.0 * k.to_f64(), 0.0, HEIGHT + LID / 2.0))?)? }
+    plate
+}
+
+test "the center of a block is at its point" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = block((2.0, 4.0, 6.0), (10.0, 20.0, 30.0))?.bounds()?
+        assert std.f64.abs(b.x0 - 9.0) < 1e-6 && std.f64.abs(b.y0 - 18.0) < 1e-6 && std.f64.abs(b.z0 - 27.0) < 1e-6
+    }
+}
+
+test "the base has the size of the box without the lid" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = base()?.bounds()?
+        assert std.f64.abs(b.x1 - b.x0 - 70.0) < 1e-6 && std.f64.abs(b.y1 - b.y0 - 50.0) < 1e-6 && std.f64.abs(b.z1 - 22.0) < 1e-6
+    }
+}
+
+test "the base has a hole for each screw of the lid" {
+    provide { badbloodcad.Kernel.Exact } {
+        for (x, y) in CORNERS { assert base()?.common(badbloodcad.cylinder(h: 10.0, d: 2.5)?.translate(x: x, y: y, z: 11.5)?)?.is_empty()? }
+    }
+}
+
+test "the base has a hole in each post for a screw of the board" {
+    provide { badbloodcad.Kernel.Exact } {
+        for (x, y) in POSTS { assert base()?.common(badbloodcad.cylinder(h: 5.0, d: 1.5)?.translate(x: x, y: y, z: 1.2)?)?.is_empty()? }
+    }
+}
+
+test "the base has an opening for the cable" {
+    provide { badbloodcad.Kernel.Exact } { assert base()?.common(block((6.0, 5.0, 6.0), (LENGTH / 2.0, 0.0, BOARD_Z + 5.0))?)?.is_empty()? }
+}
+
+test "the lid is on the top of the base" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = lid()?.bounds()?
+        assert std.f64.abs(b.z0 - HEIGHT) < 1e-6 && std.f64.abs(b.z1 - 25.0) < 1e-6
+    }
+}
+
+test "the lid has four holes and seven openings for the air" {
+    provide { badbloodcad.Kernel.Exact } {
+        let holes = 4.0 * std.f64.PI * 1.7 * 1.7 + 7.0 * 60.0
+        assert std.f64.abs(lid()?.volume()? - LID * (LENGTH * WIDTH - holes)) < 1e-3
+    }
+}
+
+test "the base and the lid do not use the same space" { provide { badbloodcad.Kernel.Exact } { assert base()?.common(lid()?)?.volume()? < 1e-6 } }

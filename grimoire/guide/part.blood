@@ -1,0 +1,131 @@
+/// The parts list of the guide: one line for each number of the bill of materials.
+namespace grimoire
+
+/// An item, or some items that are the same.
+pub struct GuidePart {
+    pub number: str
+    pub names: Vec<str> = []
+    pub qty: i64 = 0
+    pub label: str = ""
+    pub fill: str = PAPER_COLOR
+    pub is_printed: bool = false
+    pub row: Option<NumberRow> = .None
+}
+
+/// A fastener has a letter, and a different part has a number.
+pub fn GuidePart.is_fastener(p: GuidePart) -> bool { !(p.number.len() > 0 && all_bytes(p.number, { b => std.text.is_ascii_digit(b) })) }
+
+/// The number of the part for the exploded view.
+pub fn GuidePart.badge(p: GuidePart) -> Badge { Badge { number: p.number.clone(), names: p.names.clone(), fill: p.fill.clone(), row: p.row } }
+
+/// The number of the part in the text.
+pub fn GuidePart.mark(p: GuidePart) -> str fails { badbloodcad.Error } {
+    let number = escaped_html(p.number)
+    if p.is_printed || p.fill == PAPER_COLOR { return "<span class=\"badge${if p.is_printed { " printed" } else { "" }}\">$number</span>" }
+    "<span class=\"badge\" style=\"background:${p.fill};border-color:${p.fill};color:${text_color(p.fill)?}\">$number</span>"
+}
+
+/// The parts: first the numbers, then the letters.
+priv fn guide_parts(bom: Bom, bound: Bound, rubric: Rubric) -> Vec<GuidePart> {
+    let out: Vec<GuidePart> = []
+    for line in bom.lines {
+        let k: u64 = 0
+        while k < out.len() && out[k].number != line.number { k += 1 }
+        if k == out.len() { out.push(GuidePart { number: line.number.clone() }) }
+        let words = rubric.words(line.name)
+        out[k].names.push(line.name.clone())
+        out[k].qty += line.qty
+        if !words.label.is_empty() { out[k].label = words.label.clone() }
+        if words.row is .Some(row) { out[k].row = .Some(row) }
+        if line.is_printed {
+            out[k].is_printed = true
+            out[k].fill = INK_COLOR.clone()
+        } else if out[k].is_fastener() {
+            for i in bound.items {
+                if i.name != line.name { continue }
+                if !i.color.is_empty() { out[k].fill = i.color.clone() }
+                break
+            }
+        }
+    }
+    for k in 0..out.len() { if out[k].label.is_empty() { out[k].label = out[k].names[0].clone() } }
+    out.sort_by({ a, b => compare_parts(a, b) })
+    out
+}
+
+/// The sequence is 1, 2, … 10, 11, … A, B, … AA.
+priv fn compare_parts(a: GuidePart, b: GuidePart) -> std.Ordering {
+    if a.is_fastener() != b.is_fastener() { return if b.is_fastener() { .Less } else { .Greater } }
+    if a.number.len() != b.number.len() { return if a.number.len() < b.number.len() { .Less } else { .Greater } }
+    std.text.cmp(a.number, b.number)
+}
+
+/// The numbers of the parts for the exploded view.
+priv fn guide_badges(bom: Bom, bound: Bound, rubric: Rubric) -> Vec<Badge> { [p.badge() for p in guide_parts(bom, bound, rubric)] }
+
+/// The parts of the guide of `guide_of`. For the tests.
+priv fn parts_of_guide(tables: str) -> Vec<GuidePart> needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } { guide_of(tables)?.parts.clone() }
+
+test "the parts list has the numbers first and then the letters" {
+    provide { badbloodcad.Kernel.Exact } { assert [p.number.clone() for p in parts_of_guide("")?] == ["1", "2", "3", "A"] }
+}
+
+test "the parts list has the quantity of each part" { provide { badbloodcad.Kernel.Exact } { assert [p.qty for p in parts_of_guide("")?] == [1, 1, 1, 2] } }
+
+test "a part has the label of the rubric" {
+    provide { badbloodcad.Kernel.Exact } { assert parts_of_guide("[reagents.shell]\nlabel = \"The shell\"")?[0].label == "The shell" }
+}
+
+test "a part without a label has its name" { provide { badbloodcad.Kernel.Exact } { assert parts_of_guide("")?[1].label == "Big Lid" } }
+
+test "two items that are the same have one line" {
+    provide { badbloodcad.Kernel.Exact } {
+        let parts = parts_of_guide("[reagents.\"Big Lid\"]\nsame_as = \"shell\"")?
+        assert parts[0].names.contains("shell") && parts[0].names.contains("Big Lid") && parts[0].qty == 2 && parts.len() == 3
+    }
+}
+
+test "a printed part has the dark color of the text" {
+    provide { badbloodcad.Kernel.Exact } {
+        let p = parts_of_guide("")?[0].clone()
+        assert p.is_printed && p.fill == INK_COLOR
+    }
+}
+
+test "a fastener has the color of its item" { provide { badbloodcad.Kernel.Exact } { assert parts_of_guide("")?[3].fill == "#e8590c" } }
+
+test "a part that is not a fastener and not printed is white" { provide { badbloodcad.Kernel.Exact } { assert parts_of_guide("")?[2].fill == PAPER_COLOR } }
+
+test "the rubric can select the row of a number" {
+    provide { badbloodcad.Kernel.Exact } { assert guide_of("[reagents.pin]\nrow = \"bottom\"")?.parts[2].badge().row == .Some(.Bottom) }
+}
+
+test "the number of a part in the picture has the names of its items" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = parts_of_guide("")?[3].badge()
+        assert b.number == "A" && b.names == ["M2 screw"] && b.fill == "#e8590c" && b.row is .None
+    }
+}
+
+test "the exploded view gets one number for each part" {
+    provide { badbloodcad.Kernel.Exact } {
+        let g = guide_of("")?
+        assert [b.number.clone() for b in guide_badges(g.bom, g.bound, g.build.rubric)] == ["1", "2", "3", "A"]
+    }
+}
+
+test "the mark of a printed part has a class for its color" { assert GuidePart { number: "1", is_printed: true, fill: INK_COLOR.clone() }.mark()? == "<span class=\"badge printed\">1</span>" }
+
+test "the mark of a white part has no style" { assert GuidePart { number: "1" }.mark()? == "<span class=\"badge\">1</span>" }
+
+test "the mark of a fastener has its color and a text that is easy to read" {
+    assert GuidePart { number: "A", fill: "#e8590c" }.mark()? == "<span class=\"badge\" style=\"background:#e8590c;border-color:#e8590c;color:#ffffff\">A</span>"
+}
+
+test "the parts with the numbers 2 and 10 have the correct sequence" {
+    assert compare_parts(GuidePart { number: "2" }, GuidePart { number: "10" }) == .Less && compare_parts(GuidePart { number: "10" }, GuidePart { number: "2" }) == .Greater
+}
+
+test "the letters Z and AA have the correct sequence" { assert compare_parts(GuidePart { number: "Z" }, GuidePart { number: "AA" }) == .Less }
+
+test "a letter comes after a number with two digits" { assert compare_parts(GuidePart { number: "A" }, GuidePart { number: "10" }) == .Greater }

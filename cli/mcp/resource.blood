@@ -1,0 +1,57 @@
+/// The HTML page of the viewer as a resource of the MCP server.
+namespace grimoire_cli
+
+/// The answer to `resources/list`. The type `mcp.Resource` has no `_meta`, so this is the JSON text.
+priv fn resource_list() -> str { "{\"resources\":[{\"_meta\":$VIEWER_META,\"description\":\"The pictures, the 3D form, and the reagents of a part-grimoire page.\",\"mimeType\":\"$VIEWER_TYPE\",\"name\":\"page viewer\",\"title\":\"part-grimoire page\",\"uri\":\"$VIEWER_URI\"}]}" }
+
+priv const VIEWER_META: str = "{\"ui\":{\"csp\":{},\"prefersBorder\":true}}"
+
+priv const VIEWER_TYPE: str = "text/html;profile=mcp-app"
+
+/// The file with the HTML page of the viewer.
+priv fn viewer_file() -> str needs { std.sys.Env } { "${std.sys.Env.var("GRIMOIRE_HOME") ?? ""}/viewer.html" }
+
+/// The HTML page of the viewer as a resource.
+priv fn read_viewer() -> mcp.Resource.Contents needs { std.sys.Env, std.sys.Fs } fails { grimoire.Error, mcp.Error } {
+    .Text { uri: VIEWER_URI.clone(), mime_type: .Some(VIEWER_TYPE.clone()), text: grimoire.read_text(viewer_file())?, meta: .Some(mcp.JsonObject.parse(VIEWER_META)?) }
+}
+
+/// The HTML page of the viewer with this text. For the tests.
+priv fn resource_in_test(html: str) -> mcp.Resource.Contents fails { grimoire.Error, mcp.Error, std.sys.IoError } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("GRIMOIRE_HOME", "/g")
+        write_test_file("/g/viewer.html", html)?
+        read_viewer()?
+    }
+}
+
+/// The JSON text of a member of the only resource in the list.
+priv fn resource_member(key: str) -> str fails { std.json.Bad, NotFound } { std.json.Value.parse(resource_list())?.get("resources")?.at(0)?.get(key)?.encode() }
+
+test "the resource of the viewer has the text of the file in GRIMOIRE_HOME" {
+    let .Text { text, .. } = resource_in_test("<p>\"a\"</p>")? else { assert false }
+    assert text == "<p>\"a\"</p>"
+}
+
+test "the resource of the viewer has the address in the list of the resources" {
+    let .Text { uri, .. } = resource_in_test("")? else { assert false }
+    assert resource_member("uri")? == std.json.encode(uri)
+}
+
+test "the resource of the viewer has the type of an MCP App" {
+    let .Text { mime_type, .. } = resource_in_test("")? else { assert false }
+    assert mime_type == .Some("text/html;profile=mcp-app")
+    assert resource_member("mimeType")? == "\"text/html;profile=mcp-app\""
+}
+
+test "the resource of the viewer has the data in the list of the resources" {
+    let .Text { meta, .. } = resource_in_test("")? else { assert false }
+    assert resource_member("_meta")? == (meta ?? mcp.JsonObject.parse("{}")?).as_str()
+}
+
+test "a viewer without its file is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        let none: Option<mcp.Resource.Contents> = try read_viewer()
+        assert none is .None
+    }
+}

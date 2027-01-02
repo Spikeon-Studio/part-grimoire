@@ -1,0 +1,184 @@
+/// The slicer and the browser, as a service. A page program asks a different program for them.
+namespace grimoire
+
+/// A slicer that can make print files. All of them take the command line of Bambu Studio.
+pub struct Slicer {
+    pub key: str
+    pub label: str
+    /// The folder with the profiles of the vendor, in the folder of all the profiles.
+    pub vendor: str
+    pub flatpak: str
+    /// The command in the Flatpak.
+    pub flatpak_command: str
+    /// The command of an install without Flatpak.
+    pub command: str
+    /// The folder of the profiles, relative to the folder of the program or to its parent.
+    pub profiles: str
+    /// True if there is a Docker image for this slicer.
+    pub has_docker: bool = false
+    /// True if the program needs a UTF-8 locale.
+    pub needs_locale: bool = false
+}
+
+pub fn slicers() -> Vec<Slicer> {
+    [
+        Slicer {
+            key: "bambu", label: "Bambu Studio", vendor: "BBL", flatpak: "com.bambulab.BambuStudio", flatpak_command: "bambu-studio",
+            command: "bambu-studio", profiles: "share/BambuStudio/profiles", has_docker: true,
+        },
+        // the slicer of the Anycubic printers and of Makeronline
+        Slicer {
+            key: "anycubic", label: "Anycubic Slicer Next", vendor: "Anycubic", flatpak: "com.anycubic.AnycubicSlicer", flatpak_command: "anycubic-slicer-wrapper",
+            command: "AnycubicSlicerNext", profiles: "share/AnycubicSlicerNext/resources/profiles", needs_locale: true,
+        },
+    ]
+}
+
+pub fn slicer_of(key: str) -> Slicer fails { Error } {
+    for s in slicers() { if s.key == key { return s.clone() } }
+    fail Error { message: "there is no familiar ${quoted(key)}; use one of ${std.text.join([s.key.clone() for s in slicers()], ", ")}" }
+}
+
+pub service Familiar {
+    /// Make the print files in the folder of the order.
+    fn make_print(order: PrintOrder) -> PrintReport fails { Error };
+    /// The bed of a printer.
+    fn print_bed(order: BedOrder) -> Bed fails { Error };
+    /// Make the PDF file of the guide in the folder of the order.
+    fn make_pdf(order: PdfOrder) -> PdfReport fails { Error };
+}
+
+/// Ask the program that started this program.
+pub layer Familiar.Parent: Familiar needs { std.sys.Stdio } {
+    fn make_print(order: PrintOrder) -> PrintReport fails { Error } { decoded(ask("print", std.json.encode(order))?)? }
+    fn print_bed(order: BedOrder) -> Bed fails { Error } {
+        match try std.json.decode<Bed>(ask("bed", std.json.encode(order))?) {
+            .Ok(b) => b,
+            .Err(e) => fail Error { message: "the answer of the slicer: ${e.format()}" },
+        }
+    }
+    fn make_pdf(order: PdfOrder) -> PdfReport fails { Error } {
+        match try std.json.decode<PdfReport>(ask("pdf", std.json.encode(order))?) {
+            .Ok(r) => r,
+            .Err(e) => fail Error { message: "the answer of the browser: ${e.format()}" },
+        }
+    }
+}
+
+/// No slicer and no browser. A build that wants a print file fails, and a guide has no PDF file.
+pub layer Familiar.None: Familiar {
+    fn make_print(order: PrintOrder) -> PrintReport fails { Error } { fail Error { message: "this program has no slicer (${order.slicer})" } }
+    fn print_bed(order: BedOrder) -> Bed fails { Error } { fail Error { message: "this program has no slicer (${order.slicer})" } }
+    fn make_pdf(order: PdfOrder) -> PdfReport fails { Error } { PdfReport { problem: "this program has no browser for ${order.folder}" } }
+}
+
+priv fn decoded(text: str) -> PrintReport fails { Error } {
+    match try std.json.decode<PrintReport>(text) {
+        .Ok(r) => r,
+        .Err(e) => fail Error { message: "the answer of the slicer: ${e.format()}" },
+    }
+}
+
+test "the vendor of Bambu Studio is BBL" { assert slicer_of("bambu")?.vendor == "BBL" }
+
+test "the key anycubic selects Anycubic Slicer Next" { assert slicer_of("anycubic")?.label == "Anycubic Slicer Next" }
+
+test "only Bambu Studio has a Docker image" { assert [s.has_docker for s in slicers()] == [true, false] }
+
+test "only Anycubic Slicer Next needs a UTF-8 locale" { assert [s.needs_locale for s in slicers()] == [false, true] }
+
+test "an unknown familiar is an error that names the known familiars" {
+    let .Err(e) = try slicer_of("cura") else { assert false }
+    assert e.message == "there is no familiar 'cura'; use one of bambu, anycubic"
+}
+
+test "a page program gets the print report from the program that started it" {
+    provide { std.sys.Stdio.Capture, Familiar.Parent } {
+        let report = PrintReport { backend: "docker", layers: Layers { first: 0.2, height: 0.1 } }
+        std.sys.Stdio.CaptureControl.feed_text("${good_answer(std.json.encode(report))}\n")
+        assert Familiar.make_print(test_order())?.layers == report.layers
+    }
+}
+
+test "a page program gives the print order to the program that started it" {
+    provide { std.sys.Stdio.Capture, Familiar.Parent } {
+        std.sys.Stdio.CaptureControl.feed_text("${good_answer("{\"backend\":\"docker\",\"layers\":{\"first\":0.2,\"height\":0.1}}")}\n")
+        let _ = Familiar.make_print(test_order())?
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.starts_with("\u{1}{\"ask\":\"print\",\"data\":{\"slicer\":\"bambu\",")
+    }
+}
+
+test "an answer that is not a print report is an error of the slicer" {
+    let .Err(e) = try decoded("[]") else { assert false }
+    assert e.message.starts_with("the answer of the slicer: ")
+}
+
+test "a program with no slicer refuses a print order for Bambu Studio" {
+    provide { Familiar.None } {
+        let .Err(e) = try Familiar.make_print(test_order()) else { assert false }
+        assert e.message == "this program has no slicer (bambu)"
+    }
+}
+
+test "a program with no slicer names the slicer of the print order in its error" {
+    provide { Familiar.None } {
+        let .Err(e) = try Familiar.make_print(PrintOrder { slicer: "anycubic", ..test_order() }) else { assert false }
+        assert e.message == "this program has no slicer (anycubic)"
+    }
+}
+
+/// The answer of the program that started this program to a question about the bed, or the message of the error. For the tests.
+priv fn familiar_bed(data: str) -> str needs { Familiar, std.sys.Stdio.CaptureControl } {
+    std.sys.Stdio.CaptureControl.feed_text("${good_answer(data)}\n")
+    match try Familiar.print_bed(BedOrder { slicer: "bambu", printer: "P1S" }) {
+        .Ok(b) => "${b.x0} ${b.y0} ${b.x1} ${b.y1}",
+        .Err(e) => e.message.clone(),
+    }
+}
+
+test "a page program gets the bed of the printer from the program that started it" {
+    provide { std.sys.Stdio.Capture, Familiar.Parent } { assert familiar_bed("{\"x0\":1.5,\"y0\":2.5,\"x1\":3.5,\"y1\":4.5}") == "1.5 2.5 3.5 4.5" }
+}
+
+test "a page program asks for the bed with the slicer and the printer" {
+    provide { std.sys.Stdio.Capture, Familiar.Parent } {
+        let _ = familiar_bed("[]")
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.starts_with("\u{1}{\"ask\":\"bed\",\"data\":{\"slicer\":\"bambu\",\"printer\":\"P1S\"}")
+    }
+}
+
+test "an answer that is not a bed is an error of the slicer" {
+    provide { std.sys.Stdio.Capture, Familiar.Parent } { assert familiar_bed("[]").starts_with("the answer of the slicer: ") }
+}
+
+/// The problem in the answer to a question about the PDF file, or the message of the error. For the tests.
+priv fn familiar_pdf(data: str) -> str needs { Familiar, std.sys.Stdio.CaptureControl } {
+    std.sys.Stdio.CaptureControl.feed_text("${good_answer(data)}\n")
+    match try Familiar.make_pdf(PdfOrder { folder: "/s/guide" }) {
+        .Ok(r) => r.problem.clone(),
+        .Err(e) => e.message.clone(),
+    }
+}
+
+test "a page program gets the problem of the browser from the program that started it" {
+    provide { std.sys.Stdio.Capture, Familiar.Parent } { assert familiar_pdf("{\"problem\":\"no display\"}") == "no display" }
+}
+
+test "a page program asks for the PDF file with the folder of the guide" {
+    provide { std.sys.Stdio.Capture, Familiar.Parent } {
+        let _ = familiar_pdf("[]")
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.starts_with("\u{1}{\"ask\":\"pdf\",\"data\":{\"folder\":\"/s/guide\"}")
+    }
+}
+
+test "an answer that is not a report of the PDF file is an error of the browser" {
+    provide { std.sys.Stdio.Capture, Familiar.Parent } { assert familiar_pdf("[]").starts_with("the answer of the browser: ") }
+}
+
+test "a program with no slicer has no bed for a printer" {
+    provide { Familiar.None } { assert error_message(try Familiar.print_bed(BedOrder { slicer: "bambu", printer: "P1S" })) == "this program has no slicer (bambu)" }
+}
+
+test "a program with no browser gives a problem with the folder of the guide" {
+    provide { Familiar.None } { assert Familiar.make_pdf(PdfOrder { folder: "/s/guide" })?.problem == "this program has no browser for /s/guide" }
+}

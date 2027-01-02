@@ -1,0 +1,60 @@
+/// The memory limit of the slicer.
+namespace grimoire_cli
+
+/// The memory limit of the slicer, for example `12g`. The variable `PARTGRIMOIRE_SLICER_MEMORY` changes it.
+priv fn slicer_memory() -> str needs { std.sys.Env } fails { grimoire.Error } {
+    let value = std.text.ascii_lower_str(std.text.trim(std.sys.Env.var("PARTGRIMOIRE_SLICER_MEMORY") ?? "12g"))
+    if !is_size(value) { fail grimoire.Error { message: "PARTGRIMOIRE_SLICER_MEMORY='$value': use a size such as 8g or 12000m" } }
+    value
+}
+
+/// A number with an optional `k`, `m`, or `g`.
+priv fn is_size(text: str) -> bool {
+    let end = if text.ends_with("k") || text.ends_with("m") || text.ends_with("g") { text.len() - 1 } else { text.len() }
+    let number = text[..end].clone()
+    let parts = number.split(".")
+    parts.len() <= 2 && parts.all({ p => !p.is_empty() && std.bytes.of_str(p).all({ c => c >= '0' && c <= '9' }) })
+}
+
+/// The memory limit for this value of the variable. For the tests.
+priv fn memory_for(value: str) -> str needs { std.sys.Env, std.sys.Env.TestControl } fails { grimoire.Error } {
+    std.sys.Env.TestControl.set("PARTGRIMOIRE_SLICER_MEMORY", value)
+    slicer_memory()?
+}
+
+/// The error message for this value of the variable. For the tests.
+priv fn memory_error(value: str) -> str needs { std.sys.Env, std.sys.Env.TestControl } { if (try memory_for(value)) is .Err(e) { e.message.clone() } else { "" } }
+
+test "the usual memory limit of the slicer is 12g" { provide { std.sys.Env.Test } { assert slicer_memory()? == "12g" } }
+
+test "a memory limit loses its spaces and its capital letters" { provide { std.sys.Env.Test } { assert memory_for("8G ")? == "8g" } }
+
+test "a memory limit can have a point" { provide { std.sys.Env.Test } { assert memory_for("1.5m")? == "1.5m" } }
+
+test "a memory limit can have no unit" { provide { std.sys.Env.Test } { assert memory_for("100")? == "100" } }
+
+test "a memory limit can have the unit k" { provide { std.sys.Env.Test } { assert memory_for("2k")? == "2k" } }
+
+test "an empty memory limit is an error" {
+    provide { std.sys.Env.Test } { assert memory_error("") == "PARTGRIMOIRE_SLICER_MEMORY='': use a size such as 8g or 12000m" }
+}
+
+test "a memory limit with only a unit is an error" {
+    provide { std.sys.Env.Test } { assert memory_error("g") == "PARTGRIMOIRE_SLICER_MEMORY='g': use a size such as 8g or 12000m" }
+}
+
+test "a memory limit with an unknown unit is an error" {
+    provide { std.sys.Env.Test } { assert memory_error("8x") == "PARTGRIMOIRE_SLICER_MEMORY='8x': use a size such as 8g or 12000m" }
+}
+
+test "a memory limit with two points is an error" {
+    provide { std.sys.Env.Test } { assert memory_error("1.2.3") == "PARTGRIMOIRE_SLICER_MEMORY='1.2.3': use a size such as 8g or 12000m" }
+}
+
+test "a memory limit less than zero is an error" {
+    provide { std.sys.Env.Test } { assert memory_error("-1") == "PARTGRIMOIRE_SLICER_MEMORY='-1': use a size such as 8g or 12000m" }
+}
+
+test "a memory limit without a digit after its point is an error" {
+    provide { std.sys.Env.Test } { assert memory_error("1.g") == "PARTGRIMOIRE_SLICER_MEMORY='1.g': use a size such as 8g or 12000m" }
+}

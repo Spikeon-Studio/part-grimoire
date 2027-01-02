@@ -1,0 +1,58 @@
+/// The style of the pictures.
+namespace grimoire
+
+/// The table [scrying] of the rubric can change each value.
+pub struct Style {
+    /// The picture is this number of times larger while the program draws it. Then it becomes smaller, so that the
+    /// edges are smooth.
+    pub supersample: u64 = 2
+    pub margin: f64 = 0.06
+    /// "transparent", or a color.
+    pub background: str = "transparent"
+    pub edge_color: str = "#2b2b2b"
+    pub crease_angle: f64 = 35.0
+    /// Draw the lines from each item to its place.
+    pub lines: bool = true
+    pub line_color: str = "#4a4a4a"
+    /// The width of a line in pixels.
+    pub line_width: f64 = 2.0
+    /// The lengths of the dashes and the spaces in pixels.
+    pub dash: Vec<f64> = [14.0, 4.0, 2.0, 4.0]
+}
+
+/// A picture. Each pixel has 4 values: red, green, blue, and alpha.
+priv struct Picture {
+    priv width: u64
+    priv height: u64
+    priv pixels: Vec<u8>
+}
+
+/// The red, green, and blue values of a color, from 0 to 255.
+priv fn color_bytes(color: str) -> (u8, u8, u8) fails { badbloodcad.Error } {
+    let (r, g, b) = badbloodcad.color_values(color)?
+    (byte_of(r), byte_of(g), byte_of(b))
+}
+
+priv fn byte_of(x: f64) -> u8 { std.f64.round(x * 255.0).to_u8() }
+
+test "the bytes of a dark color agree with its text" { assert color_bytes("#2b2b2b")? == (43, 43, 43) }
+
+test "the bytes of a color have the order red, green, blue" { assert color_bytes("#ff8000")? == (255, 128, 0) }
+
+test "the usual style draws a picture 2 times larger" { assert Style {}.supersample == 2 }
+
+test "the usual style has a margin of 0.06" { assert Style {}.margin == 0.06 }
+
+test "the usual background is transparent" { assert Style {}.background == "transparent" }
+
+test "the usual edges are dark grey" { assert Style {}.edge_color == "#2b2b2b" }
+
+test "the usual crease angle is 35 degrees" { assert Style {}.crease_angle == 35.0 }
+
+test "the usual style draws the lines" { assert Style {}.lines }
+
+test "the usual lines are grey" { assert Style {}.line_color == "#4a4a4a" }
+
+test "the usual lines have a width of 2 pixels" { assert Style {}.line_width == 2.0 }
+
+test "the usual line has a long dash and a short dash" { assert Style {}.dash == [14.0, 4.0, 2.0, 4.0] }

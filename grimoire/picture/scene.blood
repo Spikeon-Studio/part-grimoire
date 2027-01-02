@@ -1,0 +1,116 @@
+/// What a picture shows.
+namespace grimoire
+
+/// One item of a page: its mesh and its color. All the pictures use the same mesh.
+priv struct Body {
+    priv name: str
+    priv mesh: badbloodcad.Mesh
+    priv color: str
+}
+
+/// A figure in a picture, and how it moves.
+@derive(Copy)
+priv struct Placed {
+    priv figure: u64
+    priv shift: (f64, f64, f64) = ORIGIN
+    /// A turn before the shift: a matrix of 3 rows with 4 numbers.
+    priv turn: Option<[f64; 12]> = .None
+}
+
+/// The place of a point of the figure in the scene.
+priv fn placed_point(p: Placed, point: (f64, f64, f64)) -> (f64, f64, f64) {
+    moved(if p.turn is .Some(m) { matrix_point(m, point) } else { point }, p.shift, 1.0)
+}
+
+priv struct Scene {
+    priv key: str = ""
+    priv title: str = ""
+    priv camera: Option<(f64, f64)> = .None
+    priv items: Vec<Placed>
+    /// The lines from each item to its place.
+    priv lines: Vec<((f64, f64, f64), (f64, f64, f64))> = []
+    /// The items (their positions in `items`) that the camera must show.
+    priv focus: Vec<u64> = []
+}
+
+/// All the points of the scenes: the corners of the meshes and the ends of the lines.
+priv fn scene_points(figures: Vec<Body>, scenes: Vec<Scene>) -> Vec<(f64, f64, f64)> {
+    let out: Vec<(f64, f64, f64)> = []
+    for s in scenes {
+        for item in s.items {
+            let p = figures[item.figure].mesh.points[..]
+            for i in 0..p.len() / 3 { out.push(placed_point(item, (p[3 * i], p[3 * i + 1], p[3 * i + 2]))) }
+        }
+        for (a, b) in s.lines {
+            out.push(a)
+            out.push(b)
+        }
+    }
+    out
+}
+
+/// A block as a mesh. For the tests.
+priv fn test_block(size: f64, x: f64) -> badbloodcad.Mesh {
+    let points: Vec<f64> = []
+    for z in [0.0f64, size] {
+        let flat: Vec<(f64, f64)> = [(0.0, 0.0), (size, 0.0), (size, size), (0.0, size)]
+        for (a, b) in flat { for v in [x + a, b, z] { points.push(v) } }
+    }
+    badbloodcad.Mesh {
+        points
+        triangles: [
+            0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
+            1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7,
+        ]
+    }
+}
+
+/// A red block, a small green block, and a line. The Python version made the numbers of the tests with this scene.
+priv fn test_figures() -> Vec<Body> {
+    [
+        Body { name: "a", mesh: test_block(10.0, 0.0), color: "#ff0000" },
+        Body { name: "b", mesh: test_block(4.0, 20.0), color: "#00ff00" },
+    ]
+}
+
+priv fn test_scene() -> Scene {
+    Scene {
+        key: "k"
+        title: "t"
+        camera: .Some((-50.0, 30.0))
+        items: [Placed { figure: 0 }, Placed { figure: 1 }]
+        lines: [((25.0, 0.0, 0.0), (25.0, 0.0, 30.0))]
+    }
+}
+
+test "the points of a scene are the corners of its items and the ends of its lines" {
+    let points = scene_points(test_figures(), [test_scene()])
+    assert points.len() == 18
+}
+
+test "the points of a scene start with the first corner of the first item" {
+    let points = scene_points(test_figures(), [test_scene()])
+    assert points[0] == (0.0, 0.0, 0.0)
+}
+
+test "the points of the second item of a scene come after the first item" {
+    let points = scene_points(test_figures(), [test_scene()])
+    assert points[8] == (20.0, 0.0, 0.0)
+}
+
+test "the points of a scene end with the end of the last line" {
+    let points = scene_points(test_figures(), [test_scene()])
+    assert points[17] == (25.0, 0.0, 30.0)
+}
+
+test "the points of an item move with its shift" {
+    assert scene_points(test_figures(), [Scene { items: [Placed { figure: 1, shift: (1.0, 2.0, 3.0) }] }])[6] == (25.0, 6.0, 7.0)
+}
+
+test "no scenes have no points" { assert scene_points(test_figures(), []).is_empty() }
+
+test "the points of two scenes are the points of each one" { assert scene_points(test_figures(), [test_scene(), test_scene()]).len() == 36 }
+
+test "a point of a figure moves with the shift of the figure" { assert placed_point(Placed { figure: 0, shift: (1.0, 2.0, 3.0) }, (1.0, 1.0, 1.0)) == (2.0, 3.0, 4.0) }
+
+test "a point of a figure turns before it moves" { assert placed_point(Placed { figure: 0, shift: (10.0, 0.0, 0.0), turn: .Some(QUARTER) }, (1.0, 0.0, 0.0)) == (10.0, 1.0, 0.0) }

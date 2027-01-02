@@ -1,0 +1,60 @@
+/// The two halves of a disc magnet. Each end has a mark: a plus or a minus.
+namespace grimoire
+
+/// The positive half, and the negative half. The top of the magnet is at the origin.
+pub fn magnet_halves(d: f64, h: f64, is_positive_below: bool) -> (badbloodcad.Solid, badbloodcad.Solid) needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let depth = std.f64.min(0.15, h / 6.0)
+    let half = badbloodcad.cylinder(h: h / 2.0, d: d, segments: ROUND)?
+    let low = half.translate(z: -h)?.cut(mark(d, is_positive_below, depth, -h - 1.0)?)?
+    let high = half.translate(z: -h / 2.0)?.cut(mark(d, !is_positive_below, depth, -depth)?)?
+    if is_positive_below { (low, high) } else { (high, low) }
+}
+
+/// The cut of a plus or a minus. It starts at the height `z0`, and it is 1 mm higher than the depth.
+priv fn mark(d: f64, is_plus: bool, depth: f64, z0: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let (arm, width) = (0.5 * d, std.f64.max(0.12 * d, 0.3))
+    let minus = prism(rectangle(arm, width), depth + 1.0, z0)?
+    if is_plus { minus.add(prism(rectangle(width, arm), depth + 1.0, z0)?)? } else { minus }
+}
+
+test "the positive half of a magnet with its positive pole below agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(magnet_halves(6.0, 3.0, true)?.0, 41.841260823, [-3.0, -3.0, -3.0, 3.0, 3.0, -1.5])?
+    }
+}
+
+test "the negative half of a magnet with its positive pole below agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(magnet_halves(6.0, 3.0, true)?.1, 42.087500823, [-3.0, -3.0, -1.5, 3.0, 3.0, 0.0])?
+    }
+}
+
+test "the positive half of a magnet with its positive pole above agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(magnet_halves(6.0, 3.0, false)?.0, 41.841260823, [-3.0, -3.0, -1.5, 3.0, 3.0, 0.0])?
+    }
+}
+
+test "the negative half of a magnet with its positive pole above agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(magnet_halves(6.0, 3.0, false)?.1, 42.087500823, [-3.0, -3.0, -3.0, 3.0, 3.0, -1.5])?
+    }
+}
+
+test "the mark of a negative pole is one bar" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(mark(10.0, false, 0.5, 2.0)?, 9.0, [-2.5, -0.6, 2.0, 2.5, 0.6, 3.5])?
+    }
+}
+
+test "the mark of a positive pole is a cross of two bars" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(mark(10.0, true, 0.5, 2.0)?, 15.84, [-2.5, -2.5, 2.0, 2.5, 2.5, 3.5])?
+    }
+}
+
+test "the mark of a small magnet has a width of 0.3 mm" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(mark(2.0, false, 0.5, 0.0)?, 0.45, [-0.5, -0.15, 0.0, 0.5, 0.15, 1.5])?
+    }
+}

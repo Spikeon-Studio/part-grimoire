@@ -1,0 +1,66 @@
+/// The slot that makes the latch strip of a clip cover flexible.
+namespace grimoire
+
+/// The width of the strip between the slot and the edge.
+priv const LATCH_STRIP: f64 = 2.0
+
+/// A slot along the edge with two round ends. Its middle is at the point `near`.
+priv fn latch_slot(outline: badbloodcad.Shape, near: (f64, f64), size: (f64, f64)) -> badbloodcad.Shape needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let (long, width) = size
+    let band = outline.offset(-LATCH_STRIP, join: .Round)?.cut(outline.offset(-LATCH_STRIP - width, join: .Round)?)?
+    let half = long / 2.0 - width / 2.0
+    let steps = std.f64.ceil(long / 2.0)
+    let places: Vec<f64> = []
+    while places.len().to_f64() <= steps { places.push(-half + 2.0 * half * places.len().to_f64() / steps) }
+    let run = along_edge(outline.offset(-LATCH_STRIP - width / 2.0, join: .Round)?, near, places)?
+    let side = width / 2.0 + 0.5
+    // the normals point into the shape: a window around the walk, first its outer side, then its inner side
+    let window: Vec<(f64, f64)> = [beside_edge(q, -side, 0.0) for q in run]
+    for i in 0..run.len() { window.push(beside_edge(run[run.len() - 1 - i], side, 0.0)) }
+    let out = band.common(badbloodcad.polygon(window)?)?
+    for q in [run[0], run[run.len() - 1]] { out = out.add(badbloodcad.circle(d: width)?.translate(x: q.at.0, y: q.at.1)?)? }
+    out
+}
+
+/// The outline of the cover of the test shell. For the tests.
+priv fn latch_outline() -> badbloodcad.Shape needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    shell(test_plan()?, height: 20.0)?.pocket.offset(2.0, join: .Round)?
+}
+
+test "the area of the slot of a latch agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert std.f64.abs(latch_slot(latch_outline()?, (0.0, -35.0), LATCH_SLOT)?.area()? - 74.517145868) < 1e-5
+    }
+}
+
+test "the slot of a latch has its length around its point" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = latch_slot(latch_outline()?, (0.0, -35.0), LATCH_SLOT)?
+        assert is_near(s.bounds()?.x0, -25.0) && is_near(s.bounds()?.x1, 25.0)
+    }
+}
+
+test "the slot of a latch is at the width of the strip from the edge" {
+    provide { badbloodcad.Kernel.Exact } {
+        let outline = latch_outline()?
+        let s = latch_slot(outline, (0.0, -35.0), LATCH_SLOT)?
+        assert is_near(s.bounds()?.y0, outline.bounds()?.y0 + LATCH_STRIP)
+    }
+}
+
+test "the strip of a latch is 2 mm wide" { assert LATCH_STRIP == 2.0 }
+
+test "the two halves of the slot of a latch have the same area" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = latch_slot(latch_outline()?, (0.0, -35.0), LATCH_SLOT)?
+        let half = s.common(badbloodcad.square(100.0, 200.0)?.translate(y: -100.0)?)?
+        assert std.f64.abs(half.area()? - s.area()? / 2.0) < 1e-5
+    }
+}
+
+test "a slot of 20 x 3 mm at the right edge has these dimensions along the edge" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = latch_slot(test_plan()?, (55.0, 5.0), (20.0, 3.0))?.bounds()?
+        assert is_near(b.y0, -5.0) && is_near(b.y1, 15.0) && is_near(b.x1 - b.x0, 3.0)
+    }
+}

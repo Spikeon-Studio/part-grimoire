@@ -1,0 +1,115 @@
+/// A small home folder for the tests of the commands. It has small packages in place of badbloodcad and grimoire, so the
+/// compiler builds the program of a chapter in about one second. This program makes no page: it shows its arguments.
+namespace grimoire_cli
+
+priv const SMALL_KERNEL: str = """
+    namespace badbloodcad
+
+    pub struct Error {
+        pub op: str
+        pub message: str
+    }
+
+    pub service Kernel { fn is_exact() -> bool; }
+
+    pub layer Kernel.Exact: Kernel { fn is_exact() -> bool { true } }
+
+    pub layer Kernel.Mesh: Kernel { fn is_exact() -> bool { false } }
+
+    """
+
+/// `Job.finish` shows the arguments with `|` between them, and the memory limit in bytes. Then it waits.
+priv const SMALL_GRIMOIRE: str = """
+    namespace grimoire
+
+    pub struct Error { pub message: str }
+
+    pub struct Aspect { pub number: str }
+
+    pub fn Aspect.int(a: Aspect, name: str) -> i64 fails { Error } { 0 }
+
+    pub struct Talismans { pub seconds: i64 }
+
+    pub struct Ritual { pub seconds: i64 }
+
+    pub fn Ritual.of(t: Talismans) -> Ritual fails { Error } { Ritual { seconds: t.seconds } }
+
+    pub struct Figure { pub size: u64 }
+
+    pub service Familiar { fn name() -> str; }
+
+    pub layer Familiar.Parent: Familiar { fn name() -> str { "" } }
+
+    pub service Files { fn count() -> u64; }
+
+    pub layer Files.Of(move files: Vec<str>): Files { fn count() -> u64 { files.len() } }
+
+    pub service Remixes { fn folder() -> str; }
+
+    pub layer Remixes.In(move folder: str): Remixes { fn folder() -> str { folder.clone() } }
+
+    pub struct Job {
+        pub words: Vec<str>
+        pub library: str
+    }
+
+    pub fn Job.open(words: Vec<str>) -> Job fails { Error } { Job { words: words.clone(), library: "" } }
+
+    pub fn Job.aspect(j: Job) -> Aspect { Aspect { number: j.words[2].clone() } }
+
+    pub fn Job.files(j: Job) -> Vec<str> fails { Error } { [] }
+
+    pub fn Job.start_ritual(j: Job, t: Talismans) fails { Error } {}
+
+    pub fn Job.wants_figures(j: Job) -> bool { j.words[5] == "page" }
+
+    pub fn Job.finish(j: Job, t: Talismans, r: Ritual, figures: Vec<(str, Figure)>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error } {
+        let limits: Option<Vec<u8>> = try std.sys.Fs.read("/proc/self/limits")
+        let memory = ""
+        for line in std.text.from_utf8_lossy(limits ?? []).split("\\n") {
+            if line.starts_with("Max address space") { memory = std.text.trim(line[17..43]).clone() }
+        }
+        let _: Option<()> = try std.sys.Stdio.write_out(std.bytes.of_str("$${std.text.join(j.words, "|")}|$$memory\\n"))
+        std.sys.Clock.sleep(std.time.seconds(r.seconds))
+    }
+
+    """
+
+/// Write the small home folder and a chapter with the axis `n` in `folder`, and set `GRIMOIRE_HOME`. The program of the
+/// chapter waits for `seconds` before it stops.
+priv fn write_small_home(folder: str, seconds: u64) needs { std.sys.Fs, std.sys.Env.TestControl } fails { std.sys.IoError } {
+    let home = "$folder/home"
+    write_test_file("$home/package.lock", "Lock {\n  deps: [\n  ]\n}\n")?
+    write_test_file("$home/badbloodcad/package.blood", "Package {\n    name: \"badbloodcad\"\n    src: \".\"\n    caps: []\n}\n")?
+    write_test_file("$home/badbloodcad/kernel.blood", SMALL_KERNEL)?
+    write_test_file("$home/grimoire/package.blood", "Package {\n    name: \"grimoire\"\n    src: \".\"\n    caps: []\n    deps: [Dep { name: \"badbloodcad\" }]\n}\n")?
+    write_test_file("$home/grimoire/job.blood", SMALL_GRIMOIRE)?
+    write_small_chapter("$folder/c", "namespace x\n\npub struct Aspect { pub n: i64 }\n\npub fn talismans(a: Aspect) -> grimoire.Talismans fails { grimoire.Error } { grimoire.Talismans { seconds: $seconds } }\n")?
+    std.sys.Env.TestControl.set("GRIMOIRE_HOME", home)
+    std.sys.Env.TestControl.set("PART_GRIMOIRE_REMIX", "/r")
+}
+
+/// The options `o` for the chapter in the small home folder, which this function writes to `folder`.
+priv fn small_home_options(folder: str, o: Options) -> Options needs { std.sys.Fs, std.sys.Env.TestControl } fails { std.sys.IoError } {
+    write_small_home(folder, 0)?
+    Options { chapter: "$folder/c", home: "$folder/home", work: "$folder/w", ..o.clone() }
+}
+
+/// These words of the program of the small home folder on the output, with `F` in place of the name of the folder. This
+/// function removes the folder.
+priv fn small_home_shown(folder: str, numbers: Vec<u64>) -> Vec<str> needs { std.sys.Fs, std.sys.Stdio.CaptureControl } fails { std.sys.IoError, std.Malformed } {
+    remove_folder(folder)?
+    small_home_words(std.sys.Stdio.CaptureControl.stdout_text()?.replace(folder, "F"), numbers)
+}
+
+/// These words of the line that the program of the small home folder showed in `text`. Each word is an argument, and the
+/// word 10 is the memory limit.
+priv fn small_home_words(text: str, numbers: Vec<u64>) -> Vec<str> {
+    for line in text.split("\n") {
+        if line.contains("|") {
+            let words = line.split("|")
+            return [words[n].clone() for n in numbers]
+        }
+    }
+    []
+}

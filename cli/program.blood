@@ -1,0 +1,200 @@
+/// The small program that the cast builds for a chapter.
+namespace grimoire_cli
+
+/// What the program must know about the chapter.
+pub struct Plan {
+    /// The namespace of the incantation.
+    pub namespace_name: str
+    /// True if the chapter has its own ritual.
+    pub has_ritual: bool
+    /// True if the chapter has figures for the guide.
+    pub has_figures: bool
+    pub axes: Vec<grimoire.Axis>
+    pub is_exact: bool
+}
+
+/// The program. The chapter runs in functions that have only the geometry kernel, the files of the chapter, and the
+/// remix library, so it can not read or write files.
+pub fn page_program(p: Plan) -> str {
+    let values = std.text.join(["${a.name}: aspect.${getter(a)}(\"${a.name}\")?" for a in p.axes], ", ")
+    let more = if values.is_empty() { "" } else { ", $values" }
+    let ritual = "${p.namespace_name}.ritual(parts$more)?"
+    let figures = "${p.namespace_name}.figures(parts$more)?"
+    """
+    /// The command `part-grimoire cast` wrote this program.
+    namespace grimoire_page
+
+    pub fn main() -> u8 {
+        provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.Clock.Live, std.tasks.PoolTasks, grimoire.Familiar.Parent, badbloodcad.Kernel.${if p.is_exact { "Exact" } else { "Mesh" }} } {
+            try {
+                make_page()?
+                0
+            } catch {
+                grimoire.Error { message } => stop(message)
+                badbloodcad.Error { op, message } => stop("$$op: $$message")
+            }
+        }
+    }
+
+    priv fn stop(message: str) -> u8 needs { std.sys.Stdio } {
+        std.sys.Stdio.eprintln("\\nERROR: $$message")
+        1
+    }
+
+    priv fn make_page() needs { badbloodcad.Kernel, grimoire.Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.tasks.Tasks } fails { grimoire.Error, badbloodcad.Error } {
+        let job = grimoire.Job.open(std.os.args())?
+        let aspect = job.aspect()
+        let files = job.files()?
+        provide { grimoire.Files.Of(move files), grimoire.Remixes.In(job.library.clone()) } {
+            let parts = make_talismans(aspect)?
+            job.start_ritual(parts)?
+            let ritual = make_ritual(parts, aspect)?
+            let figures: Vec<(str, grimoire.Figure)> = if job.wants_figures() { make_figures(parts, aspect)? } else { [] }
+            job.finish(parts, ritual, figures)?
+        }
+    }
+
+    priv fn make_talismans(aspect: grimoire.Aspect) -> grimoire.Talismans needs { badbloodcad.Kernel, grimoire.Files, grimoire.Remixes } fails { grimoire.Error, badbloodcad.Error } {
+        ${p.namespace_name}.talismans($values)?
+    }
+
+    priv fn make_ritual(parts: grimoire.Talismans, aspect: grimoire.Aspect) -> grimoire.Ritual needs { badbloodcad.Kernel, grimoire.Files, grimoire.Remixes } fails { grimoire.Error, badbloodcad.Error } {
+        ${if p.has_ritual { ritual } else { "grimoire.Ritual.of(parts)?" }}
+    }
+
+    priv fn make_figures(parts: grimoire.Talismans, aspect: grimoire.Aspect) -> Vec<(str, grimoire.Figure)> needs { badbloodcad.Kernel, grimoire.Files, grimoire.Remixes } fails { grimoire.Error, badbloodcad.Error } {
+        ${if p.has_figures { figures } else { "[]" }}
+    }
+
+    """
+}
+
+/// The method of `grimoire.Aspect` that gives the value of an axis.
+priv fn getter(a: grimoire.Axis) -> str {
+    match grimoire.type_name(a.values) ?? "str" {
+        "i64" => "int",
+        "f64" => "float",
+        "bool" => "flag",
+        _ => "text",
+    }
+}
+
+/// True if the file has a public function with this name at the start of a line.
+pub fn has_function(text: str, name: str) -> bool { text.split("\n").any({ line => std.text.trim(line).starts_with("pub fn $name(") }) }
+
+/// The manifest of the chapter. A chapter has no capabilities and no foreign functions, also not in its tests.
+pub fn chapter_manifest(root: str) -> str {
+    """
+    Package {
+        name: "$root"
+        src: "."
+        caps: []
+        test_caps: []
+        deps: [Dep { name: "badbloodcad" }, Dep { name: "grimoire" }]
+    }
+
+    """
+}
+
+/// The manifest of the program. The pictures use all the processors, so it needs the scheduler and its foreign functions.
+pub fn page_manifest(root: str) -> str {
+    """
+    Package {
+        name: "grimoire_page"
+        src: "."
+        entry: "grimoire_page.main"
+        caps: [.Fs, .Stdio, .Env, .Clock, .Scheduler]
+        ffi: .Some { value: Ffi { symbols: [] } }
+        deps: [Dep { name: "badbloodcad", allow_ffi: true }, Dep { name: "grimoire" }, Dep { name: "$root" }]
+    }
+
+    """
+}
+
+priv fn test_axes(text: str) -> Vec<grimoire.Axis> {
+    let out: Vec<grimoire.Axis> = []
+    for line in text.split("|") {
+        let parts = line.split("=")
+        let table: Option<toml.Value> = try toml.parse("v = ${parts[1]}")
+        if table is .Some(t) && t.get("v") is .Some(.Array(values)) { out.push(grimoire.Axis { name: parts[0].clone(), values: values.clone() }) }
+    }
+    out
+}
+
+/// The program of the chapter `demo` with these axes. For the tests.
+priv fn program_in_test(has_ritual: bool, axes: Vec<grimoire.Axis>, is_exact: bool) -> str { page_program(Plan { namespace_name: "demo", has_ritual, has_figures: false, axes: axes.clone(), is_exact }) }
+
+test "the page program starts with its comment and its namespace" {
+    assert program_in_test(true, [], true).starts_with("/// The command `part-grimoire cast` wrote this program.\nnamespace grimoire_page\n")
+}
+
+test "the page program of a chapter without axes calls `talismans` without arguments" { assert program_in_test(true, [], true).contains("    demo.talismans()?\n") }
+
+test "the page program of a chapter without axes calls `ritual` with the parts" { assert program_in_test(true, [], true).contains("    demo.ritual(parts)?\n") }
+
+test "the page program of an exact chapter has the exact kernel" { assert program_in_test(true, [], true).contains("badbloodcad.Kernel.Exact }") }
+
+test "the page program of a chapter that is not exact has the mesh kernel" { assert program_in_test(true, [], false).contains("badbloodcad.Kernel.Mesh }") }
+
+test "the page program writes its error with `ERROR:`" { assert program_in_test(true, [], true).contains("eprintln(\"\\nERROR: $$message\")") }
+
+test "the page program gives the value of each axis to `talismans`" {
+    let text = program_in_test(false, test_axes("size=[1, 2]|end=['a']"), false)
+    assert text.contains("    demo.talismans(size: aspect.int(\"size\")?, end: aspect.text(\"end\")?)?\n")
+}
+
+test "the page program gives the parts and the value of each axis to `ritual`" {
+    assert program_in_test(true, test_axes("n=[1]"), false).contains("    demo.ritual(parts, n: aspect.int(\"n\")?)?\n")
+}
+
+test "the page program makes the usual ritual if the chapter has none" { assert program_in_test(false, [], true).contains("    grimoire.Ritual.of(parts)?\n") }
+
+test "the page program calls the functions in a namespace with two parts" {
+    let axes = test_axes("size=[1, 2]|end=['a']")
+    let text = page_program(Plan { namespace_name: "demo.main", has_ritual: false, has_figures: false, axes, is_exact: false })
+    assert text.contains("    demo.main.talismans(size: aspect.int(\"size\")?, end: aspect.text(\"end\")?)?\n")
+}
+
+test "the page program gives the parts and the value of each axis to `figures`" {
+    let text = page_program(Plan { namespace_name: "demo", has_ritual: true, has_figures: true, axes: test_axes("n=[1]"), is_exact: true })
+    assert text.contains("    demo.figures(parts, n: aspect.int(\"n\")?)?\n")
+}
+
+test "the page program of a chapter without figures has an empty list of figures" {
+    assert program_in_test(true, [], true).contains("fails { grimoire.Error, badbloodcad.Error } {\n    []\n")
+}
+
+test "the page program makes the figures only if the page has the guide" { assert program_in_test(true, [], true).contains("if job.wants_figures() {") }
+
+test "an axis of whole numbers has the method `int`" { assert getter(test_axes("a=[1]")[0]) == "int" }
+
+test "an axis of decimal numbers has the method `float`" { assert getter(test_axes("a=[1.5]")[0]) == "float" }
+
+test "an axis of true and false has the method `flag`" { assert getter(test_axes("a=[true]")[0]) == "flag" }
+
+test "an axis of texts has the method `text`" { assert getter(test_axes("a=['x']")[0]) == "text" }
+
+test "the text of the test axes can have two axes" { assert test_axes("a=[1]|b=[2, 3]")[1].values.len() == 2 }
+
+/// An incantation with the public function `talismans`. For the tests.
+priv const FUNCTIONS: str = "// pub fn ritual(\npub fn talismans() {\n    pub fn inner(\nfn other("
+
+test "the search for a function finds a public function" { assert has_function(FUNCTIONS, "talismans") }
+
+test "the search for a function does not find a function in a comment" { assert !has_function(FUNCTIONS, "ritual") }
+
+test "the search for a function does not find a private function" { assert !has_function(FUNCTIONS, "other") }
+
+test "the search for a function needs the full name" { assert !has_function(FUNCTIONS, "talisman") }
+
+test "the manifest of a chapter has the root of its namespace" { assert chapter_manifest("demo").contains("name: \"demo\"") }
+
+test "the manifest of a chapter has no capabilities" { assert chapter_manifest("demo").contains("    caps: []\n    test_caps: []\n") }
+
+test "the manifest of a chapter has no foreign functions" { assert !chapter_manifest("demo").contains("ffi") }
+
+test "the manifest of the page program uses the package of the chapter" { assert page_manifest("demo").contains("Dep { name: \"demo\" }]") }
+
+test "the manifest of the page program has the capabilities for files, texts, and the scheduler" {
+    assert page_manifest("demo").contains("caps: [.Fs, .Stdio, .Env, .Clock, .Scheduler]")
+}

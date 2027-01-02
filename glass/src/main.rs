@@ -1539,11 +1539,10 @@ fn file_name(path: &str) -> String {
 const HELP: &str = "\
 scrying-glass: find the camera of each view of a part-grimoire chapter.
 
-Usage: scrying-glass [CHAPTER] [--aspect AXIS=VALUE]... [--renderer auto|gl|soft]
+Usage: scrying-glass [CHAPTER] [--aspect AXIS=VALUE]... [--renderer auto|soft]
 
 CHAPTER is the chapter folder, or its rubric.toml (default: the current folder).
-Start the glass with `part-grimoire gaze`. It then uses the Python of part-grimoire.
-If you start it directly, it uses `part-grimoire` from the PATH, or $PART_GRIMOIRE_PYTHON.";
+The glass uses `part-grimoire` from the PATH.";
 
 fn parse_args() -> Result<Summons, i32> {
     let mut summons = Summons { chapter: ".".into(), aspect: Vec::new(), renderer: None };

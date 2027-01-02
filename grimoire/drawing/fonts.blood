@@ -1,0 +1,117 @@
+/// The two fonts of the text in the pictures, and the place of each letter.
+namespace grimoire
+
+pub struct Fonts {
+    priv store: text.font.Store
+    priv regular: text.font.FaceId
+    priv bold: text.font.FaceId
+}
+
+/// A letter of a line of text. `x` is its place after the start of the line, in 1/64 of a pixel.
+@derive(Copy)
+pub struct Letter {
+    pub glyph: text.font.GlyphId
+    pub x: i64
+}
+
+/// The fonts from the bytes of two TrueType files.
+pub fn Fonts.of(move regular: Vec<u8>, move bold: Vec<u8>) -> Fonts fails { Error } {
+    let store = text.font.Store.new()
+    try {
+        let first = store.insert(regular)?
+        let second = store.insert(bold)?
+        Fonts { store, regular: first, bold: second }
+    } catch { e => fail Error { message: "can not read the font for the text in the pictures: $e" } }
+}
+
+pub fn Fonts.face(f: Fonts, is_bold: bool) -> text.font.Face from { f } {
+    // the two fonts are always in the store
+    let assert .Some(face) = f.store.face(if is_bold { f.bold } else { f.regular })
+    face
+}
+
+/// The size of a font is a whole number of pixels.
+priv fn font_pixels(size: f64) -> u64 { std.num.max(std.f64.round_ties_even(size), 1.0).to_u64() }
+
+/// The letters that the font joins to one letter, the longest ones first.
+priv const JOINED: [(str, str); 5] = [("ffi", "ﬃ"), ("ffl", "ﬄ"), ("ff", "ﬀ"), ("fi", "ﬁ"), ("fl", "ﬂ")]
+
+/// The line with one joined letter for `fi` and similar letters, if the font has it.
+priv fn with_joined(face: text.font.Face, line: str) -> str {
+    let out = line.clone()
+    for (letters, one) in JOINED {
+        for c in one.chars() { if face.glyph_id(c) is .Some(_) { out = out.replace(letters, one) } }
+    }
+    out
+}
+
+/// The letters of a line of text, and the width of the line in 1/64 of a pixel. Two letters can be nearer than their widths: this
+/// is the kerning of the font.
+pub fn Fonts.letters(f: Fonts, line: str, size: u64, is_bold: bool) -> (Vec<Letter>, i64) {
+    let face = f.face(is_bold)
+    let each = (64 * size).to_f64() / face.metrics().units_per_em.to_f64()
+    let out: Vec<Letter> = []
+    let (x, before): (i64, Option<text.font.GlyphId>) = (0, .None)
+    for c in with_joined(face, line).chars() {
+        let glyph = face.glyph_id(c) ?? text.font.GlyphId.NOTDEF
+        if before is .Some(b) { x += std.f64.round(face.kern_advance(b, glyph).to_f64() * each).to_i64() }
+        out.push(Letter { glyph, x })
+        x += std.f64.round(face.advance_width(glyph).to_f64() * each).to_i64()
+        before = .Some(glyph)
+    }
+    (out, x)
+}
+
+/// The width of a line of text in pixels.
+pub fn Fonts.width(f: Fonts, line: str, size: f64, is_bold: bool) -> f64 { f.letters(line, font_pixels(size), is_bold).1.to_f64() / 64.0 }
+
+/// The distance from the middle of a line of text down to the line on which the letters stand, in pixels.
+pub fn Fonts.middle(f: Fonts, size: u64, is_bold: bool) -> i64 {
+    let m = f.face(is_bold).metrics()
+    let each = size.to_f64() / m.units_per_em.to_f64()
+    let (above, below) = (std.f64.ceil(m.ascent.to_f64() * each).to_i64(), std.f64.ceil(-m.descent.to_f64() * each).to_i64())
+    (above - below + 1) / 2
+}
+
+test "a letter is 0.6 of the size wide in the test font" { assert font_for_tests()?.width("n", 20.0, false) == 12.0 }
+
+test "the width of a line is the sum of its letters" { assert font_for_tests()?.width("nnn", 20.0, false) == 36.0 }
+
+test "a space has its own width" { assert font_for_tests()?.width("n n", 20.0, false) == 30.0 }
+
+test "the letters A and V are nearer to each other" { assert font_for_tests()?.width("AV", 20.0, false) == 22.0 }
+
+test "the sequence of two letters is important for their distance" { assert font_for_tests()?.width("VA", 20.0, false) == 24.0 }
+
+test "a bold letter is wider" { assert font_for_tests()?.width("n", 20.0, true) == 14.0 }
+
+test "a letter that is not in the font has the width of the empty mark" { assert font_for_tests()?.width("é", 20.0, false) == 10.0 }
+
+test "the letters f and i stay two letters if the font can not join them" { assert font_for_tests()?.width("fi", 20.0, false) == 24.0 }
+
+test "the font joins the letters f and i" { assert font_for_tests()?.width("fi", 20.0, true) == 14.0 }
+
+test "an empty text has no width" { assert font_for_tests()?.width("", 20.0, false) == 0.0 }
+
+test "a font has a whole number of pixels" { assert font_for_tests()?.width("n", 20.4, false) == 12.0 }
+
+test "a font has one pixel or more" { assert font_pixels(0.2) == 1 }
+
+test "each letter starts at the end of the letter before it" { assert [l.x for l in font_for_tests()?.letters("nAV", 10, false).0] == [0, 384, 704] }
+
+test "the letters stand below the middle of the line" {
+    // the letters are 8 pixels above the line and 2 pixels below it
+    assert font_for_tests()?.middle(10, false) == 3
+}
+
+test "the middle of a line is a whole number of pixels" { assert font_for_tests()?.middle(15, false) == 5 }
+
+test "a file that is not a font is an error" {
+    let .Err(e) = try Fonts.of(std.bytes.of_str("no font"), []) else { assert false }
+    assert e.message.starts_with("can not read the font for the text in the pictures: ")
+}
+
+test "the middle of a line comes from the height of the normal letters or the bold letters" {
+    let f = Fonts.of(font_bytes(600), font_bytes(600, false, 1000))?
+    assert f.middle(10, false) == 3 && f.middle(10, true) == 4
+}

@@ -1,0 +1,45 @@
+/// The tables of the page text: the printed parts, and the files.
+namespace grimoire
+
+/// The table of the printed parts.
+priv fn parts_text(parts: Vec<PartFiles>, files: Vec<PageFile>) -> str {
+    let out = "## Printed parts\n\n| Part | Picture | Size | Filament | Files |\n| --- | --- | --- | --: | --- |\n"
+    for p in parts {
+        let links = std.text.join(["[${std.text.ascii_upper_str(l.0)}](${l.1})" for l in p.links], " · ")
+        let grams = if p.grams is .Some(g) { "${fixed(g, 1)} g" } else { "" }
+        let picture = if has_file(files, part_picture(p.name)) { "![${p.name}](${part_picture(p.name)})" } else { "" }
+        out.push("| ${p.name} | $picture | ${p.size} | $grams | $links |\n")
+    }
+    out
+}
+
+priv fn files_text(files: Vec<PageFile>) -> str {
+    let out = "## Contents of this page\n\n| File | Contents |\n| --- | --- |\n"
+    for f in files { out.push("| [${f.path}](${f.path}) | ${f.note} |\n") }
+    out
+}
+
+/// A printed part without a mass and without files.
+priv fn tables_phantom() -> PartFiles { PartFiles { name: "a", size: "P", grams: .None, links: [] } }
+
+test "the table of the printed parts has the size, the mass, and the links of a part" {
+    provide { badbloodcad.Kernel.Exact } {
+        let f = test_facts("")?
+        assert parts_text(f.parts, f.files).ends_with("| --: | --- |\n| a |  | P | 1.2 g | [STL](a.stl) · [DXF](a.dxf) |\n")
+    }
+}
+
+test "the table of the printed parts has empty cells for a part without a mass and without files" {
+    assert parts_text([tables_phantom()], []).ends_with("\n| a |  | P |  |  |\n")
+}
+
+test "the table of the printed parts has the picture of a part if the page has its file" {
+    assert parts_text([tables_phantom()], [test_file("images/parts/a.png")]).ends_with("\n| a | ![a](images/parts/a.png) | P |  |  |\n")
+}
+
+test "the list of the files has the link and the note of each file" {
+    provide { badbloodcad.Kernel.Exact } {
+        let f = test_facts("")?
+        assert files_text(f.files).ends_with("| --- | --- |\n| [a.stl](a.stl) | mesh |\n| [a.dxf](a.dxf) | outline |\n")
+    }
+}

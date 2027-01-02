@@ -1,0 +1,66 @@
+/// The questions of a page program. The page program can not start a program, so it asks the program that started it.
+///
+/// A question is one line on the standard output: the byte `ASK` and a JSON object. The answer is one line on the
+/// standard input: `{"ok": true, "data": ...}` or `{"ok": false, "error": "..."}`.
+namespace grimoire
+
+/// The byte before each question. No other text of a page program has this byte.
+pub const ASK: u8 = 1
+
+/// The question as one line. `kind` is `print`, `bed`, `pdf`, or `jev`.
+pub fn question_line(kind: str, data: str) -> str { "\u{1}${json_object([("ask", std.json.encode(kind)), ("data", data.clone())])}\n" }
+
+/// Ask a question, and give the data of the answer as JSON text.
+priv fn ask(kind: str, data: str) -> str needs { std.sys.Stdio } fails { Error } {
+    let line: Option<str> = try {
+        std.sys.Stdio.write_out(std.bytes.of_str(question_line(kind, data))[..])?
+        let reader = std.io.StdinLineReader.new(std.io.Options { max_line_bytes: 268_435_456 })
+        reader.next_line()? ?? ""
+    }
+    answer_data(line ?? "")?
+}
+
+/// The data of an answer.
+pub fn answer_data(line: str) -> str fails { Error } {
+    let answer = Fields.parse(std.bytes.of_str(line)[..], "the answer")?
+    if answer.text_of("error") is .Some(message) { fail Error { message } }
+    if answer.get("data") is .Some(v) { v.encode() } else { "null" }
+}
+
+pub fn good_answer(data: str) -> str { json_object([("ok", "true"), ("data", data.clone())]) }
+
+pub fn bad_answer(message: str) -> str { json_object([("ok", "false"), ("error", std.json.encode(message))]) }
+
+/// The error message of an answer. For the tests.
+priv fn answer_error(line: str) -> str { if (try answer_data(line)) is .Err(e) { e.message.clone() } else { "" } }
+
+test "a question gives the data of its answer" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.CaptureControl.feed_text("${good_answer("{\"a\":1}")}\n${bad_answer("no\nslicer")}\n")
+        assert ask("print", "[2]")? == "{\"a\":1}"
+    }
+}
+
+test "a question goes to the standard output as one line" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.CaptureControl.feed_text("${good_answer("1")}\n")
+        let _ = ask("print", "[2]")?
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == "\u{1}{\"ask\":\"print\",\"data\":[2]}\n"
+    }
+}
+
+test "a question line starts with the byte ASK" { assert question_line("a", "3").byte(0) == ASK }
+
+test "a question line has the kind and the data of the question" { assert question_line("jev", "3") == "\u{1}{\"ask\":\"jev\",\"data\":3}\n" }
+
+test "a good answer without data gives null" { assert answer_data("{\"ok\": true}")? == "null" }
+
+test "a bad answer is an error with the message of the answer" { assert answer_error(bad_answer("no \"x\"\n")) == "no \"x\"\n" }
+
+test "an answer that is not a JSON object is an error" { assert answer_error("[1]") == "the answer: the text is not a JSON object" }
+
+test "an empty answer is an error" { assert error_message(try answer_data("")) == "the answer: expected a JSON value, found Token.End at 1:1 (byte 0)" }
+
+test "a question to a program that stopped is an error" {
+    provide { std.sys.Stdio.Capture } { assert error_message(try ask("print", "1")) == "the answer: expected a JSON value, found Token.End at 1:1 (byte 0)" }
+}

@@ -1,0 +1,214 @@
+/// The file `interfaces.toml` in a folder of the remix library. Each table of the file is one interface.
+namespace grimoire
+
+/// The name of the file.
+priv const INTERFACES: str = "interfaces.toml"
+
+priv fn interface_keys() -> Vec<Key> {
+    joined(
+        [Key { name: "grow", kind: .Choice, choices: ["repeat", "trim"] }],
+        keys([
+            ("folder", .Text), ("title", .Text), ("pitch", .Number), ("slots", .Whole), ("up", .Point), ("source", .Text),
+            ("package", .Text), ("license", .Text),
+        ]),
+    )
+}
+
+priv fn remix_keys() -> Vec<Key> {
+    joined(
+        [Key { name: "file", kind: .Text, needed: true }, Key { name: "grow", kind: .Choice, choices: ["repeat", "trim"] }],
+        keys([("slots", .Whole), ("face", .Point)]),
+    )
+}
+
+/// Read the interfaces of the file at the path `file`. The name of an interface is the name of the folder and the name of
+/// the table. Its `folder` is relative to the file.
+priv fn read_interfaces(text: str, file: str) -> Vec<Interface> fails { Error } {
+    let raw = match try toml.parse(text) {
+        .Ok(.Table(entries)) => entries,
+        .Ok(_) => [],
+        .Err(e) => fail Error { message: "$file: ${e.msg} (at line ${e.line}, column ${e.col})" },
+    }
+    let folder = folder_of(file)
+    let out: Vec<Interface> = []
+    for e in raw {
+        let at = Place { file: file.clone(), table: "[${e.key}]" }
+        let row = rows(.Some(e.value.clone()), at)?
+        let files: Vec<str> = ["positive", "negative"]
+        check_table([x.clone() for x in row if !files.contains(x.key)], interface_keys(), at)?
+        let own = text_or(row, "folder", ".")
+        let i = Interface {
+            name: "${std.path.file_name(folder) ?? ""}.${e.key}", folder: std.path.normalize(if own.starts_with("/") { own } else { "$folder/$own" }),
+            positive: read_remix(row, "positive", at)?, negative: read_remix(row, "negative", at)?, title: text_or(row, "title", ""),
+            pitch: number_or(row, "pitch", 25.0), slots: slots_of(row, at)? ?? 1, grow: grow_of(row) ?? .Repeat,
+            up: vector_of(row, "up", at)? ?? SLIDE, source: text_or(row, "source", ""), package: text_or(row, "package", ""),
+            license: text_or(row, "license", ""),
+        }
+        match try i.check() {
+            .Ok(_) => out.push(i),
+            .Err(wrong) => fail Error { message: "$file: [${e.key}]: ${wrong.message}" },
+        }
+    }
+    out
+}
+
+/// A file of an interface: only its name, or a table.
+priv fn read_remix(row: Vec<toml.Entry>, role: str, at: Place) -> Option<Remix> fails { Error } {
+    let place = at.key(role)
+    match find_value(row, role) {
+        .None => .None,
+        .Some(.Str(file)) => .Some(Remix { file: file.clone() }),
+        .Some(value) => {
+            let own = rows(.Some(value), place)?
+            check_table(own, remix_keys(), place)?
+            .Some(Remix { file: text_or(own, "file", ""), slots: slots_of(own, place)?, grow: grow_of(own), face: vector_of(own, "face", place)? })
+        }
+    }
+}
+
+priv fn slots_of(row: Vec<toml.Entry>, at: Place) -> Option<u64> fails { Error } {
+    let .Some(value) = find_value(row, "slots") else { return .None }
+    if number(value) < 1.0 { fail at.key("slots").error("must be at least 1") }
+    .Some(number(value).to_u64())
+}
+
+priv fn grow_of(row: Vec<toml.Entry>) -> Option<Grow> {
+    match text_or(row, "grow", "") {
+        "trim" => .Some(.Trim),
+        "repeat" => .Some(.Repeat),
+        _ => .None,
+    }
+}
+
+priv fn vector_of(row: Vec<toml.Entry>, key: str, at: Place) -> Option<(f64, f64, f64)> fails { Error } {
+    let v = numbers(row, key)
+    if v.is_empty() { return .None }
+    if v == [0.0, 0.0, 0.0] { fail at.key(key).error("can not be [0, 0, 0]") }
+    .Some((v[0], v[1], v[2]))
+}
+
+/// A file with one interface. For the tests.
+priv const LATCH: str = """
+[latch]
+title = "Test latch"
+positive = "Tab.step"
+pitch = 20
+source = "https://example.com/latch"
+
+[latch.negative]
+file = "Channel.step"
+slots = 4
+grow = "trim"
+face = [0, 0, -2]
+"""
+
+/// The interface of `LATCH`. For the tests.
+priv fn interface_file_latch() -> Interface fails { Error } { read_interfaces(LATCH, "/lib/test/interfaces.toml")?[0].clone() }
+
+/// The second interface of a file, with a value for each key that `LATCH` does not have. For the tests.
+priv fn interface_file_bolt() -> Interface fails { Error } {
+    let bolt = "[bolt]\nnegative = 'B.step'\nfolder = '../other'\nup = [1, 0, 0]\nslots = 5\ngrow = 'trim'\npackage = 'Bolts'\nlicense = 'MIT'"
+    read_interfaces("$LATCH\n$bolt", "/lib/test/interfaces.toml")?[1].clone()
+}
+
+test "the name of an interface has the name of the folder and the name of the table" { assert interface_file_latch()?.name == "test.latch" }
+
+test "each table of a file is one interface" { assert interface_file_bolt()?.name == "test.bolt" }
+
+test "an interface of a file has its title" { assert interface_file_latch()?.title == "Test latch" }
+
+test "an interface of a file has its pitch" { assert interface_file_latch()?.pitch == 20.0 }
+
+test "an interface of a file has a pitch of 25 mm if the file gives none" { assert interface_file_bolt()?.pitch == 25.0 }
+
+test "an interface of a file has its source" { assert interface_file_latch()?.source == "https://example.com/latch" }
+
+test "an interface of a file has its package" { assert interface_file_bolt()?.package == "Bolts" }
+
+test "an interface of a file has its license" { assert interface_file_bolt()?.license == "MIT" }
+
+test "an interface with no folder uses the folder of its file" { assert interface_file_latch()?.folder == "/lib/test" }
+
+test "the folder of an interface is relative to the folder of its file" { assert interface_file_bolt()?.folder == "/lib/other" }
+
+test "the folder of an interface can be absolute" {
+    assert read_interfaces("[a]\npositive = 'a.step'\nfolder = '/x/y'", "/lib/t/interfaces.toml")?[0].folder == "/x/y"
+}
+
+test "an interface of a file has its up direction" { assert interface_file_bolt()?.up == (1.0, 0.0, 0.0) }
+
+test "an interface of a file slides out along y if the file gives no direction" { assert interface_file_latch()?.up == SLIDE }
+
+test "a table for a role gives the name of the STEP file" { assert interface_file_latch()?.file(.Negative)?.file == "Channel.step" }
+
+test "a text for a role is the name of the STEP file" { assert interface_file_latch()?.file(.Positive)?.file == "Tab.step" }
+
+test "a table for a role gives the number of slots" { assert interface_file_latch()?.file(.Negative)?.slots == 4 }
+
+test "a table for a role gives how the slots grow" { assert interface_file_latch()?.file(.Negative)?.grow == .Trim }
+
+test "a table for a role gives the face" { assert interface_file_latch()?.file(.Negative)?.face == (0.0, 0.0, -2.0) }
+
+test "an interface of a file has one slot if the file gives no number" { assert interface_file_latch()?.file(.Positive)?.slots == 1 }
+
+test "the slots of an interface are the slots of its STEP file" { assert interface_file_bolt()?.file(.Negative)?.slots == 5 }
+
+test "the grow of an interface is the grow of its STEP file" { assert interface_file_bolt()?.file(.Negative)?.grow == .Trim }
+
+/// The error of `read_interfaces` for a text. For the tests.
+priv fn interface_file_error(text: str) -> str { interface_file_error_at(text, "/l/t/interfaces.toml") }
+priv fn interface_file_error_at(text: str, file: str) -> str { message_of(match try read_interfaces(text, file) { .Ok(_) => .Ok(()), .Err(e) => .Err(e) }) }
+
+test "the error for a STEP file gives the path of the file and the name of the table" {
+    assert interface_file_error_at("[bolt.positive]\nslots = 1", "/x/a.toml") == "/x/a.toml: [bolt] positive needs \"file\""
+}
+
+test "the error for a number of slots gives the path of the file and the name of the table" {
+    assert interface_file_error_at("[bolt]\npositive = 'a.step'\nslots = 0", "/x/a.toml") == "/x/a.toml: [bolt] slots must be at least 1"
+}
+
+test "the error for a direction gives the path of the file and the name of the table" {
+    assert interface_file_error_at("[bolt]\npositive = 'a.step'\nup = [0, 0, 0]", "/x/a.toml") == "/x/a.toml: [bolt] up can not be [0, 0, 0]"
+}
+
+test "a number in place of an interface is an error" { assert interface_file_error("a = 1") == "/l/t/interfaces.toml: [a] must be a table" }
+
+test "an unknown key of an interface is an error" {
+    assert interface_file_error("[a]\npositive = 'a.step'\ncolour = 'red'") == "/l/t/interfaces.toml: [a] has an unknown key \"colour\""
+}
+
+test "a number in place of a STEP file is an error" { assert interface_file_error("[a]\npositive = 1") == "/l/t/interfaces.toml: [a] positive must be a table" }
+
+test "a table for the positive role needs a file" { assert interface_file_error("[a.positive]\nslots = 1") == "/l/t/interfaces.toml: [a] positive needs \"file\"" }
+
+test "a table for the negative role needs a file" { assert interface_file_error("[a.negative]\nslots = 1") == "/l/t/interfaces.toml: [a] negative needs \"file\"" }
+
+test "an interface of a file with 0 slots is an error" {
+    assert interface_file_error("[a]\npositive = 'a.step'\nslots = 0") == "/l/t/interfaces.toml: [a] slots must be at least 1"
+}
+
+test "a STEP file with 0 slots is an error" {
+    assert interface_file_error("[a.positive]\nfile = 'a.step'\nslots = 0") == "/l/t/interfaces.toml: [a] positive slots must be at least 1"
+}
+
+test "an interface of a file with no up direction is an error" {
+    assert interface_file_error("[a]\npositive = 'a.step'\nup = [0, 0, 0]") == "/l/t/interfaces.toml: [a] up can not be [0, 0, 0]"
+}
+
+test "a STEP file with no face direction is an error" {
+    assert interface_file_error("[a.positive]\nfile = 'a.step'\nface = [0, 0, 0]") == "/l/t/interfaces.toml: [a] positive face can not be [0, 0, 0]"
+}
+
+test "an unknown word for grow is an error" {
+    assert interface_file_error("[a]\npositive = 'a.step'\ngrow = 'x'") == "/l/t/interfaces.toml: [a] grow must be one of 'repeat', 'trim', not 'x'"
+}
+
+test "an interface of a file with no STEP file is an error" {
+    let want = "/l/t/interfaces.toml: [a]: interface 't.a': give a positive file, a negative file, or both"
+    assert interface_file_error("[a]\ntitle = 'x'") == want
+}
+
+test "the error for a text that is not TOML starts with the path of the file" {
+    let .Err(e) = try read_interfaces("[", "/l/t/interfaces.toml") else { assert false }
+    assert e.message.starts_with("/l/t/interfaces.toml: ")
+}

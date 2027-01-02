@@ -1,0 +1,44 @@
+/// The call of an MCP tool.
+namespace grimoire_cli
+
+/// The result of a tool. The text of an error goes to Claude, because Claude needs it to correct the chapter.
+priv fn call_tool(name: str, given: str, temporary: str) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock } fails { mcp.Error } {
+    for t in tools() {
+        if t.name != name { continue }
+        return match try use_tool(t, given, temporary) {
+            .Ok(r) => mcp.Tool.Result { content: r.content, structured: if r.data.is_empty() { .None } else { .Some(mcp.JsonValue.parse(r.data)?) } },
+            .Err(e) => mcp.Tool.Result.error("Error executing tool $name: ${e.message}"),
+        }
+    }
+    mcp.Tool.Result.error("Unknown tool: $name")
+}
+
+priv fn use_tool(t: Tool, given: str, temporary: str) -> ToolReply needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock } fails { grimoire.Error } {
+    let .Ok(values) = try std.json.Value.parse(given) else { fail grimoire.Error { message: "the arguments are not valid JSON" } }
+    let arguments = read_arguments(t.parameters, values)?
+    let work = work_folder(temporary)
+    let result = try run_tool(t.name, arguments, work)
+    try { remove_folder(work)? } catch { e => std.sys.Stdio.eprintln("WARNING: can not remove $work: $e") }
+    result?
+}
+
+/// The result of a tool on a disk that has only the chapter `/c`. The home folder has no packages.
+priv fn server_call(tool: str, given: str) -> mcp.Tool.Result fails { mcp.Error, std.sys.IoError } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sim.SimClockStore(), std.sim.SimClock, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        write_small_chapter("/c", "namespace x\n\npub fn talismans() {}\n")?
+        std.sys.Env.TestControl.set("GRIMOIRE_HOME", "/g")
+        write_test_file("/g/package.lock", "")?
+        call_tool(tool, given, "/t")?
+    }
+}
+
+test "the result of an unknown tool is an error with its name" { assert server_call("x", "{}")? == mcp.Tool.Result.error("Unknown tool: x") }
+
+test "the result of a tool without a necessary parameter is an error with the parameter" {
+    assert server_call("view", "{}")? == mcp.Tool.Result.error("Error executing tool view: page: this parameter must have a value")
+}
+
+test "each call of a tool has its own workspace in the temporary folder" {
+    let .Text { text, .. } = server_call("cast", "{\"chapter\":\"/c\"}")?.content[0] else { assert false }
+    assert text.starts_with("Error executing tool cast: can not make the workspace /t/grimoire-1-")
+}

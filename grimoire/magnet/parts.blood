@@ -1,0 +1,98 @@
+/// The reagents of a magnet: its two halves.
+namespace grimoire
+
+/// The color of the positive half, and of the negative half.
+pub const POSITIVE: str = "#c8352b"
+
+pub const NEGATIVE: str = "#2f5fc4"
+
+/// The reagents: the positive half, and the negative half. The negative half is a phantom, so the bill of materials has
+/// one magnet.
+pub fn Magnet.parts(m: Magnet) -> Vec<FastenerPart> needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let (out, is_entrapped) = (outward(m.direction), m.mount == .Entrapped)
+    let (positive, negative) = magnet_halves(m.size.d, m.size.h, !m.is_flipped)?
+    let half = FastenerPart {
+        name: m.size.name.clone(), solid: positive, at: moved(m.at, m.direction, m.top()), axis: out, direction: out, color: POSITIVE.clone(), role: .Magnet, is_entrapped,
+    }
+    [half.clone(), FastenerPart { solid: negative, color: NEGATIVE.clone(), is_phantom: true, ..half }]
+}
+
+test "a magnet has two halves, also with flip" {
+    provide { badbloodcad.Kernel.Exact } {
+        for m in magnet_flips()? { assert m.parts()?.len() == 2 }
+    }
+}
+
+test "the first half of a magnet has the color of the positive pole, also with flip" {
+    provide { badbloodcad.Kernel.Exact } {
+        for m in magnet_flips()? { assert m.parts()?[0].color == POSITIVE }
+    }
+}
+
+test "the second half of a magnet has the color of the negative pole, also with flip" {
+    provide { badbloodcad.Kernel.Exact } {
+        for m in magnet_flips()? { assert m.parts()?[1].color == NEGATIVE }
+    }
+}
+
+test "only the negative half of a magnet is a phantom, also with flip" {
+    provide { badbloodcad.Kernel.Exact } {
+        for m in magnet_flips()? { assert [p.is_phantom for p in m.parts()?] == [false, true] }
+    }
+}
+
+test "a half of a magnet has the name of the magnet, also with flip" {
+    provide { badbloodcad.Kernel.Exact } {
+        for m in magnet_flips()? { assert m.parts()?[0].name == "6x3 mm magnet" }
+    }
+}
+
+test "a half of a press-fit magnet is not entrapped, also with flip" {
+    provide { badbloodcad.Kernel.Exact } {
+        for m in magnet_flips()? { assert !m.parts()?[0].is_entrapped }
+    }
+}
+
+test "the positive half of a magnet is at the bottom of its hole" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(magnet_flips()?[0].parts()?[0].placed()?, 41.841260823, [-3.0, -3.0, 7.0, 3.0, 3.0, 8.5])?
+    }
+}
+
+test "the positive half of a magnet with flip is at the face" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(magnet_flips()?[1].parts()?[0].placed()?, 41.841260823, [-3.0, -3.0, 8.5, 3.0, 3.0, 10.0])?
+    }
+}
+
+test "a half of a magnet is around the point on the face" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = install_magnet("6x3", InstallMagnet { at: (10.0, 20.0, 30.0), ..magnet_down() })?.parts()?[0].placed()?.bounds()?
+        assert is_near(b.x0, 7.0) && is_near(b.y0, 17.0) && is_near(b.z0, 27.0)
+    }
+}
+
+test "a half of a magnet goes out on the side of the face in the exploded view" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert install_magnet("6x3", magnet_down())?.parts()?[0].direction == UP
+    }
+}
+
+test "the negative half of an imperial 1/4x1/8 magnet agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        let i = install_magnet("1/4x1/8", InstallMagnet { system: .Imperial, ..magnet_down() })?
+        assert is_near(i.parts()?[1].solid.volume()?, 49.911980192)
+    }
+}
+
+test "the positive half of an entrapped magnet agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(magnet_entrapped()?.parts()?[0].placed()?, 41.841260823, [-3.0, -7.3, 5.0, 3.0, -5.8, 11.0])?
+    }
+}
+
+test "a half of an entrapped magnet is entrapped" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert magnet_entrapped()?.parts()?[1].is_entrapped
+    }
+}

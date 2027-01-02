@@ -1,0 +1,78 @@
+/// The light on each triangle.
+namespace grimoire
+
+/// The color of each triangle. The light comes from the camera: one lamp at the top right, a weak one at the left.
+priv fn shade(all: Vec<Triangle>, colors: Vec<(f64, f64, f64)>, axes: Axes) -> Vec<(u8, u8, u8)> {
+    let key = lamp(axes, 0.65, 0.55, -0.5)
+    let fill = lamp(axes, -0.6, 0.2, -0.7)
+    let out: Vec<(u8, u8, u8)> = []
+    for t in all {
+        // the light falls on the side that the camera sees
+        let side = if dot(t.normal, axes.forward) > 0.0 { -1.0 } else { 1.0 }
+        let light = 0.42 + 0.55 * part(side * dot(t.normal, key)) + 0.2 * part(side * dot(t.normal, fill))
+        let (r, g, b) = colors[t.item.to_u64()]
+        out.push((level(r * light), level(g * light), level(b * light)))
+    }
+    out
+}
+
+/// The direction to a lamp, in the directions of the camera.
+priv fn lamp(axes: Axes, right: f64, up: f64, forward: f64) -> (f64, f64, f64) {
+    let v = moved(moved(moved(ORIGIN, axes.right, right), axes.up, up), axes.forward, forward)
+    let n = length(v)
+    (v.0 / n, v.1 / n, v.2 / n)
+}
+
+priv fn part(x: f64) -> f64 { std.f64.min(std.f64.max(x, 0.0), 1.0) }
+
+priv fn level(x: f64) -> u8 { (part(x) * 255.0).to_u8() }
+
+test "the faces of the test scene have the light of the Python version" {
+    let all = triangles(test_figures(), test_scene())?
+    let colors = shade(all, [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0)], camera_axes((-50.0, 30.0)))
+    let seen: Vec<(u8, u8, u8)> = []
+    for c in colors { if !seen.contains(c) { seen.push(c) } }
+    seen.sort()
+    // 0.583972744, 0.753924092, and 0.935480969 times 255
+    assert seen == [(0, 148, 0), (0, 192, 0), (0, 238, 0), (148, 0, 0), (192, 0, 0), (238, 0, 0)]
+}
+
+test "the light on a triangle changes the three values of its color" {
+    let t = Triangle { a: ORIGIN, b: ORIGIN, c: ORIGIN, normal: (0.0, 0.0, -1.0), item: 0 }
+    // the light from below is the minimum, 0.42
+    assert shade([t], [(1.0, 0.5, 0.25)], camera_axes((0.0, 0.0))) == [(107, 53, 26)]
+}
+
+test "a lamp with only the forward direction -2 is behind the camera" {
+    let front = camera_axes((0.0, 0.0))
+    assert is_close(lamp(front, 0.0, 0.0, -2.0), (0.0, -1.0, 0.0))
+}
+
+test "a lamp at the right and above the camera has the length 1" {
+    let front = camera_axes((0.0, 0.0))
+    assert is_close(lamp(front, 3.0, 4.0, 0.0), (0.6, 0.0, 0.8))
+}
+
+test "a part of light below 0 is 0" { assert part(-0.5) == 0.0 }
+
+test "a part of light between 0 and 1 does not change" { assert part(0.5) == 0.5 }
+
+test "a part of light above 1 is 1" { assert part(3.0) == 1.0 }
+
+test "a level of light goes down to a whole number" { assert level(0.999) == 254 }
+
+test "a level of light above 1 is 255" { assert level(1.7) == 255 }
+
+/// The light on a white triangle with this direction, from the front. For the tests.
+priv fn shade_white(normal: (f64, f64, f64)) -> u8 {
+    shade([Triangle { a: ORIGIN, b: ORIGIN, c: ORIGIN, normal, item: 0 }], [(1.0, 1.0, 1.0)], camera_axes((0.0, 0.0)))[0].0
+}
+
+/// Directions that the camera sees. For some of them the angle is very small. For the tests.
+priv const SHADE_SIDES: [(f64, f64, f64); 4] = [(0.0, -1.0, 0.0), (0.999, -0.0447, 0.0), (0.0, -0.05, 0.99875), (-0.8, -0.6, 0.0)]
+
+test "the two sides of a triangle have the same light" { for n in SHADE_SIDES { assert shade_white(n) == shade_white((-n.0, -n.1, -n.2)) } }
+
+test "a triangle that the camera sees has more light than the minimum" { for n in SHADE_SIDES { assert shade_white(n) > 107 } }
+
+test "a triangle in the direction of the view keeps its side" { assert shade_white((1.0, 0.0, 0.0)) > shade_white((-1.0, 0.0, 0.0)) }

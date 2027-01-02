@@ -1,0 +1,114 @@
+/// Find a view, an output, a reagent, or a rite of the rubric.
+namespace grimoire
+
+/// The view of a picture in the rubric, over its view in `visions.toml`.
+pub fn Rubric.stored_view(r: Rubric, key: str) -> ViewSpec { find_view(r.views, key).over(find_view(r.visions, key)) }
+
+/// True if the page must have this output. The guide also needs its table in the rubric.
+pub fn Rubric.wants(r: Rubric, output: str) -> bool {
+    if output == "guide" && !(r.guide is .Some(g) && g.enabled) { return false }
+    r.outputs.contains(output)
+}
+
+/// True if the parts get numbers: in the numbered exploded view and in the bill of materials.
+pub fn Rubric.has_numbers(r: Rubric) -> bool { r.numbers || r.wants("guide") }
+
+pub fn Rubric.reagent(r: Rubric, name: str) -> Option<Reagent> {
+    for x in r.reagents { if x.name == name { return .Some(x.clone()) } }
+    .None
+}
+
+/// How the guide shows an item.
+pub fn Rubric.words(r: Rubric, name: str) -> PartWords { if r.reagent(name) is .Some(x) { x.words.clone() } else { PartWords {} } }
+
+pub fn Rubric.rite(r: Rubric, key: str) -> Option<RiteText> {
+    for x in r.rites { if x.key == key { return .Some(x.clone()) } }
+    .None
+}
+
+/// A rubric with a zoom of 2 for the sigil. The file of the views has a camera and a zoom of 3 for it, and a distance for the exploded view.
+priv fn find_stored_rubric() -> Rubric fails { Error } {
+    let r = test_rubric("[scrying.sigil]\nzoom = 2")?
+    r.visions = [("sigil", ViewSpec { camera: .Some((1.0, 2.0)), zoom: .Some(3.0) }), ("unveiling", ViewSpec { explode: .Some(4.0) })]
+    r
+}
+
+test "a rubric has the words of an item for the guide" { assert test_rubric("[reagents.a]\nlabel = 'A'")?.words("a").label == "A" }
+
+test "an item that is not in the rubric has no words for the guide" { assert test_rubric("")?.words("a").label.is_empty() }
+
+test "a value of a view in the rubric replaces the value in visions.toml" {
+    let r = find_stored_rubric()?
+    assert r.stored_view("sigil").zoom == .Some(2.0)
+}
+
+test "a value of a view that is not in the rubric comes from visions.toml" {
+    let r = find_stored_rubric()?
+    assert r.stored_view("sigil").camera == .Some((1.0, 2.0))
+}
+
+test "a view that is only in visions.toml keeps its values" {
+    let r = find_stored_rubric()?
+    assert r.stored_view("unveiling").explode == .Some(4.0)
+}
+
+test "a view that the rubric and visions.toml do not have is empty" {
+    let r = find_stored_rubric()?
+    assert r.stored_view("talisman:a").is_empty()
+}
+
+test "a rubric wants no print files if [manifestation] has `enabled = false`" {
+    let r = test_rubric("[manifestation]\nenabled = false")?
+    assert !r.wants("manifestation")
+}
+
+test "a rubric wants the other outputs if [manifestation] has `enabled = false`" {
+    let r = test_rubric("[manifestation]\nenabled = false")?
+    assert r.wants("stl") && r.outputs.len() == 12
+}
+
+test "a rubric wants an output that the page selects" {
+    let one = test_rubric("[page]\noutputs = [\"text\"]")?
+    assert one.wants("text")
+}
+
+test "a rubric with the table [guide] wants the guide" { assert test_rubric("[guide]")?.wants("guide") }
+
+test "a rubric without the table [guide] does not want the guide" { assert !test_rubric("")?.wants("guide") }
+
+test "a rubric with `enabled = false` in [guide] does not want the guide" { assert !test_rubric("[guide]\nenabled = false")?.wants("guide") }
+
+test "a rubric with [guide] does not want the guide if the page does not select it" {
+    assert !test_rubric("[page]\noutputs = [\"text\"]\n[guide]")?.wants("guide")
+}
+
+test "the parts have numbers if the rubric wants the guide" { assert test_rubric("[guide]")?.has_numbers() }
+
+test "the parts have numbers if the page has `numbers = true`" { assert test_rubric("[page]\nnumbers = true")?.has_numbers() }
+
+test "the parts have no numbers in a usual rubric" { assert !test_rubric("")?.has_numbers() }
+
+test "a rubric does not want an output that the page does not select" {
+    let one = test_rubric("[page]\noutputs = [\"text\"]")?
+    assert !one.wants("stl")
+}
+
+test "a rubric finds a reagent by its name" {
+    let r = test_rubric("[reagents.a]\nprice = 1\n[reagents.b]\nprice = 2\n[rites.c]\ntitle = \"C\"")?
+    assert r.reagent("b") is .Some(x) && x.name == "b"
+}
+
+test "a rubric finds no reagent with the name of a rite" {
+    let r = test_rubric("[reagents.a]\nprice = 1\n[reagents.b]\nprice = 2\n[rites.c]\ntitle = \"C\"")?
+    assert r.reagent("c") is .None
+}
+
+test "a rubric finds a rite by its key" {
+    let r = test_rubric("[reagents.a]\nprice = 1\n[rites.c]\ntitle = \"C\"\n[rites.d]\ntitle = \"D\"")?
+    assert r.rite("d") is .Some(y) && y.title == "D"
+}
+
+test "a rubric finds no rite with the name of a reagent" {
+    let r = test_rubric("[reagents.a]\nprice = 1\n[rites.c]\ntitle = \"C\"\n[rites.d]\ntitle = \"D\"")?
+    assert r.rite("a") is .None
+}

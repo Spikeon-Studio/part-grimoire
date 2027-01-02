@@ -14,7 +14,7 @@ Describe the part here.
 | Printed parts | 2 |
 | Filament (PLA, solid volume, 100 % infill) | 29.4 g |
 | Cost of the parts | $0.87 |
-| Print time (Bambu Lab P1S 0.4 nozzle) | 0 h 19 min |
+| Print time (Bambu Lab P1S 0.4 nozzle) | 0 h 20 min |
 | Filament from the slicer | 12.2 g |
 
 ## Printed parts
@@ -78,4 +78,4 @@ You need:
 | [README.md](README.md) | the page text (documentation) |
 | [build.json](build.json) | the build record: build hash, cameras, warnings, and file checksums |
 
-Made by part-grimoire. Build hash: `3d5a233c6d1a`.
+Made by part-grimoire. Build hash: `ce0109ae23e5`.

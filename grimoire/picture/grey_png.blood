@@ -1,0 +1,69 @@
+/// A grey picture as a PNG file. The package `image` writes only colors, and the program `glass` reads only a grey map.
+namespace grimoire
+
+/// The bytes of a grey PNG file. It has the values of red.
+priv fn grey_png(p: Picture) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    let head = std.bytes.Bytes.new()
+    head.push_u32_be(p.width.to_u32())
+    head.push_u32_be(p.height.to_u32())
+    // 8 bits for each value, and the kind 0 is grey
+    head.push_bytes([8, 0, 0, 0, 0])
+    push_chunk(mut out, "IHDR", head.view_of())
+    push_chunk(mut out, "IDAT", std.compress.deflate.deflate_zlib_level(grey_rows(p), 6)[..])
+    push_chunk(mut out, "IEND", [])
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn push_chunk(mut out: std.bytes.Bytes, name: str, data: [u8]) {
+    out.push_u32_be(data.len().to_u32())
+    let start = out.len()
+    out.push_str(name)
+    out.push_bytes(data)
+    let sum = std.hash.crc32(out.view_of()[start..])
+    out.push_u32_be(sum)
+}
+
+/// The rows with a mark 2 before each row: each value is the difference from the value above it. Then the file is small.
+priv fn grey_rows(p: Picture) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity((p.width + 1) * p.height)
+    for y in 0..p.height {
+        out.push(2)
+        for x in 0..p.width {
+            let at = y * p.width + x
+            out.push(if y == 0 { p.pixels[4 * at] } else { p.pixels[4 * at].wrapping_sub(p.pixels[4 * (at - p.width)]) })
+        }
+    }
+    out
+}
+
+test "the header of a grey PNG file has the size, 8 bits, and the kind grey" { assert grey_png(png_test_picture())[16..29] == [0, 0, 0, 5, 0, 0, 0, 6, 8, 0, 0, 0, 0] }
+
+test "a grey PNG file keeps the size of the picture" {
+    let same = read_picture(grey_png(png_test_picture())[..], "a")?
+    assert same.width == 5 && same.height == 6
+}
+
+test "each pixel of a grey PNG file has the value of red" {
+    let p = png_test_picture()
+    let same = read_picture(grey_png(p)[..], "a")?
+    for i in 0..30u64 {
+        let v = p.pixels[4 * i]
+        assert same.pixels[4 * i..4 * i + 4] == [v, v, v, 255]
+    }
+}
+
+test "a row of a grey file has a mark, and the differences from the row above it" { assert grey_rows(Picture { width: 2, height: 2, pixels: [1, 0, 0, 255, 2, 0, 0, 255, 4, 0, 0, 255, 1, 0, 0, 255] }) == [2, 1, 2, 2, 3, 255] }
+
+test "an empty chunk of a PNG file has the length 0, its name, and its check sum" {
+    let out = std.bytes.Bytes.new()
+    push_chunk(mut out, "IEND", [])
+    assert out.view_of() == [0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]
+}
+
+test "a chunk of a PNG file has its data after its name" {
+    let out = std.bytes.Bytes.new()
+    push_chunk(mut out, "IDAT", [7, 8, 9])
+    assert out.view_of()[0..11] == [0, 0, 0, 3, 0x49, 0x44, 0x41, 0x54, 7, 8, 9]
+}

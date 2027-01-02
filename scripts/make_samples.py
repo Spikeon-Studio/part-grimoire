@@ -4,10 +4,10 @@ Each sample page is one complete page, as the cast writes it. The script also wr
 output of `scry` and `cast` to examples/<chapter>/output/terminal/, so the example READMEs can
 show real output.
 
-Run: python scripts/make_samples.py [chapter ...]
+Run: python3 scripts/make_samples.py [chapter ...]
+First build the command: container/run.sh 'blood build grimoire_cli.main -o out/grimoire --release'
 The familiar (Bambu Studio) must be available, else the pages have no manifestation.
 """
-import os
 import shutil
 import subprocess
 import sys
@@ -25,12 +25,10 @@ SAMPLES = {
 }
 
 
-def run(args, cwd):
-    """Run part-grimoire in cwd and return its terminal output. Stop if the command fails."""
-    env = {**os.environ, 'PYTHONPATH': str(ROOT / 'src')}
-    proc = subprocess.run([sys.executable, '-m', 'partgrimoire', *args], cwd=cwd, env=env, text=True,
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    if proc.returncode:
+def run(args, cwd, good=(0,)):
+    """Run part-grimoire in cwd and return its terminal output. Stop if the exit code is not good."""
+    proc = subprocess.run([ROOT / 'bin/part-grimoire', *args], cwd=cwd, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if proc.returncode not in good:
         sys.exit(f'part-grimoire {" ".join(args)} failed:\n{proc.stdout}')
     return proc.stdout
 
@@ -39,9 +37,10 @@ def make(chapter, page):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         shutil.copytree(ROOT / 'examples' / chapter, tmp / chapter,
-                        ignore=shutil.ignore_patterns('output', 'pages', '__pycache__', 'README.md'))
+                        ignore=shutil.ignore_patterns('output', 'pages', 'package.blood', 'README.md'))
         # The cast prints absolute paths. Remove the temporary folder from them.
-        scry = run(['scry', chapter], tmp).replace(f'{tmp.resolve()}/', '')
+        # scry gives the exit code 1 if a reagent has no price
+        scry = run(['scry', chapter], tmp, good=(0, 1)).replace(f'{tmp.resolve()}/', '')
         cast = run(['cast', chapter], tmp).replace(f'{tmp.resolve()}/', '')
         out = ROOT / 'examples' / chapter / 'output'
         shutil.rmtree(out, ignore_errors=True)

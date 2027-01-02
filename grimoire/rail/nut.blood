@@ -1,0 +1,171 @@
+/// The nuts for the slot of a rail.
+namespace grimoire
+
+/// How the nut goes into the slot.
+/// - `SlideIn`: from the end of the rail.
+/// - `DropIn`: from the front at each point. It turns into its place, and a spring ball holds it.
+/// - `RockIn`: from the front. It turns 90 degrees when a person tightens the screw.
+@derive(Copy, Eq)
+pub enum NutStyle { SlideIn, DropIn, RockIn }
+
+pub const NUT_STYLES: [NutStyle; 3] = [.SlideIn, .DropIn, .RockIn]
+
+pub fn read_nut_style(text: str) -> NutStyle fails { Error } { NUT_STYLES[choice(text, ["slide_in", "drop_in", "rock_in"], "style")?] }
+
+priv fn style_name(style: NutStyle) -> str {
+    match style {
+        .SlideIn => "slide-in T-nut",
+        .DropIn => "drop-in T-nut",
+        .RockIn => "rock-in T-nut",
+    }
+}
+
+/// The nut is this much narrower than the slot.
+priv const RAIL_FIT: f64 = 0.4
+
+/// The size of the thread: M3 is 3 mm.
+priv fn nut_thread(size: str, s: RailSeries) -> f64 fails { Error } {
+    if !s.sizes.contains(size) {
+        fail Error { message: "there is no T-nut ${quoted(size)}; the nuts of the ${s.name} series are ${std.text.join(s.sizes, ", ")}" }
+    }
+    System.Metric.size(size)?.d
+}
+
+/// A nut for the slot of a rail. The seat is the outer face of the rail. The nut is below the seat, and its long side is
+/// along y.
+pub fn t_nut(style: NutStyle, size: str, series: str) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let s = rail_series(series)?
+    let d = nut_thread(size, s)?
+    let long = if style == .RockIn { 6.0 } else { 10.0 }
+    let (tongue_w, h) = (s.opening - RAIL_FIT, s.depth - s.lip - 1.0)
+    let tongue = badbloodcad.cube(tongue_w, long, s.lip - 0.2)?.translate(x: -tongue_w / 2.0, y: -long / 2.0, z: -s.lip)?
+    let room = slot(s)?.translate(y: -s.size / 2.0)?.offset(-RAIL_FIT / 2.0, join: .Miter)?
+    let inside = across(room, long + 2.0)?
+    let hole = badbloodcad.cylinder(h: s.depth + 2.0, d: d * 0.85)?.translate(z: -s.depth - 1.0)?
+    tongue.add(nut_body(style, s, long, h)?)?.common(inside)?.cut(hole)?
+}
+
+/// The solid of a profile (x, z) with this width along y. The middle is at y = 0.
+priv fn across(profile: badbloodcad.Shape, width: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    profile.extrude(width)?.rotate(x: 90.0)?.translate(y: width / 2.0)?
+}
+
+/// The part of the nut behind the lips. `h` is its height.
+priv fn nut_body(style: NutStyle, s: RailSeries, long: f64, h: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let (w, narrow, top) = ((s.cavity - RAIL_FIT) / 2.0, (s.opening - RAIL_FIT) / 2.0, -s.lip)
+    match style {
+        .SlideIn => badbloodcad.cube(2.0 * w, long, h)?.translate(x: -w, y: -long / 2.0, z: top - h)?,
+        .DropIn => {
+            // one side has an angle, so that the nut turns into the slot
+            let body = badbloodcad.polygon([(-w, top), (w, top), (w, top - 0.4 * h), (narrow, top - h), (-w, top - h)])?
+            across(body, long)?.add(badbloodcad.sphere(d: 2.0)?.translate(x: w - 1.5, z: top - 0.3 * h)?)?
+        }
+        .RockIn => {
+            // two corners are cut, so that the nut can turn in the slot
+            let body = across(badbloodcad.polygon([(-w, top), (w, top), (w - 1.5, top - h), (-w + 1.5, top - h)])?, long)?
+            let c = 0.45 * long
+            let corner = badbloodcad.cube(2.0 * c, 2.0 * c, h + 2.0)?.translate(x: -c, y: -c, z: top - h - 1.0)?.rotate(z: 45.0)?
+            body.cut(corner.translate(x: w, y: long / 2.0)?)?.cut(corner.translate(x: -w, y: -long / 2.0)?)?
+        }
+    }
+}
+
+/// The name of a nut in the bill of materials: `M5 slide-in T-nut, 2020`.
+pub fn t_nut_name(style: NutStyle, size: str, series: str) -> str fails { Error } { "$size ${style_name(style)}, ${rail_series(series)?.name}" }
+
+test "a slide-in T-nut M5 agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } { assert is_like(t_nut(.SlideIn, "M5", "2020")?, 329.379502324, [-5.3, -5.0, -5.1, 5.3, 5.0, -0.2])? }
+}
+
+test "a slide-in T-nut M3 agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } { assert is_like(t_nut(.SlideIn, "M3", "2020")?, 373.867595891, [-5.3, -5.0, -5.1, 5.3, 5.0, -0.2])? }
+}
+
+test "a drop-in T-nut M5 agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } { assert is_like(t_nut(.DropIn, "M5", "2020")?, 322.673428062, [-5.3, -5.0, -5.1, 5.3, 5.0, -0.2])? }
+}
+
+test "a drop-in T-nut M3 agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } { assert is_like(t_nut(.DropIn, "M3", "2020")?, 367.161521630, [-5.3, -5.0, -5.1, 5.3, 5.0, -0.2])? }
+}
+
+test "a rock-in T-nut M5 agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } { assert is_like(t_nut(.RockIn, "M5", "2020")?, 130.740909268, [-5.209091, -3.0, -5.1, 5.209091, 3.0, -0.2])? }
+}
+
+test "a rock-in T-nut M3 agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } { assert is_like(t_nut(.RockIn, "M3", "2020")?, 175.229002836, [-5.209091, -3.0, -5.1, 5.209091, 3.0, -0.2])? }
+}
+
+/// The volume that a T-nut M5 and its rail have in common.
+priv fn t_nut_overlap(style: NutStyle) -> f64 needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let placed = t_nut(style, "M5", "2020")?.orient((0.0, 1.0, 0.0), origin: (0.0, 10.0, -20.0), x_axis: .Some((1.0, 0.0, 0.0)))?
+    rail(50.0, "2020")?.common(placed)?.volume()?
+}
+
+test "a slide-in T-nut fits in the slot of a rail" {
+    provide { badbloodcad.Kernel.Exact } { assert t_nut_overlap(.SlideIn)? < 1e-6 }
+}
+
+test "a drop-in T-nut fits in the slot of a rail" {
+    provide { badbloodcad.Kernel.Exact } { assert t_nut_overlap(.DropIn)? < 1e-6 }
+}
+
+test "a rock-in T-nut fits in the slot of a rail" {
+    provide { badbloodcad.Kernel.Exact } { assert t_nut_overlap(.RockIn)? < 1e-6 }
+}
+
+/// The box around the body of a T-nut that is 6 mm long and 3 mm high.
+priv fn t_nut_body_box(style: NutStyle) -> badbloodcad.Bounds needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } { nut_body(style, rail_series("2020")?, 6.0, 3.0)?.bounds()? }
+
+test "the body of a slide-in T-nut starts at the inner side of the lips" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(t_nut_body_box(.SlideIn)?.z1, -1.8) }
+}
+
+test "the body of a rock-in T-nut starts at the inner side of the lips" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(t_nut_body_box(.RockIn)?.z1, -1.8) }
+}
+
+test "the spring ball of a drop-in T-nut goes 0.1 mm above its body" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(t_nut_body_box(.DropIn)?.z1, -1.7) }
+}
+
+test "the body of a slide-in T-nut has the height that the caller gives" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(t_nut_body_box(.SlideIn)?.z0, -4.8) }
+}
+
+test "the body of a drop-in T-nut has the height that the caller gives" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(t_nut_body_box(.DropIn)?.z0, -4.8) }
+}
+
+test "the body of a rock-in T-nut has the height that the caller gives" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(t_nut_body_box(.RockIn)?.z0, -4.8) }
+}
+
+test "the profile of a T-nut becomes a solid with its middle at y = 0" {
+    provide { badbloodcad.Kernel.Exact } { assert is_like(across(badbloodcad.square(2.0, 3.0)?, 8.0)?, 48.0, [0.0, -4.0, 0.0, 2.0, 4.0, 3.0])? }
+}
+
+test "a T-nut is 0.4 mm narrower than the slot of its rail" { assert RAIL_FIT == 0.4 }
+
+test "the name of a T-nut has its size, its style, and its series" { assert t_nut_name(.RockIn, "M4", "2020")? == "M4 rock-in T-nut, 2020" }
+
+test "the name of a T-nut has the style that the caller gives" { assert t_nut_name(.SlideIn, "M4", "2020")? == "M4 slide-in T-nut, 2020" }
+
+test "the name of the style DropIn is drop-in T-nut" { assert style_name(.DropIn) == "drop-in T-nut" }
+
+test "the name of the style SlideIn is slide-in T-nut" { assert style_name(.SlideIn) == "slide-in T-nut" }
+
+test "the text of a T-nut style can have a hyphen" { assert read_nut_style("drop-in")? == .DropIn }
+
+test "the thread of a T-nut M4 has a diameter of 4 mm" { assert nut_thread("M4", rail_series("2020")?)? == 4.0 }
+
+test "an unknown T-nut style is an error that lists the styles" {
+    let .Err(e) = try read_nut_style("glue_in") else { assert false }
+    assert e.message == "style must be one of slide_in, drop_in, rock_in, not 'glue_in'"
+}
+
+test "a T-nut size that the rail does not have is an error that lists the sizes" {
+    let .Err(e) = try nut_thread("M8", rail_series("2020")?) else { assert false }
+    assert e.message == "there is no T-nut 'M8'; the nuts of the 2020 series are M3, M4, M5"
+}

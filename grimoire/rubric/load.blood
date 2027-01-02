@@ -1,0 +1,141 @@
+/// Find the rubric of a chapter on the disk.
+namespace grimoire
+
+/// The file `rubric.toml` or `rubric.json` of a chapter folder, or the path itself if it is a file.
+pub fn find_rubric(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    let folder = if path.len() > 1 && path.ends_with("/") { path[..path.len() - 1].clone() } else { path.clone() }
+    if is_file(folder) { return folder }
+    for name in ["rubric.toml", "rubric.json"] { if is_file("$folder/$name") { return "$folder/$name" } }
+    fail Error { message: "$path: no rubric.toml or rubric.json found" }
+}
+
+/// Read the rubric and the file of the views, and make sure that its incantation is a Blood file that exists.
+pub fn load_rubric(file: str) -> Rubric needs { std.sys.Fs } fails { Error } {
+    let r = read_rubric(read_text(file)?, file)?
+    let name = r.chapter.incantation
+    if !name.ends_with(".blood") { fail Error { message: "$file: the incantation $name must be a Blood file (.blood)" } }
+    if !is_file("${folder_of(file)}/$name") { fail Error { message: "$file: the incantation $name does not exist" } }
+    let visions = "${folder_of(file)}/$VISIONS"
+    if is_file(visions) { r.visions = read_visions(read_text(visions)?, visions)? }
+    r
+}
+
+/// A disk with a chapter in the folder `/c`. For the tests.
+priv fn write_chapter() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/c")?
+    std.sys.Fs.write("/c/x.blood", std.bytes.of_str("namespace x"))?
+    std.sys.Fs.write("/c/rubric.toml", std.bytes.of_str(HEAD))?
+}
+
+test "the rubric of a folder is its file rubric.toml" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_chapter()?
+        assert find_rubric("/c")? == "/c/rubric.toml"
+    }
+}
+
+test "the path of a folder with a rubric can end with `/`" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_chapter()?
+        assert find_rubric("/c/")? == "/c/rubric.toml"
+    }
+}
+
+test "the path of a rubric gives the same path" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_chapter()?
+        assert find_rubric("/c/rubric.toml")? == "/c/rubric.toml"
+    }
+}
+
+test "the folder of a rubric can have a relative path" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_work_file("c/rubric.toml", std.bytes.of_str("a"))?
+        assert find_rubric("c/")? == "c/rubric.toml"
+    }
+}
+
+test "the folder of a rubric can be the root" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_work_file("/rubric.toml", std.bytes.of_str("a"))?
+        assert find_rubric("/")? == "//rubric.toml"
+    }
+}
+
+test "a folder that does not exist has no rubric" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_chapter()?
+        assert error_message(try find_rubric("/d")) == "/d: no rubric.toml or rubric.json found"
+    }
+}
+
+test "a folder with rubric.toml and rubric.json gives rubric.toml" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_chapter()?
+        std.sys.Fs.write("/c/rubric.json", std.bytes.of_str("{}"))?
+        assert find_rubric("/c")? == "/c/rubric.toml"
+    }
+}
+
+test "the path of a rubric in JSON gives the same path" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_work_file("/c/rubric.json", std.bytes.of_str("{}"))?
+        assert find_rubric("/c/rubric.json")? == "/c/rubric.json"
+    }
+}
+
+test "a folder with only rubric.json gives rubric.json" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_work_file("/c/rubric.json", std.bytes.of_str("{}"))?
+        assert find_rubric("/c")? == "/c/rubric.json"
+    }
+}
+
+test "`load_rubric` reads a rubric in JSON" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_chapter()?
+        std.sys.Fs.write("/c/rubric.json", std.bytes.of_str(JSON_RUBRIC))?
+        assert load_rubric("/c/rubric.json")?.chapter.name == "x"
+    }
+}
+
+test "`load_rubric` reads the chapter of the file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_chapter()?
+        assert load_rubric("/c/rubric.toml")?.chapter.name == "x"
+    }
+}
+
+test "a rubric without the file visions.toml has no visions" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_chapter()?
+        assert load_rubric("/c/rubric.toml")?.visions.is_empty()
+    }
+}
+
+test "`load_rubric` also reads the views in visions.toml" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_chapter()?
+        std.sys.Fs.write("/c/visions.toml", std.bytes.of_str("[sigil]\nzoom = 2"))?
+        assert load_rubric("/c/rubric.toml")?.stored_view("sigil").zoom == .Some(2.0)
+    }
+}
+
+/// The error for a rubric with this incantation.
+priv fn load_error(incantation: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_chapter()?
+    std.sys.Fs.write("/c/rubric.toml", std.bytes.of_str(HEAD.replace("x.blood", incantation)))?
+    error_message(try load_rubric("/c/rubric.toml"))
+}
+
+test "`load_rubric` refuses an incantation that is not a Blood file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        assert load_error("x.py")? == "/c/rubric.toml: the incantation x.py must be a Blood file (.blood)"
+    }
+}
+
+test "`load_rubric` refuses an incantation that does not exist" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        assert load_error("y.blood")? == "/c/rubric.toml: the incantation y.blood does not exist"
+    }
+}

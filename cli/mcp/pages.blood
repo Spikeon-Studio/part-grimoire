@@ -1,0 +1,96 @@
+/// The folders of the pages that a cast made.
+namespace grimoire_cli
+
+priv const RECORD: str = "build.json"
+
+priv const BOM: str = "bom.json"
+
+/// The page folders at a path: the page itself, or all the cast pages of a chapter.
+priv fn pages_of(path: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { grimoire.Error } {
+    let full = full_path(path)
+    if grimoire.is_file("$full/$RECORD") { return [full] }
+    let folder = if grimoire.is_file(full) { grimoire.folder_of(full) } else { full }
+    let out: Vec<str> = []
+    for a in folders_in(folder) {
+        add_page(mut out, a)
+        for b in folders_in(a) { add_page(mut out, b) }
+    }
+    if out.is_empty() { fail grimoire.Error { message: "$folder is not a page and has no cast pages: cast the chapter first" } }
+    // the folder `a` and the pages in it come before the folder `a-b`
+    out.sort_by({ a, b => if a.replace("/", "\u{1}") < b.replace("/", "\u{1}") { .Less } else { .Greater } })
+    out
+}
+
+priv fn add_page(mut out: Vec<str>, folder: str) needs { std.sys.Fs } {
+    if !name_of(folder).starts_with(".") && grimoire.is_file("$folder/$RECORD") { out.push(folder.clone()) }
+}
+
+/// The full paths of the folders in a folder.
+priv fn folders_in(folder: str) -> Vec<str> needs { std.sys.Fs } { ["$folder/${e.name}" for e in entries_in(folder) if e.kind == .Dir] }
+
+/// The entries of a folder, in the sequence of their names. A folder that does not exist has no entries.
+priv fn entries_in(folder: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
+    let .Ok(list) = try std.sys.Fs.list(folder) else { return [] }
+    list.sort_by({ a, b => if a.name < b.name { .Less } else { .Greater } })
+    list
+}
+
+/// The last part of a path.
+priv fn name_of(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+/// A red PNG picture of 8 x 4 pixels. For the tests.
+priv const RED_PICTURE: str = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAAFklEQVR42mM8ISf3nwEPYGIgAChXAAAG1QIL/wZWPwAAAABJRU5ErkJggg=="
+
+/// Two pages of the chapter `/c`. For the tests.
+priv fn write_test_pages() needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let red = std.enc.base64_decode_vec(std.bytes.of_str(RED_PICTURE)[..], .Standard)?
+    for page in ["/c/pages/x", "/c/pages/x--n-2"] {
+        write_test_file("$page/build.json", "{\"variant\":{\"n\":2},\"warnings\":[\"be careful\"],\"files\":[1]}")?
+        write_test_file("$page/README.md", "# X")?
+        for file in ["thumbnail.png", "parts/lid.png", "steps/01-lid.png", "steps/02-a-b.png", "steps/x.png"] {
+            std.sys.Fs.make_dir_all(grimoire.folder_of("$page/images/$file"))?
+            std.sys.Fs.write("$page/images/$file", red)?
+        }
+    }
+    write_test_file("/c/pages/x/bom.json", "{\"total\":1.5,\"unpriced\":[\"a\"],\"lines\":[{\"name\":\"a\"}]}")?
+    write_test_file("/c/pages/x.zip", "z")?
+    for other in ["/c/pages/.x-old/build.json", "/c/rubric.toml", "/c/pages/y/a.txt"] { write_test_file(other, "")? }
+}
+
+/// The pages at a path of the disk of `write_test_pages`, or the message of the error. For the tests.
+priv fn pages_found(path: str) -> Vec<str> fails { std.sys.IoError, std.Malformed } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        write_test_pages()?
+        match try pages_of(path) {
+            .Ok(pages) => pages,
+            .Err(e) => [e.message],
+        }
+    }
+}
+
+test "the folder of a chapter gives all its pages" { assert pages_found("/c")? == ["/c/pages/x", "/c/pages/x--n-2"] }
+
+test "the folder of the pages gives all the pages" { assert pages_found("/c/pages")? == ["/c/pages/x", "/c/pages/x--n-2"] }
+
+test "the rubric of a chapter gives all its pages" { assert pages_found("/c/rubric.toml")? == ["/c/pages/x", "/c/pages/x--n-2"] }
+
+test "the folder of a page gives only this page" { assert pages_found("/c/pages/x")? == ["/c/pages/x"] }
+
+test "a folder that does not exist has no pages" { assert pages_found("/none")? == ["/none is not a page and has no cast pages: cast the chapter first"] }
+
+test "a file in a folder without pages gives an error with the folder" {
+    assert pages_found("/c/pages/y/a.txt")? == ["/c/pages/y is not a page and has no cast pages: cast the chapter first"]
+}
+
+test "the pages in a folder come before the page with a longer name" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        write_test_file("/s/a-b/build.json", "")?
+        write_test_file("/s/a/c/build.json", "")?
+        assert pages_of("/s")? == ["/s/a/c", "/s/a-b"]
+    }
+}
+
+test "the name of a page is the last part of its path" { assert name_of("/c/pages/x") == "x" }

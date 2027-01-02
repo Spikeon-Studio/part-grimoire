@@ -1,0 +1,179 @@
+/// The steps of the guide: the pauses of the print, the rites, and the pages of the rubric.
+namespace grimoire
+
+/// The pages that a person adds. `is_first` selects the pages before the steps, or the pages after them.
+priv fn guide_pages(g: GuideFacts, is_first: bool) -> str {
+    let out = ""
+    for page in g.words.pages {
+        if page.is_first != is_first { continue }
+        out.push("<section><h2>${escaped_html(page.title)}</h2>")
+        for b in page.blocks {
+            let view = if b.figure.is_empty() { "" } else { g.figure(b.figure) }
+            let text = markdown_html(b.text)
+            out.push(if b.is_beside && !view.is_empty() { "<div class=\"block beside\">$view<div>$text</div></div>" } else { "<div class=\"block\">$view$text</div>" })
+        }
+        out.push("</section>")
+    }
+    out
+}
+
+/// The steps of the pauses of the print, for the entrapped items.
+priv fn guide_pauses(g: GuideFacts) -> str fails { badbloodcad.Error } {
+    let out = ""
+    for k in 0..g.bound.pauses.len() {
+        let p = g.bound.pauses[k].clone()
+        out.push("<div class=\"step\"><h2>Pause ${k + 1} of the print: ${escaped_html(p.talisman)} at ${general(p.z)} mm</h2><div class=\"grid\">")
+        out.push("<div class=\"pic\">${g.picture(pause_picture(k, p.talisman), "Pause ${k + 1}")}</div><div>${g.chips(p.items)?}")
+        out.push("<p>The print stops here. Put in the items, and then continue the print.</p></div></div></div>")
+    }
+    if out.is_empty() { out } else { "<section><h2>During the print</h2>$out</section>" }
+}
+
+/// All the rites.
+priv fn guide_steps(g: GuideFacts) -> str fails { badbloodcad.Error } {
+    let out = ""
+    for n in 0..g.bound.rites.len() { out.push(guide_step(g, n)?) }
+    if out.is_empty() { out } else { "<section>$out</section>" }
+}
+
+/// A rite: its picture, its parts, its warnings, and its text. A rite with wires has the picture of the pins and the table of the wires.
+priv fn guide_step(g: GuideFacts, n: u64) -> str fails { badbloodcad.Error } {
+    let rite = g.bound.rites[n].clone()
+    let words = g.build.rubric.rite(rite.key) ?? RiteText { key: "", title: "", text: "" }
+    let body = markdown_html(first_text([words.text.clone(), rite.text.clone()]))
+    let stop = "${notice_box(words.warnings, "Warning")}${notice_box(words.cautions, "Caution")}"
+    let chips = g.chips([i.name.clone() for i in g.bound.items if i.rite == rite.key && !i.is_phantom])?
+    let head = "<h2><span>${n + 1}</span>${escaped_html(g.heading(rite))}</h2>"
+    if g.bound.wiring(rite.key) is .Some(w) {
+        let view = g.picture(wiring_picture(n, rite.key), "The pins and the wires")
+        return "<div class=\"step\">$head$chips$stop<div class=\"grid wires\"><div class=\"pic\">$view</div>${wire_table(w)}</div>$body</div>"
+    }
+    let view = g.picture(step_picture(n, rite.key), "Step ${n + 1}")
+    if view.is_empty() { return "<div class=\"step\">$head$chips$stop$body</div>" }
+    "<div class=\"step\">$head<div class=\"grid\"><div class=\"pic\">$view</div><div>$chips$stop$body</div></div></div>"
+}
+
+/// A box with the warnings or the cautions of a step.
+priv fn notice_box(texts: Vec<str>, word: str) -> str {
+    if texts.is_empty() { return "" }
+    "<div class=\"box stop\">${std.text.join(["<p><b class=\"word\">$word.</b> ${inline_html(t)}</p>" for t in texts], "")}</div>"
+}
+
+/// The table of the wires of a step.
+priv fn wire_table(w: Wiring) -> str {
+    let out = "<table><tr><th>Wire</th><th>Color</th><th>${w.column()}</th><th>Signal</th></tr>"
+    for x in w.wires {
+        out.push("<tr><td>${escaped_html(x.name)}</td><td><span class=\"swatch\" style=\"background:${x.color}\"></span>${escaped_html(x.color_text())}</td>")
+        out.push("<td class=\"pin\">${escaped_html(x.pin.text())}</td><td>${escaped_html(x.signal)}</td></tr>")
+    }
+    out.push("</table>")
+    out
+}
+
+/// The keys of a page of the guide with one block. For the tests.
+priv const GUIDE_PAGE: str = "[guide]\n[[guide.pages]]\ntitle = \"Use <it>\"\n[[guide.pages.blocks]]\ntext = \"Go.\"\n"
+
+test "a page of the rubric has its title and its text" {
+    provide { badbloodcad.Kernel.Exact } { assert guide_pages(guide_of(GUIDE_PAGE)?, false) == "<section><h2>Use &lt;it&gt;</h2><div class=\"block\"><p>Go.</p></div></section>" }
+}
+
+test "a page of the rubric is after the steps if it does not select a place" { provide { badbloodcad.Kernel.Exact } { assert guide_pages(guide_of(GUIDE_PAGE)?, true) == "" } }
+
+test "a page of the rubric can be before the steps" {
+    provide { badbloodcad.Kernel.Exact } {
+        let g = guide_of("[guide]\n[[guide.pages]]\ntitle = \"A\"\nplace = \"start\"\nblocks = [{ text = \"b\" }]")?
+        assert guide_pages(g, true).starts_with("<section><h2>A</h2>") && guide_pages(g, false) == ""
+    }
+}
+
+test "a figure of a page is above its text" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = guide_pages(guide_of("${GUIDE_PAGE}figure = \"Front\"")?, false)
+        assert text.contains("<div class=\"block\"><figure>") && text.contains("</figure><p>Go.</p></div>")
+    }
+}
+
+test "a figure of a page can be beside its text" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = guide_pages(guide_of("${GUIDE_PAGE}figure = \"Front\"\nbeside = true")?, false)
+        assert text.contains("<div class=\"block beside\"><figure>") && text.contains("</figure><div><p>Go.</p></div></div>")
+    }
+}
+
+test "a page of a print without pauses has no text about them" { provide { badbloodcad.Kernel.Exact } { assert guide_pauses(guide_of("")?)? == "" } }
+
+test "the guide has a step for each pause of the print" {
+    provide { badbloodcad.Kernel.Exact } {
+        let g = guide_of("")?
+        g.bound.pauses = [Pause { talisman: "shell", z: 4.6, top: 4.6, items: ["pin"], parts: [] }]
+        let text = guide_pauses(g)?
+        assert text.starts_with("<section><h2>During the print</h2><div class=\"step\"><h2>Pause 1 of the print: shell at 4.6 mm</h2>")
+        assert text.contains("<div class=\"pic\"><img alt=\"Pause 1\" src=\"@images/pauses/01-shell.png\"></div><div><div class=\"chips\">")
+        assert text.contains("<p>The print stops here. Put in the items, and then continue the print.</p>")
+    }
+}
+
+test "a step has its number, its title, its picture, and its text" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = guide_step(guide_of("")?, 0)?
+        assert text.starts_with("<div class=\"step\"><h2><span>1</span>Close the box</h2><div class=\"grid\"><div class=\"pic\"><img alt=\"Step 1\" src=\"@images/steps/01-lid.png\"></div><div><div class=\"chips\">")
+        assert text.ends_with("</div><p>Put the <b>lid</b> on.</p></div></div></div>")
+    }
+}
+
+test "the words of the rubric replace the words of a step" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = guide_step(guide_of("[rites.lid]\ntitle = \"T\"\ntext = \"New.\"")?, 0)?
+        assert text.contains("</span>T</h2>") && text.ends_with("<p>New.</p></div></div></div>")
+    }
+}
+
+test "a step without a picture has only its text" {
+    provide { badbloodcad.Kernel.Exact } { assert !guide_step(guide_without_pictures()?, 0)?.contains("class=\"grid\"") }
+}
+
+test "a step has its warnings before its cautions" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = guide_step(guide_of("[rites.lid]\nwarnings = [\"Stop.\", \"Wait.\"]\ncautions = [\"Go *slow*.\"]")?, 0)?
+        let warnings = "<div class=\"box stop\"><p><b class=\"word\">Warning.</b> Stop.</p><p><b class=\"word\">Warning.</b> Wait.</p></div>"
+        assert text.contains("$warnings<div class=\"box stop\"><p><b class=\"word\">Caution.</b> Go <i>slow</i>.</p></div>")
+    }
+}
+
+test "a step does not show a phantom in its parts" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = guide_step(guide_of("")?, 1)?
+        assert text.contains("1 x pin") && !text.contains("jig")
+    }
+}
+
+test "a step with wires has the picture of the pins and the table of the wires" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = guide_step(guide_of("")?, 1)?
+        assert text.contains("<div class=\"grid wires\"><div class=\"pic\"><img alt=\"The pins and the wires\" src=\"@images/wiring/02-wires.png\"></div><table>")
+        assert text.contains("<tr><th>Wire</th><th>Color</th><th>Pin</th><th>Signal</th></tr>")
+    }
+}
+
+test "a row of the table of the wires has the color, the pin, and the signal" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = wire_table(guide_of("")?.bound.wirings[0])
+        assert text.contains("<tr><td>VCC</td><td><span class=\"swatch\" style=\"background:#cf2a27\"></span>Red</td><td class=\"pin\">Pin 1</td><td>3.3 V</td></tr>")
+        assert text.contains("<td class=\"pin\">G&lt;1&gt;</td>")
+    }
+}
+
+test "the steps are in one section" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = guide_steps(guide_of("")?)?
+        assert text.starts_with("<section><div class=\"step\"><h2><span>1</span>") && text.contains("<h2><span>2</span>wires</h2>")
+    }
+}
+
+test "a guide without rites has no section for the steps" {
+    provide { badbloodcad.Kernel.Exact } {
+        let g = guide_of("")?
+        g.bound.rites = []
+        assert guide_steps(g)? == ""
+    }
+}

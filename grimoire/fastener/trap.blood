@@ -1,0 +1,139 @@
+/// The closed pocket of an entrapped nut.
+namespace grimoire
+
+/// The closed pocket of an entrapped nut.
+priv fn nut_pocket(f: Fastener, shape: NutShape) -> Pocket {
+    let (across, h) = nut_size(f.screw.size, shape)
+    let (tip, half) = (f.tip(), f.gaps.pocket / 2.0)
+    Pocket { shape: if shape == .Hex { .Hex } else { .Square }, width: across + f.gaps.pocket, from: tip - h - half, to: tip + half, direction: f.direction, spin: f.spin }
+}
+
+/// The closed pocket of the fastener, for the pause of the print. Only an entrapped nut has one.
+pub fn Fastener.traps(f: Fastener) -> Vec<Trap> needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let .Nut { shape, entrapped, .. } = f.end else { return [] }
+    if !entrapped { return [] }
+    let parts = [p.clone() for p in f.parts()? if p.is_entrapped]
+    [trap_of(nut_name(f.screw.size, shape, f.screw.thread), nut_pocket(f, shape), f.at, parts)?]
+}
+
+/// M3x12 screws with an entrapped nut: down, along y, and along x. For the tests.
+priv fn fastener_trap_screws(shape: NutShape) -> Vec<Fastener> fails { Error } {
+    let directions: [(f64, f64, f64); 3] = [(0.0, 0.0, -1.0), (0.0, 1.0, 0.0), (1.0, 0.0, 0.0)]
+    [install("M3", at: (0.0, 0.0, 15.0), direction: d, length: 12.0, end: .Nut { shape, entrapped: true })? for d in directions]
+}
+
+/// The label of each closed pocket, and the number of its parts. For the tests.
+priv fn fastener_trap_labels(f: Fastener) -> Vec<(str, u64)> needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    [(t.label.clone(), t.parts.len()) for t in f.traps()?]
+}
+
+test "an entrapped hex nut has one closed pocket with one part in each direction" {
+    provide { badbloodcad.Kernel.Exact } {
+        for f in fastener_trap_screws(.Hex)? { assert fastener_trap_labels(f)? == [("M3 hex nut", 1)] }
+    }
+}
+
+test "an entrapped square nut has one closed pocket with one part in each direction" {
+    provide { badbloodcad.Kernel.Exact } {
+        for f in fastener_trap_screws(.Square)? { assert fastener_trap_labels(f)? == [("M3 square nut", 1)] }
+    }
+}
+
+test "an entrapped hex nut fits in its closed pocket in each direction" {
+    provide { badbloodcad.Kernel.Exact } {
+        for f in fastener_trap_screws(.Hex)? {
+            let trap = f.traps()?[0]
+            assert trap.parts[0].placed()?.cut(trap.pocket)?.volume()? < 1e-6
+        }
+    }
+}
+
+test "an entrapped square nut fits in its closed pocket in each direction" {
+    provide { badbloodcad.Kernel.Exact } {
+        for f in fastener_trap_screws(.Square)? {
+            let trap = f.traps()?[0]
+            assert trap.parts[0].placed()?.cut(trap.pocket)?.volume()? < 1e-6
+        }
+    }
+}
+
+test "an entrapped hex nut fits in the hole for its screw in each direction" {
+    provide { badbloodcad.Kernel.Exact } {
+        for f in fastener_trap_screws(.Hex)? { assert f.parts()?[1].placed()?.cut(f.cut()?)?.volume()? < 1e-6 }
+    }
+}
+
+test "an entrapped square nut fits in the hole for its screw in each direction" {
+    provide { badbloodcad.Kernel.Exact } {
+        for f in fastener_trap_screws(.Square)? { assert f.parts()?[1].placed()?.cut(f.cut()?)?.volume()? < 1e-6 }
+    }
+}
+
+test "the closed pocket of a hex nut has a skin in each direction" {
+    provide { badbloodcad.Kernel.Exact } {
+        for f in fastener_trap_screws(.Hex)? { assert f.traps()?[0].skin.volume()? > 1.0 }
+    }
+}
+
+test "the closed pocket of a square nut has a skin in each direction" {
+    provide { badbloodcad.Kernel.Exact } {
+        for f in fastener_trap_screws(.Square)? { assert f.traps()?[0].skin.volume()? > 1.0 }
+    }
+}
+
+test "a nut that is not entrapped has no closed pocket" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert install("M3", at: ORIGIN, direction: UP, length: 12.0, end: .Nut {})?.traps()?.is_empty()
+    }
+}
+
+test "a threaded screw has no closed pocket" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert install("M3", at: ORIGIN, direction: UP, length: 12.0)?.traps()?.is_empty()
+    }
+}
+
+/// A horizontal #6 screw with an entrapped square nut that turns 20 degrees. For the tests.
+priv fn fastener_trap_imperial() -> Fastener fails { Error } {
+    install("#6", at: ORIGIN, direction: (0.0, 1.0, 0.0), length: 0.5, end: .Nut { shape: .Square, entrapped: true }, system: .Imperial, spin: 20.0)?
+}
+
+test "the hole for a horizontal #6 screw with an entrapped nut agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        let f = fastener_trap_imperial()?
+        assert is_like(f.cut()?, 422.588174660, [-5.343461, -1.0, -5.343461, 5.343461, 13.7, 5.343461])?
+    }
+}
+
+test "the closed pocket of a horizontal #6 nut agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        let t = fastener_trap_imperial()?.traps()?[0]
+        assert is_like(t.pocket, 291.124185977, [-5.343461, 9.731, -5.343461, 5.343461, 12.9, 5.343461])?
+    }
+}
+
+test "the skin of the closed pocket of a horizontal #6 nut agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        let t = fastener_trap_imperial()?.traps()?[0]
+        assert is_like(t.skin, 189.241415811, [-5.984317, 9.231, -5.984317, 5.984317, 13.4, 5.984317])?
+    }
+}
+
+test "the closed pocket of a #6 nut is 0.4 mm wider than the nut" {
+    let f = fastener_trap_imperial()?
+    assert is_near(nut_pocket(f, .Square).width, 8.338)
+}
+
+/// The pocket of an entrapped M3 nut with this gap. For the tests.
+priv fn nut_pocket_with(gap: f64) -> Pocket fails { Error } {
+    nut_pocket(install("M3", at: ORIGIN, direction: UP, length: 12.0, end: .Nut { entrapped: true }, gaps: Gaps { pocket: gap })?, .Hex)
+}
+
+test "the gap of the pocket makes the pocket of an entrapped nut wider" {
+    assert is_near(nut_pocket_with(1.0)?.width - nut_pocket_with(0.4)?.width, 0.6)
+}
+
+test "the gap of the pocket makes the pocket of an entrapped nut higher" {
+    let (usual, large) = (nut_pocket_with(0.4)?, nut_pocket_with(1.0)?)
+    assert is_near((large.to - large.from) - (usual.to - usual.from), 0.6)
+}

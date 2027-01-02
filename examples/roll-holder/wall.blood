@@ -1,0 +1,88 @@
+/// Simple shapes of the items around the bracket, for the pictures.
+namespace roll_holder
+
+/// The thickness of a Multiboard tile.
+priv const TILE: f64 = 6.4
+
+/// A Lite Fix-Point. The seat is the face of the tile.
+priv fn fix_point() -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    badbloodcad.cylinder(h: 4.0, d: 6.0)?.add(badbloodcad.cylinder(h: 2.0, d: 15.0)?.translate(z: 4.0)?)?
+}
+
+/// A regular octagon, `across` mm across the flats.
+priv fn octagon(across: f64) -> badbloodcad.Shape needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let r = across / 2.0 / std.f64.cos(std.f64.PI / 8.0)
+    badbloodcad.polygon([(r * std.f64.cos(turn(k)), r * std.f64.sin(turn(k))) for k in 0u64..8])?
+}
+
+/// The angle of a corner of an octagon.
+priv fn turn(k: u64) -> f64 { std.f64.PI / 8.0 + k.to_f64() * std.f64.PI / 4.0 }
+
+/// The Multiboard wall: a tile with a large hole at each grid point and a small hole between four large holes. The front
+/// face is at x = 0, so the camera must look from +x.
+priv fn wall() -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let (y, z) = (T / 2.0 - 2.0 * GRID, SLOT0 - 4.0 * GRID)
+    let (columns, rows) = (PITCH + 5, 6u64)
+    let (y1, z1) = (y + (columns.to_f64() - 0.5) * GRID, z + (rows.to_f64() - 0.5) * GRID)
+    let plate = badbloodcad.polygon([(y - GRID / 2.0, z - GRID / 2.0), (y1, z - GRID / 2.0), (y1, z1), (y - GRID / 2.0, z1)])?
+    let (big, small) = (octagon(19.0)?, octagon(7.0)?)
+    let holes: Vec<badbloodcad.Shape> = []
+    for i in 0..columns {
+        for j in 0..rows {
+            let at = (y + i.to_f64() * GRID, z + j.to_f64() * GRID)
+            holes.push(big.translate(x: at.0, y: at.1)?)
+            if i + 1 < columns && j + 1 < rows { holes.push(small.translate(x: at.0 + GRID / 2.0, y: at.1 + GRID / 2.0)?) }
+        }
+    }
+    plate.cut(badbloodcad.union_shapes(holes)?)?.extrude(TILE)?.rotate(x: 90.0)?.rotate(z: 90.0)?.translate(x: -TILE)?
+}
+
+/// A roll of toilet paper, along -z from the seat.
+priv fn roll() -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let core = badbloodcad.cylinder(h: ROLL_W + 2.0, d: ROLL_CORE)?.translate(z: -1.0)?
+    badbloodcad.cylinder(h: ROLL_W, d: ROLL_D)?.cut(core)?.translate(z: -ROLL_W)?
+}
+
+// The wall has 292 holes. The exact kernel needs about 40 s to make it, so these tests use the mesh kernel. The test of
+// the assembly makes the exact wall.
+test "the wall is 27 grid units wide and 6 grid units high" {
+    provide { badbloodcad.Kernel.Mesh } {
+        let b = wall()?.bounds()?
+        assert std.f64.abs(b.y1 - b.y0 - 675.0) < 1e-6 && std.f64.abs(b.z1 - b.z0 - 150.0) < 1e-6
+    }
+}
+
+test "the front of the wall is at x = 0" {
+    provide { badbloodcad.Kernel.Mesh } { assert std.f64.abs(wall()?.bounds()?.x1) < 1e-6 }
+}
+
+test "the wall goes back for the thickness of a tile" {
+    provide { badbloodcad.Kernel.Mesh } { assert std.f64.abs(wall()?.bounds()?.x0 + TILE) < 1e-6 }
+}
+
+test "the wall has a large hole at each grid point, and a small hole between four large holes" {
+    provide { badbloodcad.Kernel.Mesh } {
+        // the area of an octagon is 0.8284 x its width x its width
+        let k = 2.0 * (std.f64.sqrt(2.0) - 1.0)
+        let holes = 27.0 * 6.0 * k * 361.0 + 26.0 * 5.0 * k * 49.0
+        assert std.f64.abs(wall()?.volume()? - (675.0 * 150.0 - holes) * TILE) < 1.0
+    }
+}
+
+test "the width of an octagon is the distance between two flat sides" {
+    provide { badbloodcad.Kernel.Exact } { assert std.f64.abs(octagon(10.0)?.bounds()?.x1 - 5.0) < 1e-6 }
+}
+
+test "the corner 2 of an octagon is at 112.5 degrees" { assert std.f64.abs(turn(2) - std.f64.PI * 0.625) < 1e-9 }
+
+test "a Lite Fix-Point is 6 mm high" {
+    provide { badbloodcad.Kernel.Exact } { assert std.f64.abs(fix_point()?.bounds()?.z1 - 6.0) < 1e-6 }
+}
+
+test "a roll goes down from its seat for its full width" {
+    provide { badbloodcad.Kernel.Exact } { assert std.f64.abs(roll()?.bounds()?.z0 + ROLL_W) < 1e-6 }
+}
+
+test "the axis of a roll is at its seat" {
+    provide { badbloodcad.Kernel.Exact } { assert std.f64.abs(roll()?.bounds()?.x1 - ROLL_D / 2.0) < 1e-6 }
+}

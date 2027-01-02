@@ -14,9 +14,13 @@ This example is a large part. It has seven printed pieces, eight assembly steps,
 | File | Contents |
 | --- | --- |
 | [`rubric.toml`](rubric.toml) | The name, the tinctures, the reagents, the step text, the material, and the printer |
-| [`mantis.py`](mantis.py) | The incantation: the seven pieces, the fasteners, and the ritual |
+| [`mantis.blood`](mantis.blood) | The incantation: the seven talismans and the ritual |
+| [`body.blood`](body.blood) | The body outline, and its three pieces |
+| [`wing.blood`](wing.blood) | The shells of the wing pieces, their covers, and their cuts |
+| [`hardware.blood`](hardware.blood) | The screws, the T-nuts, the jack, and the control positions |
 | [`outline.dxf`](outline.dxf) | The body outline: the `body` layer without the treble horn, and the `full` layer with it |
 | [`horn.dxf`](horn.dxf) | The outline of the treble horn |
+| [`package.blood`](package.blood) | Only for work on part-grimoire itself. A chapter does not need this file. |
 
 ## What one cast makes
 
@@ -59,29 +63,32 @@ part-grimoire cast ~/mantis
 ```
 
 ```text
+compile the incantation — done
 ExoGuitar Mantis Wing Set v1.6 → mantis/pages/mantis
-[1/11] talismans — 20.2 s  upper-left, lower-left, right, treble-horn, upper-left-cover, lower-left-cover, right-cover
-[2/11] ritual — 7.4 s  38 items, 8 rites
-[3/11] STL and STEP of each talisman — 2.2 s
-[4/11] glyphs (DXF outlines) — 1.7 s
-[5/11] the bound form — 5.3 s
-[6/11] sigil and illuminations — 1.5 s  scrying gl
-[7/11] rites (exploded views) — 11.8 s  8 rites
-[8/11] manifestation with the familiar (Bambu Studio) — 10.4 s  docker, 11 h 34 min, 596.7 g
+[1/11] talismans — 12.3 s  upper-left, lower-left, right, treble-horn, upper-left-cover, lower-left-cover, right-cover
+[2/11] ritual — 2.7 s  38 items, 8 rites
+[3/11] STL and STEP of each talisman — 0.9 s
+[4/11] glyphs (DXF outlines) — 1.1 s
+[5/11] the bound form — 2.5 s
+[6/11] sigil and illuminations — 0.2 s  scrying soft
+[7/11] rites (exploded views) — 0.6 s  8 rites
+[8/11] manifestation with the familiar (Bambu Studio) — 13.4 s  docker, 11 h 34 min, 596.7 g
 [9/11] reagents (BOM) — 0.0 s  $40.01
 [10/11] page text and colophon — 0.1 s
-[11/11] the spell (zip of the page) — 1.2 s  mantis.zip
+[11/11] the spell (zip of the page) — 0.5 s  mantis.zip
+page: mantis/pages/mantis
+spell: mantis/pages/mantis.zip
 ```
 
-On a desktop computer, the cast ran for about 75 seconds. The slicer gets a memory limit of 12 GB. To change it, set `PARTGRIMOIRE_SLICER_MEMORY`, for example to `8g`.
+On a desktop computer, the cast ran for about 40 seconds. The slicer gets a memory limit of 12 GB. To change it, set `PARTGRIMOIRE_SLICER_MEMORY`, for example to `8g`.
 
 ## What to read in the code
 
 - `drawing()` reads a DXF layer, moves the bass shoulder to fit the core, and resamples the outline to a point each 2 mm.
-- `shell()` makes each wing piece. `keep` keeps solid material behind the strap screws and the horn screws. `trim` keeps the pocket away from the flange at the rail.
-- `RAIL_SCREWS` uses `install(..., end=RailNut("slide_in", grip=FLANGE))`. Each fastener adds its screw and its T-nut to the ritual.
-- `CLIPS` gives the hinge lugs and the latch of each back cover.
-- `_cut()` subtracts one union of all the cuts that touch a piece. This makes the build about four times faster.
+- `Wings.shell()` makes each wing piece. `keep` keeps solid material behind the strap screws and the horn screws. `trim` keeps the pocket away from the flange at the rail.
+- `rail_screws()` uses `grimoire.install()` with the end `.RailNut { style: .SlideIn, grip: FLANGE }`. Each fastener adds its screw and its T-nut to the ritual.
+- `clip_of()` gives the hinge lugs and the latch of each back cover.
+- `cut_all()` subtracts one union of all the cuts that touch a piece. This makes the build faster.
 
 See [Shells and outlines](../../docs/shells.md) and [Fasteners](../../docs/fasteners.md).
 

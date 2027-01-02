@@ -1,0 +1,182 @@
+/// Points on the edge of a flat shape, for the items that go into the edge of a part.
+namespace grimoire
+
+@derive(Copy)
+pub struct EdgePoint {
+    pub at: (f64, f64)
+    /// The direction out of the shape. Its length is 1.
+    pub normal: (f64, f64)
+}
+
+/// The line on which `edge_point` looks for the edge.
+@derive(Copy, Eq)
+pub enum Along { Any, X, Y }
+
+pub struct EdgeOptions {
+    /// `X` or `Y`: the point is where the edge crosses the line through `near` along that axis.
+    pub along: Along = .Any
+}
+
+/// The point on the edge of the shape that is the nearest to `near`. For example, `edge_point(body, (200.0, 15.0),
+/// along: .X)` gives the point on the edge at y = 15 that is the nearest to x = 200.
+pub fn edge_point(shape: badbloodcad.Shape, near: (f64, f64), options: EdgeOptions = EdgeOptions {}) -> EdgePoint needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let loops = [open_loop(l) for l in shape.to_polygons()?]
+    let best = std.f64.INFINITY
+    let (x, y): (f64, f64) = (0.0, 0.0)
+    let (u, v): (f64, f64) = (0.0, 0.0)
+    for p in loops {
+        for k in 0..p.len() {
+            let (a, b) = (p[k], p[(k + 1) % p.len()])
+            let .Some(q) = crossing(a, b, near, options.along) else { continue }
+            let d = distance(q, near)
+            if d >= best || distance(a, b) <= 0.0 { continue }
+            best = d
+            x = q.0
+            y = q.1
+            u = (b.1 - a.1) / distance(a, b)
+            v = (a.0 - b.0) / distance(a, b)
+        }
+    }
+    if best == std.f64.INFINITY {
+        let line = match options.along { .Any => "", .X => " along x", .Y => " along y" }
+        fail Error { message: "there is no edge point near (${general(near.0)}, ${general(near.1)})$line" }
+    }
+    let sign = if is_inside(loops, (x + 0.05 * u, y + 0.05 * v)) { -1.0 } else { 1.0 }
+    EdgePoint { at: (x, y), normal: (sign * u, sign * v) }
+}
+
+/// The message of `edge_point` as an error. For the tests.
+priv fn edge_point_text(shape: badbloodcad.Shape, near: (f64, f64), along: Along) -> Result<(), str> needs { badbloodcad.Kernel } {
+    try {
+        edge_point(shape, near, along: along)?
+        .Ok(())
+    } catch {
+        Error { message } => .Err(message)
+        badbloodcad.Error { .. } => .Err("an error of badbloodcad")
+    }
+}
+
+/// The point on the edge of `RECT` that is the nearest to `near`. For the tests.
+priv fn rect_edge_point(near: (f64, f64), along: Along) -> EdgePoint needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    edge_point(plan([[p for p in RECT]])?, near, along: along)?
+}
+
+test "the edge point of a point at the right of a rectangle is on its right side" {
+    provide { badbloodcad.Kernel.Exact } {
+        let e = rect_edge_point((50.0, 15.0), .Any)?
+        assert distance(e.at, (40.0, 15.0)) < 1e-9
+    }
+}
+
+test "the normal of the right side of a rectangle points to the right" {
+    provide { badbloodcad.Kernel.Exact } {
+        let e = rect_edge_point((50.0, 15.0), .Any)?
+        assert distance(e.normal, (1.0, 0.0)) < 1e-9
+    }
+}
+
+test "the edge point of a point below a rectangle is on its lower side" {
+    provide { badbloodcad.Kernel.Exact } {
+        let e = rect_edge_point((20.0, -9.0), .Any)?
+        assert distance(e.at, (20.0, 0.0)) < 1e-9
+    }
+}
+
+test "the normal of the lower side of a rectangle points down" {
+    provide { badbloodcad.Kernel.Exact } {
+        let e = rect_edge_point((20.0, -9.0), .Any)?
+        assert distance(e.normal, (0.0, -1.0)) < 1e-9
+    }
+}
+
+test "an edge point along x has the y of the caller" {
+    provide { badbloodcad.Kernel.Exact } {
+        let e = rect_edge_point((-100.0, 12.0), .X)?
+        assert distance(e.at, (0.0, 12.0)) < 1e-9
+    }
+}
+
+test "the normal of the left side of a rectangle points to the left" {
+    provide { badbloodcad.Kernel.Exact } {
+        let e = rect_edge_point((-100.0, 12.0), .X)?
+        assert distance(e.normal, (-1.0, 0.0)) < 1e-9
+    }
+}
+
+test "an edge point along y has the x of the caller" {
+    provide { badbloodcad.Kernel.Exact } {
+        let e = rect_edge_point((12.0, 80.0), .Y)?
+        assert distance(e.at, (12.0, 30.0)) < 1e-9
+    }
+}
+
+test "the normal of the upper side of a rectangle points up" {
+    provide { badbloodcad.Kernel.Exact } {
+        let e = rect_edge_point((12.0, 80.0), .Y)?
+        assert distance(e.normal, (0.0, 1.0)) < 1e-9
+    }
+}
+
+test "an edge point along x that is above the shape is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        let .Err(e) = edge_point_text(plan([[p for p in RECT]])?, (0.0, 99.0), .X) else { assert false }
+        assert e == "there is no edge point near (0, 99) along x"
+    }
+}
+
+test "an edge point along y that is beside the shape is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        let .Err(e) = edge_point_text(plan([[p for p in RECT]])?, (-7.5, 3.0), .Y) else { assert false }
+        assert e == "there is no edge point near (-7.5, 3) along y"
+    }
+}
+
+test "an empty shape has no edge point" {
+    provide { badbloodcad.Kernel.Exact } {
+        let .Err(e) = edge_point_text(badbloodcad.empty_shape()?, (1.0, 2.0), .Any) else { assert false }
+        assert e == "there is no edge point near (1, 2)"
+    }
+}
+
+/// A plate of 110 x 70 mm with a radius of 5 mm at its corners. Its center is the origin. For the tests.
+priv fn edge_test_plate() -> badbloodcad.Shape needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    badbloodcad.square(100.0, 60.0, center: true)?.offset(5.0, join: .Round)?
+}
+
+test "an edge point on a round corner agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        let e = edge_point(edge_test_plate()?, (54.0, 34.0))?
+        assert distance(e.at, (53.53553391, 33.53553391)) < 1e-6
+    }
+}
+
+test "the normal on a round corner agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        let e = edge_point(edge_test_plate()?, (54.0, 34.0))?
+        assert distance(e.normal, (0.73727733, 0.67559022)) < 1e-6
+    }
+}
+
+test "an edge point along x of a plate with round corners is on its straight side" {
+    provide { badbloodcad.Kernel.Exact } {
+        let shape = edge_test_plate()?
+        assert distance(edge_point(shape, (200.0, 15.0), along: .X)?.at, (55.0, 15.0)) < 1e-9
+    }
+}
+
+/// `RECT` with a square hole from (10, 10) to (20, 20). For the tests.
+priv fn edge_test_loops() -> Vec<Vec<(f64, f64)>> { [[p for p in RECT], [(10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 20.0)]] }
+
+test "the edge point of a point in a hole is on the edge of the hole" {
+    provide { badbloodcad.Kernel.Exact } {
+        let e = edge_point(plan(edge_test_loops())?, (15.0, 12.0))?
+        assert distance(e.at, (15.0, 10.0)) < 1e-9
+    }
+}
+
+test "the normal of the edge of a hole points into the hole" {
+    provide { badbloodcad.Kernel.Exact } {
+        let e = edge_point(plan(edge_test_loops())?, (15.0, 12.0))?
+        assert distance(e.normal, (0.0, 1.0)) < 1e-9
+    }
+}

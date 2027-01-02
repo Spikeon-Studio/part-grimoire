@@ -1,0 +1,33 @@
+/// The round head of a button head screw.
+namespace grimoire
+
+/// The profile of a button head: a low side and a round top.
+priv fn button(head: HeadSize) -> Vec<(f64, f64)> {
+    let (r, k) = (head.d / 2.0, head.h)
+    let top = 0.55 * r
+    let out: Vec<(f64, f64)> = [(0.0, 0.0), (r, 0.0), (r, 0.15 * k)]
+    for i in 1..9u64 {
+        let angle = std.f64.PI / 16.0 * i.to_f64()
+        out.push((top + (r - top) * std.f64.cos(angle), 0.15 * k + 0.85 * k * std.f64.sin(angle)))
+    }
+    out.push((0.0, k))
+    out
+}
+
+priv fn tan_half(degrees: f64) -> f64 { std.f64.tan(degrees / 2.0 * std.f64.PI / 180.0) }
+
+/// The profile of a button head with a diameter of 10 mm and a height of 2 mm. For the tests.
+priv fn button_profile() -> Vec<(f64, f64)> { button(HeadSize { d: 10.0, h: 2.0, key: 1.0 }) }
+
+test "the profile of a button head has 12 points" { assert button_profile().len() == 12 }
+
+test "the side of a button head has 0.15 times the height of the head" { assert button_profile()[2] == (5.0, 0.3) }
+
+test "the round part of a button head ends at the top of the head" {
+    let p = button_profile()
+    assert is_near(p[10].0, 2.75) && is_near(p[10].1, 2.0)
+}
+
+test "the tangent of the half of 90 degrees is 1" { assert is_near(tan_half(90.0), 1.0) }
+
+test "the profile of a button head ends on the axis of the screw" { assert button_profile()[11] == (0.0, 2.0) }

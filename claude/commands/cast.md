@@ -10,7 +10,7 @@ The first argument is the chapter folder. If there is no argument, use the curre
 
 Use the `grimoire` skill for the terms and the page layout. If the part-grimoire MCP tools are there, use the `scry`, `cast`, `read_page`, and `view` tools in place of the shell commands and the file reader.
 
-1. Run `part-grimoire scry <chapter>`. If it fails, show the `ERROR:` line, give the fix from the troubleshooting reference of the skill, and stop. If a reagent has no price, tell the user and continue.
+1. Run `part-grimoire scry <chapter>`. If it fails, show the `ERROR:` line, give the correction from the references `blood.md`, `troubleshooting.md`, and `familiar.md` of the skill, and stop. If a reagent has no price, tell the user and continue.
 2. Run `part-grimoire cast <chapter> <other arguments>`. Find each page on a line `page: <path>`. If the cast says that the spell is already cast, the inputs did not change. Tell the user that `--force` casts again.
 3. For each page, read `build.json`, `bom.json`, `images/thumbnail.png`, and `images/exploded.png`. A page with no rites has no unveiling.
 4. Look at the pictures. If an item hides another item, tell the user and suggest `part-grimoire divine`.

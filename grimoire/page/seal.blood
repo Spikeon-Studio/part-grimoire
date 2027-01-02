@@ -1,0 +1,48 @@
+/// The checksums of a page.
+namespace grimoire
+
+/// The build hash of a chapter: the version, the camera search, the rubric, and each source file with its path.
+/// If it does not change, the page does not change.
+pub fn seal(auto: str, rubric: str, sources: Vec<(str, str)>) -> str {
+    let all = std.bytes.Bytes.new()
+    let add = "$VERSION|$auto|${rubric.len()}|$rubric"
+    all.push_str(add)
+    for (path, text) in sources { all.push_str("${path.len()}|$path|${text.len()}|$text") }
+    std.enc.hex_str(std.crypto.sha256(all))
+}
+
+pub fn md5_text(data: Vec<u8>) -> str { std.enc.hex_str(std.crypto.md5(data)) }
+
+test "the MD5 number of the text `abc` agrees with the standard" { assert md5_text(std.bytes.of_str("abc")) == "900150983cd24fb0d6963f7d28e17f72" }
+
+/// The build hash of a chapter with two files.
+priv fn seal_two_files() -> str { seal("off", "r", [("a.blood", "x"), ("b.blood", "y")]) }
+
+test "a build hash has 64 digits" {
+    let one = seal_two_files()
+    assert one.len() == 64
+}
+
+test "the same chapter gives the same build hash" {
+    let one = seal_two_files()
+    assert one == seal("off", "r", [("a.blood", "x"), ("b.blood", "y")])
+}
+
+test "the build hash is the SHA-256 number of the version, the camera search, the rubric, and the files with their lengths" {
+    let text = "$VERSION|off|1|r7|a.blood|1|x7|b.blood|1|y"
+    assert seal_two_files() == std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text)))
+}
+
+test "a different camera search gives a different build hash" { assert seal("fit", "r", [("a.blood", "x"), ("b.blood", "y")]) != seal_two_files() }
+
+test "a different rubric gives a different build hash" { assert seal("off", "s", [("a.blood", "x"), ("b.blood", "y")]) != seal_two_files() }
+
+test "a different text in a file gives a different build hash" { assert seal("off", "r", [("a.blood", "z"), ("b.blood", "y")]) != seal_two_files() }
+
+test "a different path of a file gives a different build hash" { assert seal("off", "r", [("c.blood", "x"), ("b.blood", "y")]) != seal_two_files() }
+
+test "a chapter without its second file gives a different build hash" { assert seal("off", "r", [("a.blood", "x")]) != seal_two_files() }
+
+test "a letter that moves from the text to the path gives a different build hash" {
+    assert seal("off", "r", [("a.bloodx", ""), ("b.blood", "y")]) != seal_two_files()
+}

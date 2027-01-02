@@ -1,0 +1,176 @@
+/// Add and remove a rite in the glass.
+namespace grimoire
+
+/// Add a free rite after a rite, or after `start`. It shows all the items at their positions. The function gives its key.
+pub fn Oracle.add_rite(mut o: Oracle, f: Fields) -> str needs { badbloodcad.Kernel, std.sys.Fs } fails { Error, badbloodcad.Error } {
+    let keys = [r.key.clone() for r in o.bound.rites]
+    let last = if keys.is_empty() { "start" } else { keys[keys.len() - 1].clone() }
+    let after = first_text([f.text_of("after") ?? "", last])
+    if after != "start" && !keys.contains(after) { fail Error { message: "the chapter has no rite ${quoted(after)}" } }
+    let n: u64 = 1
+    while keys.contains("step-$n") || o.rubric.rite("step-$n") is .Some(_) { n += 1 }
+    let tables: Vec<str> = ["rites", "step-$n"]
+    let title = first_text([f.text_of("title") ?? "", "Step $n"])
+    o.change_rubric([
+        RubricChange { tables: tables.clone(), key: "title", value: .Str { value: title } }, RubricChange { tables, key: "after", value: .Str { value: after } },
+    ])?
+    "rite:step-$n"
+}
+
+/// Remove a rite that the glass added, and its view.
+pub fn Oracle.remove_rite(mut o: Oracle, f: Fields) needs { badbloodcad.Kernel, std.sys.Fs } fails { Error, badbloodcad.Error } {
+    let key = o.key_of(f)?
+    if !key.starts_with("rite:") || !o.bound.rites[o.rite_number(key)].is_free {
+        fail Error { message: "the glass can remove only a rite that the glass added (a rite with \"after\")" }
+    }
+    o.change_rubric([RubricChange { tables: ["rites"], key: key["rite:".len()..].clone(), value: .Null }])?
+    let views = [(v.0.clone(), v.1.clone()) for v in o.rubric.visions if v.0 != key]
+    if views.len() == o.rubric.visions.len() { return }
+    o.write_visions(views)?
+    o.load()?
+}
+
+/// The oracle after two new rites: `step-1` at the start, and `step-2` with a title. For the tests.
+priv fn rites_oracle() -> Oracle needs { badbloodcad.Kernel, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error, std.sys.IoError } {
+    let o = box_oracle("")?
+    o.add_rite(test_fields("{\"after\": \"start\"}")?)?
+    o.add_rite(test_fields("{\"title\": \"Look\"}")?)?
+    o
+}
+
+/// The oracle after the glass saved a view of the new rite `step-1`. For the tests.
+priv fn rites_saved_oracle() -> Oracle needs { badbloodcad.Kernel, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error, std.sys.IoError } {
+    let o = rites_oracle()?
+    let _ = o.save(test_fields("{\"key\": \"rite:step-1\", \"camera\": [1, 2], \"items\": {\"lid\": 2}, \"hide\": [\"shell\"]}")?)?
+    o
+}
+
+test "the first new rite has the key step-1" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert o.add_rite(test_fields("{\"after\": \"start\"}")?)? == "rite:step-1"
+    }
+}
+
+test "the second new rite has the key step-2" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        o.add_rite(test_fields("{\"after\": \"start\"}")?)?
+        assert o.add_rite(test_fields("{\"title\": \"Look\"}")?)? == "rite:step-2"
+    }
+}
+
+test "a new rite is after the rite of the request, or after the last rite" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = rites_oracle()?
+        assert [r.key.clone() for r in o.bound.rites] == ["step-1", "lid", "step-2"]
+    }
+}
+
+test "a new rite without a title has its number as the title" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert rites_oracle()?.label("rite:step-1") == "Rite 1: Step 1"
+    }
+}
+
+test "a new rite has the title of the request" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert rites_oracle()?.label("rite:step-2") == "Rite 3: Look"
+    }
+}
+
+test "a new rite after an unknown rite is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert o.answer("{\"op\": \"add_rite\", \"after\": \"x\"}").contains("the chapter has no rite 'x'")
+    }
+}
+
+test "a new rite does not use a number that the rubric uses" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        // the rubric has a title for the first number, but the chapter has no such rite
+        let o = box_oracle("[rites.step-1]\ntitle = \"x\"\n")?
+        assert o.add_rite(test_fields("{}")?)? == "rite:step-2"
+    }
+}
+
+test "the first rite of a chapter without rites is a new rite" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        o.bound.rites = []
+        o.ritual.rites = []
+        o.ritual.items = []
+        o.add_rite(test_fields("{}")?)?
+        assert [r.key.clone() for r in o.bound.rites] == ["step-1"]
+    }
+}
+
+test "the glass can save the camera of a new rite" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        rites_saved_oracle()?
+        assert read_text("/c/visions.toml")?.contains("step-1")
+    }
+}
+
+test "the glass can save the hidden items of a new rite" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        rites_saved_oracle()?
+        assert read_text("/c/rubric.toml")?.contains("hide = [\"shell\"]")
+    }
+}
+
+test "a removed rite is not in the rubric" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = rites_saved_oracle()?
+        o.remove_rite(test_fields("{\"key\": \"rite:step-1\"}")?)?
+        assert !read_text("/c/rubric.toml")?.contains("step-1")
+    }
+}
+
+test "a removed rite has no saved view" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = rites_saved_oracle()?
+        o.remove_rite(test_fields("{\"key\": \"rite:step-1\"}")?)?
+        assert !read_text("/c/visions.toml")?.contains("step-1")
+    }
+}
+
+test "the removal of a rite keeps the saved view of a different rite" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = rites_saved_oracle()?
+        let _ = o.save(test_fields("{\"key\": \"sigil\", \"camera\": [3, 4]}")?)?
+        o.remove_rite(test_fields("{\"key\": \"rite:step-1\"}")?)?
+        assert read_text("/c/visions.toml")?.contains("[sigil]\ncamera = [3, 4]")
+    }
+}
+
+test "the glass can remove a rite that has no saved view" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = rites_oracle()?
+        o.remove_rite(test_fields("{\"key\": \"rite:step-2\"}")?)?
+        assert [r.key.clone() for r in o.bound.rites] == ["step-1", "lid"]
+    }
+}
+
+test "the removal of all the new rites keeps the rites of the incantation" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = rites_saved_oracle()?
+        o.remove_rite(test_fields("{\"key\": \"rite:step-1\"}")?)?
+        o.remove_rite(test_fields("{\"key\": \"rite:step-2\"}")?)?
+        assert o.bound.rites.len() == 1
+    }
+}
+
+test "the glass can not remove a rite of the incantation" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert o.answer("{\"op\": \"remove_rite\", \"key\": \"rite:lid\"}").contains("the glass can remove only a rite")
+    }
+}
+
+test "the glass can not remove the sigil" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert o.answer("{\"op\": \"remove_rite\", \"key\": \"sigil\"}").contains("the glass can remove only a rite")
+    }
+}

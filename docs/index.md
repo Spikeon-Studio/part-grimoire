@@ -1,6 +1,6 @@
 <h1><img src="assets/headers/index.png" alt="part-grimoire documentation" width="100%"></h1>
 
-part-grimoire turns a part, written as a config file and Python CAD code, into a folder with everything to make it. It operates in the terminal, on your own computer, one stage after the other.
+You write a part as a config file and CAD code. The code is in the language [Blood](https://github.com/anomalyco/blood). part-grimoire makes a folder with all that you need to make the part. It operates in the terminal, on your own computer, one stage after the other.
 
 ![A chapter (left) and some of the files that the cast makes from it (right).](assets/figures/overview.png)
 
@@ -15,7 +15,8 @@ part-grimoire turns a part, written as a config file and Python CAD code, into a
 
 | Page | Contents |
 | --- | --- |
-| [The incantation](incantation.md) | The Python source: `talismans()`, `ritual()`, and the `Ritual` methods |
+| [The incantation](incantation.md) | The Blood code: `talismans()`, `ritual()`, and the methods of `Ritual` |
+| [Blood for a chapter](blood.md) | The rules of the language, the tests, the errors, and how to change a chapter from version 1 |
 | [The scrying glass](glass.md) | The window of `part-grimoire gaze`: cameras, exploded views, steps, the page text, the pictures, the reagents, and the cast |
 | [Scrying and cameras](scrying.md) | The pictures, the stored cameras, `visions.toml`, `divine`, and the optional Jev choice |
 | [Reagents](reagents.md) | Hardware items, prices, the reagent list (BOM), and phantoms |
@@ -33,6 +34,5 @@ part-grimoire turns a part, written as a config file and Python CAD code, into a
 | --- | --- |
 | [Rubric reference](rubric.md) | Each table and key of `rubric.toml`, with its type and default |
 | [Command reference](cli.md) | All commands and options |
+| [Development](development.md) | How to build part-grimoire, its tests, and the comparison with version 1 |
 | [Releases](releasing.md) | The version, the Release workflow, and how Jev sets the level |
-
-The two reference pages come from the code. Use `python -m partgrimoire.reference` to make them again after a change of the schema or the commands.

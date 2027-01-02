@@ -1,0 +1,294 @@
+/// The scene of one rite.
+namespace grimoire
+
+/// How one rite moves its items.
+priv struct RiteView {
+    /// The distance in mm.
+    priv explode: f64
+    /// The factors of the items in the rubric.
+    priv view: ViewSpec = ViewSpec {}
+    /// The names of the items that the picture does not show.
+    priv hide: Vec<str> = []
+}
+
+/// The items in the picture of the rite with the number `n`, in the order of the ritual. `moves` is true for an item that the
+/// rite moves: its own items, or each item of a free rite.
+@derive(Copy)
+priv struct SeenItem {
+    priv item: u64
+    priv moves: bool
+}
+
+priv fn seen_items(b: Bound, n: u64, hide: Vec<str>) -> Vec<SeenItem> {
+    let rite = b.rites[n].clone()
+    let here = order(b, rite.key)
+    let out: Vec<SeenItem> = []
+    for i in 0..b.items.len() {
+        let item = b.items[i].clone()
+        if hide.contains(item.name) || item.absent.contains(rite.key) { continue }
+        let at = order(b, item.rite)
+        let is_early = if rite.shows is .Some(list) { item.rite.is_empty() || list.contains(item.rite) } else { at < here }
+        if rite.is_free || at == here || is_early { out.push(SeenItem { item: i, moves: rite.is_free || at == here }) }
+    }
+    out
+}
+
+/// The scene of the rite with the number `n`: the items of the rites before it, and its own items, which move.
+priv fn rite_scene(b: Bound, n: u64, v: RiteView) -> Scene {
+    let rite = b.rites[n].clone()
+    let out = Scene { key: rite.key.clone(), title: rite.title.clone(), camera: rite.camera, items: [] }
+    for s in seen_items(b, n, v.hide) {
+        let item = b.items[s.item].clone()
+        if !s.moves && rite.carry(item.rite) is .Some(c) {
+            out.items.push(carried(c, s.item))
+            continue
+        }
+        let factor = v.view.factor(item.name, if rite.is_free { 0.0 } else { item.explode })
+        let move_by = if s.moves { v.explode * factor } else { 0.0 }
+        if s.moves && (!rite.is_free || move_by > 0.0) { out.focus.push(out.items.len()) }
+        place(mut out, item, s.item, rite.direction ?? item.direction, move_by, item.line != .Never)
+    }
+    out
+}
+
+/// The scene of a rite of `two_rites`. For the tests.
+priv fn rite_scene_of(n: u64, v: RiteView) -> Scene needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } { rite_scene(two_rites()?, n, v) }
+
+test "the scene of a rite does not show the items of the next rite" {
+    provide { badbloodcad.Kernel.Exact } { assert [i.figure for i in rite_scene_of(0, RiteView { explode: 3.0 })?.items] == [0, 1] }
+}
+
+test "the scene of a rite shows the items of the rites before it" {
+    provide { badbloodcad.Kernel.Exact } { assert [i.figure for i in rite_scene_of(1, RiteView { explode: 3.0 })?.items] == [0, 1, 2] }
+}
+
+test "an item without a rite stays at its position in the scene of a rite" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_of(0, RiteView { explode: 3.0 })?.items[0].shift == ORIGIN }
+}
+
+test "an item of the rite moves the distance of the view" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_of(0, RiteView { explode: 3.0 })?.items[1].shift == (0.0, 0.0, 3.0) }
+}
+
+test "an item of an earlier rite stays at its position in the scene of a rite" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_of(1, RiteView { explode: 3.0 })?.items[1].shift == ORIGIN }
+}
+
+test "an item with the factor 2 moves two times the distance of the view" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_of(1, RiteView { explode: 3.0 })?.items[2].shift == (6.0, 0.0, 0.0) }
+}
+
+test "a talisman that moves in the scene of a rite has no line" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_of(0, RiteView { explode: 3.0 })?.lines.is_empty() }
+}
+
+test "a reagent that moves in the scene of a rite has a line from its seat" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_of(1, RiteView { explode: 3.0 })?.lines == [((5.0, 5.0, 4.0), (11.0, 5.0, 4.0))] }
+}
+
+test "the scene of a rite without a camera has no camera" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_of(0, RiteView { explode: 3.0 })?.camera is .None }
+}
+
+test "the scene of a rite has the camera of the rite" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_of(1, RiteView { explode: 3.0 })?.camera == .Some((10.0, 20.0)) }
+}
+
+test "the focus of the scene of a rite is on the items of the rite" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_of(1, RiteView { explode: 3.0 })?.focus == [2] }
+}
+
+test "the focus of the scene of the first rite is not on the items without a rite" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_of(0, RiteView { explode: 3.0 })?.focus == [1] }
+}
+
+test "the scene of a rite has the key of the rite" {
+    provide { badbloodcad.Kernel.Exact } {
+        let one = rite_scene_of(0, RiteView { explode: 3.0 })?
+        assert one.key == "one"
+    }
+}
+
+test "the scene of a rite has the title of the rite" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_of(1, RiteView { explode: 3.0 })?.title == "Two" }
+}
+
+test "a factor of the view replaces the factor of the incantation" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert rite_scene_of(1, RiteView { explode: 4.0, view: ViewSpec { factors: [("pin", 0.5)] } })?.items[2].shift == (2.0, 0.0, 0.0)
+    }
+}
+
+test "the scene of a rite does not show a hidden item" {
+    provide { badbloodcad.Kernel.Exact } { assert [i.figure for i in rite_scene_of(1, RiteView { explode: 4.0, hide: ["top"] })?.items] == [0, 2] }
+}
+
+test "the focus of a scene counts only the items that it shows" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_of(1, RiteView { explode: 4.0, hide: ["top"] })?.focus == [1] }
+}
+
+test "all the items of a rite with a direction move along that direction" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = two_rites()?
+        b.rites[1].direction = .Some((0.0, 0.0, 1.0))
+        assert rite_scene(b, 1, RiteView { explode: 4.0, view: ViewSpec { factors: [("pin", 0.5)] } }).lines == [((5.0, 5.0, 4.0), (5.0, 5.0, 6.0))]
+    }
+}
+
+/// The scene of a free rite after the two rites, with these factors and the distance 5. For the tests.
+priv fn rite_scene_free(factors: Vec<(str, f64)>) -> Scene needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let b = two_rites()?
+    b.rites.push(Rite { key: "slide", title: "", text: "", is_free: true })
+    rite_scene(b, 2, RiteView { explode: 5.0, view: ViewSpec { factors: factors.clone() } })
+}
+
+test "the scene of a free rite shows all the items" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_free([])?.items.len() == 3 }
+}
+
+test "the scene of a free rite without factors has no focus" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_free([])?.focus.is_empty() }
+}
+
+test "the scene of a free rite without factors has no lines" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_free([])?.lines.is_empty() }
+}
+
+test "the focus of the scene of a free rite is on the items with a factor" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_free([("base", 1.0), ("pin", 2.0)])?.focus == [0, 2] }
+}
+
+test "an item with a factor moves in the scene of a free rite" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_free([("base", 1.0), ("pin", 2.0)])?.items[0].shift == (0.0, 0.0, 5.0) }
+}
+
+test "an item without a factor stays at its position in the scene of a free rite" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_free([("base", 1.0), ("pin", 2.0)])?.items[1].shift == ORIGIN }
+}
+
+test "a reagent with a factor has a line in the scene of a free rite" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_free([("base", 1.0), ("pin", 2.0)])?.lines.len() == 1 }
+}
+
+/// The scene of the picture of the pins of a rite: the items that the wiring selects, or the items that the rite does not move.
+priv fn wiring_scene(b: Bound, w: Wiring, hide: Vec<str>) -> Scene fails { Error } {
+    let out = Scene { key: w.rite.clone(), items: [] }
+    for n in 0..b.rites.len() {
+        let rite = b.rites[n].clone()
+        if rite.key != w.rite { continue }
+        out.title = rite.title.clone()
+        for s in seen_items(b, n, hide) {
+            let item = b.items[s.item].clone()
+            if if w.options.show is .Some(names) { !names.contains(item.name) } else { s.moves } { continue }
+            let carry: Option<Carry> = if s.moves { .None } else { rite.carry(item.rite) }
+            out.items.push(if carry is .Some(c) { carried(c, s.item) } else { Placed { figure: s.item } })
+        }
+    }
+    if out.items.is_empty() { fail Error { message: "the picture of the wiring of the rite \"${w.rite}\" shows no items" } }
+    out.focus = [i for i in 0..out.items.len()]
+    out
+}
+
+/// The rites of a sub-assembly: `front` has a panel and a cable, `back` has a cover, and `join` has a rod. The base is there from the
+/// start. The rite `join` has these options, and its picture does not show the cable. For the tests.
+priv fn rite_scene_join(options: RiteOptions) -> Bound needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let one = badbloodcad.cube(1.0, 1.0, 1.0)?
+    let r = Ritual.new()
+    r.rite("front", shows: .Some([]))?
+    r.rite("back", shows: .Some([]))?
+    r.rite("join", options)?
+    r.talisman("base", one)?
+    r.talisman("panel", one, rite: "front")?
+    r.reagent("cable", at: ORIGIN, solid: .Some(one), rite: "front", absent: ["join"])?
+    r.talisman("cover", one, rite: "back")?
+    r.reagent("rod", at: (1.0, 1.0, 1.0), solid: .Some(one), rite: "join")?
+    r.bind(test_rubric("")?)?
+}
+
+/// The names of the items in the scene of a rite. For the tests.
+priv fn rite_scene_names(b: Bound, n: u64) -> Vec<str> { [b.items[i.figure].name.clone() for i in rite_scene(b, n, RiteView { explode: 3.0 }).items] }
+
+test "a rite that shows no earlier rites shows the items from the start and its own items" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = rite_scene_join(RiteOptions {})?
+        assert rite_scene_names(b, 0) == ["base", "panel", "cable"] && rite_scene_names(b, 1) == ["base", "cover"]
+    }
+}
+
+test "a rite does not show an absent item" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_names(rite_scene_join(RiteOptions {})?, 2) == ["base", "panel", "cover", "rod"] }
+}
+
+test "a rite shows only the earlier rites that it selects" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_names(rite_scene_join(RiteOptions { shows: .Some(["back"]) })?, 2) == ["base", "cover", "rod"] }
+}
+
+test "a rite moves the items of an earlier rite that it carries" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = rite_scene(rite_scene_join(RiteOptions { carries: [("back", .By((0.0, 0.0, 50.0)))] })?, 2, RiteView { explode: 3.0 })
+        assert [i.shift for i in s.items] == [ORIGIN, ORIGIN, (0.0, 0.0, 50.0), (0.0, 0.0, 3.0)]
+    }
+}
+
+test "a rite moves the items from the start with the key `start`" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = rite_scene(rite_scene_join(RiteOptions { carries: [("start", .By((0.0, 0.0, 9.0)))] })?, 2, RiteView { explode: 3.0 })
+        assert s.items[0].shift == (0.0, 0.0, 9.0) && s.items[1].shift == ORIGIN
+    }
+}
+
+test "the camera does not have to show an item that a rite carries" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert rite_scene(rite_scene_join(RiteOptions { carries: [("back", .By(UP))] })?, 2, RiteView { explode: 3.0 }).focus == [3]
+    }
+}
+
+test "a reagent without a dash-dot line has no line in its rite" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = rite_scene_join(RiteOptions {})?
+        let with_line = rite_scene(b, 2, RiteView { explode: 3.0 }).lines.len()
+        b.items[4].line = .Never
+        assert with_line == 1 && rite_scene(b, 2, RiteView { explode: 3.0 }).lines.is_empty()
+    }
+}
+
+test "a reagent with a line only in the rites has a line in its rite" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = rite_scene_join(RiteOptions {})?
+        b.items[4].line = .Rites
+        assert rite_scene(b, 2, RiteView { explode: 3.0 }).lines.len() == 1
+    }
+}
+
+/// The names of the items in the picture of the pins of the rite `join`. For the tests.
+priv fn rite_scene_wiring(show: Option<Vec<str>>, hide: Vec<str>) -> Vec<str> needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let b = rite_scene_join(RiteOptions {})?
+    let w = Wiring { rite: "join", wires: [], pins: [], options: WiringOptions { show: show.clone() } }
+    [b.items[i.figure].name.clone() for i in wiring_scene(b, w, hide)?.items]
+}
+
+test "the picture of the pins shows the items that its rite does not move" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_wiring(.None, [])? == ["base", "panel", "cover"] }
+}
+
+test "the picture of the pins shows the items that the wiring selects" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_wiring(.Some(["rod", "base"]), [])? == ["base", "rod"] }
+}
+
+test "the picture of the pins does not show a hidden item" {
+    provide { badbloodcad.Kernel.Exact } { assert rite_scene_wiring(.None, ["panel"])? == ["base", "cover"] }
+}
+
+test "a picture of the pins without items is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert error_message(try wiring_scene(rite_scene_join(RiteOptions {})?, Wiring { rite: "join", wires: [], pins: [], options: WiringOptions { show: .Some([]) } }, [])) == "the picture of the wiring of the rite \"join\" shows no items"
+    }
+}
+
+test "the picture of the pins moves the items of a rite that its rite carries" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = rite_scene_join(RiteOptions { carries: [("back", .By((0.0, 0.0, 50.0)))] })?
+        let w = Wiring { rite: "join", wires: [], pins: [], options: WiringOptions { show: .Some(["cover"]) } }
+        assert wiring_scene(b, w, [])?.items[0].shift == (0.0, 0.0, 50.0)
+    }
+}

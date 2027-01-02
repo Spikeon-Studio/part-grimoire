@@ -1,0 +1,151 @@
+/// Write the pauses into a print project.
+namespace grimoire
+
+/// The top of the layer that covers a pocket whose top is at `top`: the first layer whose middle is above it. The print
+/// stops before this layer.
+pub fn pause_height(top: f64, layers: Layers) -> f64 {
+    let k = std.f64.max(1.0, std.f64.ceil((top + layers.height / 2.0 - 1e-3 - layers.first) / layers.height - 1e-9))
+    rounded(layers.first + k * layers.height, 3)
+}
+
+/// Write the G-code for the pauses of each plate. `gcode` stops the printer.
+pub fn PrintFile.add_pauses(mut f: PrintFile, stops: Vec<PrintStop>, layers: Layers, gcode: str, label: str) -> Vec<PlatePause> fails { Error } {
+    let plates = plates_of(parse_xml(f.bytes(MODEL_SETTINGS)?[..], MODEL_SETTINGS)?)
+    let out: Vec<PlatePause> = []
+    for s in stops {
+        let .Some(plate) = plates.lookup_str(s.part) else { fail Error { message: "$label did not put ${s.part} on a plate, so the print has no pause for it" } }
+        let z = pause_height(s.top, layers)
+        if out.find_index({ p => p.plate == plate && p.z == z }) is .Some(i) { out[i].items.push(s.item.clone()) } else { out.push(PlatePause { plate, z, items: [s.item.clone()] }) }
+    }
+    out.sort_by({ a, b => if a.plate == b.plate { order_of(a.z, b.z) } else { order_of(a.plate.to_f64(), b.plate.to_f64()) } })
+    for i in 0..out.len() { out[i].items.sort() }
+    f.put("Metadata/custom_gcode_per_layer.xml", std.bytes.of_str(pauses_xml(out, gcode))[..])?
+    out
+}
+
+/// The number of the plate for the name of each STL file.
+priv fn plates_of(settings: Element) -> std.Map<str, u64> {
+    let names: std.Map<str, str> = std.Map.new()
+    for o in settings.children { if o.name == "object" { let _ = names.put(o.get("id") ?? "", o.metadata("name") ?? "") } }
+    let out: std.Map<str, u64> = std.Map.new()
+    for plate in settings.children {
+        if plate.name != "plate" { continue }
+        let number = (std.num.parse_f64(plate.metadata("plater_id") ?? "1") ?? 1.0).to_u64()
+        for c in plate.children { if c.name == "model_instance" { let _ = out.put(names.lookup_str(c.metadata("object_id") ?? "") ?? "", number) } }
+    }
+    out
+}
+
+priv fn pauses_xml(pauses: Vec<PlatePause>, gcode: str) -> str {
+    let root = Element { name: "custom_gcodes_per_layer" }
+    let last: u64 = 0
+    for p in pauses {
+        if root.children.is_empty() || p.plate != last {
+            root.children.push(Element { name: "plate", children: [Element { name: "plate_info", attributes: [("id", "${p.plate}")] }] })
+            last = p.plate
+        }
+        let i = root.children.len() - 1
+        root.children[i].children.push(Element {
+            name: "layer"
+            attributes: [
+                ("top_z", general(p.z)), ("type", "1"), ("extruder", "1"), ("color", ""), ("extra", "Put in: ${counted(p.items)}"), ("gcode", gcode.clone()),
+            ]
+        })
+    }
+    for i in 0..root.children.len() { root.children[i].children.push(Element { name: "mode", attributes: [("value", "SingleExtruder")] }) }
+    root.file()
+}
+
+/// `2 x M3 hex nut, 1 x magnet`. The names are in alphabetical order of these texts.
+priv fn counted(items: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for name in items {
+        let n: u64 = 0
+        for other in items { if other == name { n += 1 } }
+        let text = "$n x $name"
+        if !out.contains(text) { out.push(text) }
+    }
+    out.sort()
+    std.text.join(out, ", ")
+}
+
+/// Two objects, each on its own plate. For the tests.
+priv const TWO_PLATES: str = "<config><object id=\"2\"><metadata key=\"name\" value=\"base.stl\"/></object><object id=\"4\"><metadata key=\"name\" value=\"lid.stl\"/></object><plate><metadata key=\"plater_id\" value=\"1\"/><model_instance><metadata key=\"object_id\" value=\"2\"/></model_instance></plate><plate><metadata key=\"plater_id\" value=\"2\"/><model_instance><metadata key=\"object_id\" value=\"4\"/></model_instance></plate></config>"
+
+priv fn test_stop(part: str, top: f64, item: str) -> PrintStop { PrintStop { part: part.clone(), top, item: item.clone() } }
+
+/// The height of the pause for a pocket in layers of 0.2 mm. For the tests.
+priv fn pause_of(top: f64) -> f64 { pause_height(top, Layers { first: 0.2, height: 0.2 }) }
+
+test "the pause for a pocket that ends between two layers is one layer higher" { assert is_near(pause_of(7.0), 7.2) }
+
+test "the pause for a pocket that ends at the bed is at the top of the second layer" { assert is_near(pause_of(0.0), 0.4) }
+
+test "the pause for a pocket that ends at the middle of a layer is at the top of this layer" { assert is_near(pause_of(7.1), 7.2) && is_near(pause_of(0.5), 0.6) }
+
+test "the pause for a pocket that ends above the middle of a layer is at the top of the next layer" { assert is_near(pause_of(7.19), 7.4) }
+
+test "the middle of a layer has a tolerance of 0.001 mm for the pause" { assert is_near(pause_of(0.501), 0.6) && is_near(pause_of(0.502), 0.8) }
+
+test "the pause is at the top of a layer with a height of 0.28 mm" { assert is_near(pause_height(5.6, Layers { first: 0.2, height: 0.28 }), 5.8) }
+
+test "the pause is at the top of a layer after a first layer of 0.3 mm" { assert is_near(pause_height(2.0, Layers { first: 0.3, height: 0.12 }), 2.1) }
+
+/// A print file with two plates and a different file, and its pauses. For the tests.
+priv fn pauses_example() -> (PrintFile, Vec<PlatePause>) fails { Error } {
+    let f = test_print_file([(MODEL_SETTINGS, TWO_PLATES), ("3D/3dmodel.model", "model")])?
+    let stops: Vec<PrintStop> = [test_stop("lid.stl", 1.0, "magnet"), test_stop("base.stl", 6.6, "M3 hex nut"), test_stop("base.stl", 6.6, "M3 hex nut"), test_stop("base.stl", 4.4, "magnet")]
+    let pauses = f.add_pauses(stops, Layers { first: 0.2, height: 0.2 }, "M400 U1", "L")?
+    (f, pauses)
+}
+
+/// The XML file with the G-code of the example. For the tests.
+priv fn pauses_file() -> str fails { Error } {
+    let (f, _) = pauses_example()?
+    std.text.from_utf8_lossy(f.bytes("Metadata/custom_gcode_per_layer.xml")?[..])
+}
+
+test "the pauses are in the order of the plates and the heights, with one pause for each height" {
+    let (_, pauses) = pauses_example()?
+    assert [(p.plate, p.z, p.items.clone()) for p in pauses] == [(1, 4.6, ["magnet"]), (1, 6.8, ["M3 hex nut", "M3 hex nut"]), (2, 1.2, ["magnet"])]
+}
+
+test "the pauses use the first layer and the layer height of the print" {
+    let f = test_print_file([(MODEL_SETTINGS, TWO_PLATES)])?
+    assert is_near(f.add_pauses([test_stop("base.stl", 2.0, "nut")], Layers { first: 0.3, height: 0.12 }, "G", "L")?[0].z, 2.1)
+}
+
+test "a pause in the file of the G-code has its height, its items, and the G-code" {
+    let text = pauses_file()?
+    assert text.contains("<layer top_z=\"6.8\" type=\"1\" extruder=\"1\" color=\"\" extra=\"Put in: 2 x M3 hex nut\" gcode=\"M400 U1\"/>")
+}
+
+test "the pause of the second plate is in the element of the second plate" {
+    let text = pauses_file()?
+    assert text.contains("<plate_info id=\"2\"/>\n    <layer top_z=\"1.2\"")
+}
+
+test "the pauses do not change the other files of the print file" {
+    let (f, _) = pauses_example()?
+    assert f.bytes("3D/3dmodel.model")? == std.bytes.of_str("model")
+}
+
+test "the file of the G-code has one element for each plate" {
+    let root = test_xml(pauses_file()?)?
+    assert root.children.len() == 2
+}
+
+test "each plate in the file of the G-code has its number, its pauses, and its mode" {
+    let root = test_xml(pauses_file()?)?
+    assert root.children[0].children.len() == 4 && root.children[1].children.len() == 3
+}
+
+test "a pause for a part that is on no plate is an error" {
+    let f = test_print_file([(MODEL_SETTINGS, TWO_PLATES)])?
+    let .Err(e) = try f.add_pauses([test_stop("other.stl", 1.0, "nut")], Layers { first: 0.2, height: 0.2 }, "G", "Fake Slicer") else { assert false }
+    assert e.message == "Fake Slicer did not put other.stl on a plate, so the print has no pause for it"
+}
+
+test "the items of a pause are in alphabetical order with their quantities" { assert counted(["b", "a", "b"]) == "1 x a, 2 x b" }
+
+test "a pause without items has an empty text" { assert counted([]) == "" }

@@ -1,0 +1,156 @@
+/// The temporary workspace in which the cast builds the program of a chapter.
+namespace grimoire_cli
+
+/// Make the workspace: the trusted packages of `home`, the files of the chapter, and the page program.
+pub fn make_workspace(work: str, home: str, sources: Vec<grimoire.ChapterFile>, plan: Plan) needs { std.sys.Fs } fails { grimoire.Error } {
+    if !grimoire.is_file("$home/package.lock") {
+        fail grimoire.Error { message: "GRIMOIRE_HOME must be the folder that has badbloodcad, grimoire, and package.lock, not \"$home\"" }
+    }
+    if (try write_workspace(work, home, sources, plan)) is .Err(e) {
+        fail grimoire.Error { message: "can not make the workspace $work: $e" }
+    }
+}
+
+priv fn write_workspace(work: str, home: str, sources: Vec<grimoire.ChapterFile>, plan: Plan) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let root = root_of(plan.namespace_name)
+    remove_folder(work)?
+    for package in ["badbloodcad", "grimoire"] { copy_folder("$home/$package", "$work/$package")? }
+    write_text("$work/package.lock", chapter_lock(grimoire_lock(home)?))?
+    write_text("$work/workspace.blood", workspace_text())?
+    write_text("$work/chapter/package.blood", chapter_manifest(root))?
+    for s in sources { write_text("$work/chapter/${s.path}", s.text)? }
+    write_text("$work/page/package.blood", page_manifest(root))?
+    write_text("$work/page/main.blood", page_program(plan))?
+}
+
+priv fn grimoire_lock(home: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.text.from_utf8_lossy(std.sys.Fs.read("$home/package.lock")?) }
+
+/// The lock without the packages that can use the operating system. Only the command line needs those packages, and Blood
+/// refuses a lock with such a package if no manifest of the workspace approves it.
+priv fn chapter_lock(lock: str) -> str {
+    let start = "    LockedDep {\n"
+    let parts = lock.split(start)
+    let out = parts[0].clone()
+    for part in parts[1..] {
+        if part.contains("\n      caps: [") {
+            // the text after the last package is the end of the lock
+            if part.ends_with("\n  ]\n}\n") { out.push("  ]\n}\n") }
+            continue
+        }
+        out.push(start)
+        out.push(part)
+    }
+    out
+}
+
+priv fn workspace_text() -> str { "Workspace {\n    members: [\"badbloodcad\", \"grimoire\", \"chapter\", \"page\"]\n    toolchain: \"0.0.28\"\n}\n" }
+
+/// Write a file, and make its folder.
+priv fn write_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(grimoire.folder_of(path))?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+/// Copy the files of a folder and of the folders in it. A copy is necessary: a package can not be a link.
+priv fn copy_folder(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(to)?
+    for e in std.sys.Fs.list(from)? {
+        if e.kind == .Dir { copy_folder("$from/${e.name}", "$to/${e.name}")? }
+        if e.kind == .File { std.sys.Fs.copy_file("$from/${e.name}", "$to/${e.name}")? }
+    }
+}
+
+pub fn remove_folder(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path)? { std.sys.Fs.remove_tree(path)? }
+}
+
+priv fn test_plan() -> Plan { Plan { namespace_name: "demo.main", has_ritual: false, has_figures: false, axes: [], is_exact: true } }
+
+/// The text of a file in the workspace `/w` of a chapter with the file `a/x.blood`. Empty: there is no such file.
+/// Each file of the home folder `/h` has its own path as its text.
+priv fn workspace_file(path: str) -> str fails { std.sys.IoError, grimoire.Error } {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        for file in ["/h/package.lock", "/h/badbloodcad/a.blood", "/h/badbloodcad/vendor/lib/x.a", "/h/grimoire/b.blood"] { write_text(file, file)? }
+        make_workspace("/w", "/h", [grimoire.ChapterFile { path: "a/x.blood", text: "namespace demo.main" }], test_plan())?
+        let text: Option<str> = try std.sys.Fs.read_text("/w/$path")
+        text ?? ""
+    }
+}
+
+test "the workspace has the files of the trusted packages and the lock" {
+    for path in ["package.lock", "badbloodcad/a.blood", "badbloodcad/vendor/lib/x.a", "grimoire/b.blood"] { assert workspace_file(path)? == "/h/$path" }
+}
+
+test "the workspace has the files of the chapter" { assert workspace_file("chapter/a/x.blood")? == "namespace demo.main" }
+
+test "the workspace has a manifest for the chapter" { assert workspace_file("chapter/package.blood")? == chapter_manifest("demo") }
+
+test "the workspace has a manifest for the page program" { assert workspace_file("page/package.blood")? == page_manifest("demo") }
+
+test "the workspace has the page program" { assert workspace_file("page/main.blood")? == page_program(test_plan()) }
+
+test "the workspace has the list of its packages" { assert workspace_file("workspace.blood")? == workspace_text() }
+
+test "the workspace has nothing of an old workspace and nothing of the command line" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        for path in ["/h/package.lock", "/h/badbloodcad/a.blood", "/h/grimoire/b.blood", "/h/cli/c.blood", "/w/old/d.blood"] { write_text(path, path)? }
+        make_workspace("/w", "/h", [], test_plan())?
+        let names = [e.name.clone() for e in std.sys.Fs.list("/w")?]
+        names.sort()
+        assert names == ["badbloodcad", "chapter", "grimoire", "package.lock", "page", "workspace.blood"]
+    }
+}
+
+/// The package `a` in a lock.
+priv const LOCKED: str = "    LockedDep {\n      name: \"a\"\n    }\n"
+
+test "the lock of a chapter has no package that can use the operating system" {
+    let unsafe_one = "    LockedDep {\n      name: \"b\"\n      caps: [.Stdio]\n    }\n"
+    assert chapter_lock("Lock {\n  deps: [\n$LOCKED$unsafe_one$LOCKED  ]\n}\n") == "Lock {\n  deps: [\n$LOCKED$LOCKED  ]\n}\n"
+}
+
+test "the lock of a chapter keeps its end if the last package can use the operating system" {
+    assert chapter_lock("Lock {\n  deps: [\n$LOCKED    LockedDep {\n      name: \"b\"\n      caps: [.Fs]\n    }\n  ]\n}\n") == "Lock {\n  deps: [\n$LOCKED  ]\n}\n"
+}
+
+test "a lock with only safe packages does not change" {
+    let lock = "Lock {\n  deps: [\n    LockedDep {\n      name: \"a\"\n    }\n  ]\n}\n"
+    assert chapter_lock(lock) == lock
+}
+
+test "a home folder without a lock is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        let .Err(e) = try make_workspace("/w", "/h", [], test_plan()) else { assert false }
+        assert e.message == "GRIMOIRE_HOME must be the folder that has badbloodcad, grimoire, and package.lock, not \"/h\""
+    }
+}
+
+test "a home folder without the trusted packages is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_text("/h/package.lock", "")?
+        let .Err(e) = try make_workspace("/w", "/h", [], test_plan()) else { assert false }
+        assert e.message.starts_with("can not make the workspace /w: ")
+    }
+}
+
+test "a copy of a folder has the files in its folders" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_text("/a/b/c.txt", "c")?
+        copy_folder("/a", "/z")?
+        assert std.sys.Fs.read_text("/z/b/c.txt")? == "c"
+        assert std.sys.Fs.exists("/a/b/c.txt")?
+    }
+}
+
+test "a folder that the program removes is not there, and the other folders stay" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        for path in ["/a/b/c.txt", "/z/b/c.txt"] { write_text(path, "c")? }
+        remove_folder("/z")?
+        assert !std.sys.Fs.exists("/z")?
+        assert std.sys.Fs.exists("/a/b/c.txt")?
+    }
+}
+
+test "the program can remove a folder that does not exist" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } { assert (try remove_folder("/z")) is .Ok(_) }
+}

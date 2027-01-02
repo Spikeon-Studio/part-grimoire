@@ -1,0 +1,64 @@
+/// The keys of the rubric that the glass can change, and the changes of a request.
+namespace grimoire
+
+/// The keys that the glass can change. `*` is the name of a rite or of a reagent.
+priv fn editable(tables: Vec<str>) -> Vec<str> {
+    match if tables.len() == 1 { tables[0].clone() } else { "${tables[0]}.*" } {
+        "chapter" => ["title", "version", "description", "author", "license", "url"],
+        "materia" => ["name", "density", "price_per_kg"],
+        "rites.*" => ["title", "text", "hide", "after"],
+        "reagents.*" => ["price", "pack", "url", "notes"],
+        _ => [],
+    }
+}
+
+/// The changes of a request.
+priv fn read_changes(f: Fields) -> Vec<RubricChange> fails { Error } {
+    let out: Vec<RubricChange> = []
+    if f.get("changes") is .Some(list) && list.is_array() { for i in 0..list.len() { if list.at_view(i) is .Some(v) { out.push(read_change_of(v)?) } } }
+    if out.is_empty() { fail Error { message: "an edit needs a list of changes" } }
+    out
+}
+
+priv fn parsed(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+
+/// The error for a new text at this path. For the tests.
+priv fn change_error(names: str) -> str {
+    edit_error("{\"path\": $names, \"value\": \"x\"}")
+}
+
+test "the glass can change the title of the chapter" { assert change_error("[\"chapter\", \"title\"]") == "" }
+
+test "the glass can change the density of the material" { assert change_error("[\"materia\", \"density\"]") == "" }
+
+test "the glass can change the hidden items of a rite" { assert change_error("[\"rites\", \"lid\", \"hide\"]") == "" }
+
+test "the glass can change the notes of a reagent" { assert change_error("[\"reagents\", \"M2 screw\", \"notes\"]") == "" }
+
+test "the glass can not change the incantation of the chapter" { assert change_error("[\"chapter\", \"incantation\"]") == "the glass cannot change chapter.incantation" }
+
+test "the glass can not change an aspect" { assert change_error("[\"aspects\", \"size\"]") == "the glass cannot change aspects.size" }
+
+test "the glass can not change the camera of a rite with an edit" { assert change_error("[\"rites\", \"lid\", \"camera\"]") == "the glass cannot change rites.lid.camera" }
+
+test "the glass can not change a full rite to a text" { assert change_error("[\"rites\", \"lid\"]") == "the glass cannot change rites.lid" }
+
+test "the glass can not change the title of a table that it does not know" { assert change_error("[\"page\", \"a\", \"title\"]") == "the glass cannot change page.a.title" }
+
+test "the glass can remove a rite from the rubric" { assert edit_error("{\"path\": [\"rites\", \"lid\"], \"value\": null}") == "" }
+
+test "the glass can not remove a reagent from the rubric" { assert edit_error("{\"path\": [\"reagents\", \"lid\"], \"value\": null}") == "the glass cannot change reagents.lid" }
+
+/// The error for the changes of a request. For the tests.
+priv fn change_list_error(text: str) -> str fails { Error } {
+    let .Err(e) = try read_changes(test_fields(text)?) else { return "" }
+    e.message
+}
+
+test "an edit without changes is an error" { assert change_list_error("{}")? == "an edit needs a list of changes" }
+
+test "an edit with an empty list of changes is an error" { assert change_list_error("{\"changes\": []}")? == "an edit needs a list of changes" }
+
+test "an edit with a text for the changes is an error" { assert change_list_error("{\"changes\": \"a\"}")? == "an edit needs a list of changes" }
+
+test "an edit with one change gives that change" { assert read_changes(test_fields("{\"changes\": [{\"path\": [\"chapter\", \"title\"], \"value\": \"T\"}]}")?)?.len() == 1 }

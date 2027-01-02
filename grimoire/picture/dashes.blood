@@ -1,0 +1,77 @@
+/// The lines from each item to its place: a long dash, a space, a short dash, a space.
+namespace grimoire
+
+/// Draw a line with dashes. The picture is `scale` times larger than the view.
+priv fn draw_dashes(mut p: Picture, from: (f64, f64), to: (f64, f64), style: Style, scale: u64) fails { badbloodcad.Error } {
+    let s = scale.to_f64()
+    let pen = Pen { width: std.num.max(std.f64.round_ties_even(style.line_width * s).to_i64(), 1), color: color_bytes(style.line_color)? }
+    let (x0, y0) = (from.0 * s, from.1 * s)
+    let size = distance(from, to) * s
+    if size < 1.0 || style.dash.is_empty() { return }
+    let (ux, uy) = ((to.0 * s - x0) / size, (to.1 * s - y0) / size)
+    let t: f64 = 0.0
+    let k: u64 = 0
+    while t < size {
+        let dash = std.f64.max(style.dash[k % style.dash.len()] * s, 1.0)
+        if k % 2 == 0 {
+            let end = std.f64.min(t + dash, size)
+            draw_line(mut p, (x0 + ux * t, y0 + uy * t), (x0 + ux * end, y0 + uy * end), pen)
+        }
+        t += dash
+        k += 1
+    }
+}
+
+/// A picture of 30 x 5 pixels with one line with dashes. For the tests.
+priv fn dash_picture(from: (f64, f64), to: (f64, f64), style: Style, scale: u64) -> Picture fails { badbloodcad.Error } {
+    let p = empty_picture(30, 5)
+    draw_dashes(mut p, from, to, style, scale)?
+    p
+}
+
+test "a line with dashes repeats its dashes and its spaces, and it stays in the picture" {
+    let p = empty_picture(30, 3)
+    draw_dashes(mut p, (0.0, 1.0), (40.0, 1.0), Style { line_width: 1.0, dash: [6.0, 4.0, 2.0, 4.0] }, 1)?
+    assert sketch(p) == "..............................\n#######...###...#######...###.\n..............................\n"
+}
+
+test "a line with dashes that is below 1 pixel draws nothing" {
+    let q = dash_picture((0.0, 1.0), (0.5, 1.0), Style { line_width: 1.0, dash: [6.0, 4.0, 2.0, 4.0] }, 1)?
+    assert !sketch(q).contains("#")
+}
+
+test "a style without dashes draws no line" {
+    let q = dash_picture((0.0, 1.0), (40.0, 1.0), Style { dash: [] }, 1)?
+    assert !sketch(q).contains("#")
+}
+
+test "a line with one long dash goes from its start to its end" {
+    let p = dash_picture((4.0, 1.0), (9.0, 1.0), Style { line_width: 1.0, dash: [50.0] }, 1)?
+    assert sketch(p) == "..............................\n....######....................\n..............................\n..............................\n..............................\n"
+}
+
+test "a vertical line with one long dash goes from its start to its end" {
+    let p = dash_picture((2.0, 1.0), (2.0, 3.0), Style { line_width: 1.0, dash: [50.0] }, 1)?
+    let row = "..#...........................\n"
+    let none = "..............................\n"
+    assert sketch(p) == "$none$row$row$row$none"
+}
+
+test "the scale makes the positions, the width, and the dashes of a line larger" {
+    let p = dash_picture((1.0, 1.0), (10.0, 1.0), Style { line_width: 1.0, dash: [2.0, 3.0] }, 2)?
+    let row = "..#####.....#####.............\n"
+    let none = "..............................\n"
+    assert sketch(p) == "$none$none$row$row$none"
+}
+
+test "a line with dashes has the width of the style" {
+    let p = dash_picture((4.0, 2.0), (9.0, 2.0), Style { line_width: 3.0, dash: [50.0] }, 1)?
+    let row = "....######....................\n"
+    let none = "..............................\n"
+    assert sketch(p) == "$none$row$row$row$none"
+}
+
+test "a line with dashes has the color of the style" {
+    let p = dash_picture((0.0, 0.0), (9.0, 0.0), Style { line_width: 1.0, line_color: "#010203" }, 1)?
+    assert p.pixels[0..4] == [1, 2, 3, 255]
+}

@@ -1,0 +1,210 @@
+/// Interfaces: connection shapes that come from STEP files, for example the remix files of Multiboard.
+///
+/// An interface has a positive (the shape that you add to a part), a negative (the shape that you cut from a part), or
+/// both. part-grimoire does not have the STEP files, because the license of a remix file usually does not let others share
+/// it. You download the files of each interface that you use, one time, into the remix library.
+///
+///     let rail = grimoire.Interface.find("multiboard.lite_rail")?
+///     body = rail.cut(body, at: (0.0, 0.0, 60.0), face: (-1.0, 0.0, 0.0), up: (0.0, 0.0, 1.0), slots: 3)?
+///
+/// The frame of the STEP files:
+///
+/// - z = 0 is the mating face. The positive is on the part below z = 0 and goes up to +z. The negative is cut into the part
+///   above z = 0. Thus `face` is +z for a positive and -z for a negative: the direction out of the part that has the shape.
+/// - +y is up: the direction in which the mate slides out. Slot 0 is at the origin, and slot k is at y = -k * pitch.
+///
+/// An interface with other directions gives `up`, and `face` in a `Remix`.
+namespace grimoire
+
+/// The direction in which the mate slides out, in a usual file.
+priv const SLIDE: (f64, f64, f64) = (0.0, 1.0, 0.0)
+
+@derive(Copy, Eq)
+pub enum RemixRole { Positive, Negative }
+
+/// How to make a different number of slots: `Repeat` adds a copy of the file for each slot, and `Trim` cuts a long file.
+@derive(Copy, Eq)
+pub enum Grow { Repeat, Trim }
+
+/// One STEP file of an interface. Give a value only if it is different from the value of the interface.
+pub struct Remix {
+    pub file: str
+    /// The number of slots in the file.
+    pub slots: Option<u64> = .None
+    pub grow: Option<Grow> = .None
+    /// The direction out of the part that has the shape, in the file.
+    pub face: Option<(f64, f64, f64)> = .None
+}
+
+/// All the lengths are in mm.
+pub struct Interface {
+    /// The name for `Interface.find`, for example `multiboard.lite_rail`.
+    pub name: str
+    /// The folder of the files: relative to the remix library, or absolute.
+    pub folder: str
+    pub positive: Option<Remix> = .None
+    pub negative: Option<Remix> = .None
+    pub title: str = ""
+    /// The distance between two slots.
+    pub pitch: f64 = 25.0
+    /// The number of slots in each file.
+    pub slots: u64 = 1
+    pub grow: Grow = .Repeat
+    /// The direction in which the mate slides out, in the files.
+    pub up: (f64, f64, f64) = SLIDE
+    /// The URL where a person downloads the files.
+    pub source: str = ""
+    /// The name of the download.
+    pub package: str = ""
+    pub license: str = ""
+}
+
+/// A file of an interface with all its values.
+priv struct RemixFile {
+    priv file: str
+    priv slots: u64
+    priv grow: Grow
+    priv face: (f64, f64, f64)
+}
+
+priv fn role_name(role: RemixRole) -> str { if role == .Positive { "positive" } else { "negative" } }
+
+pub fn Interface.error(i: Interface, message: str) -> Error { Error { message: "interface ${quoted(i.name)}: $message" } }
+
+/// Make sure that the values are possible.
+pub fn Interface.check(i: Interface) fails { Error } {
+    if i.positive is .None && i.negative is .None { fail i.error("give a positive file, a negative file, or both") }
+    if !(i.pitch > 0.0) { fail i.error("pitch must be more than 0") }
+    for role in [RemixRole.Positive, RemixRole.Negative] {
+        let .Some(f) = i.remix(role) else { continue }
+        if f.slots < 1 { fail i.error("slots must be at least 1") }
+        if std.f64.abs(dot(unit(f.face)?, unit(i.up)?)) > 1e-6 { fail i.error("up must be perpendicular to the ${role_name(role)} face") }
+        if !stays_inside(f.file) { fail i.error("the ${role_name(role)} file must be in the folder of the interface") }
+    }
+}
+
+/// The file of a role, with the values of the interface where it has no value of its own.
+pub fn Interface.remix(i: Interface, role: RemixRole) -> Option<RemixFile> {
+    let .Some(r) = (if role == .Positive { i.positive.clone() } else { i.negative.clone() }) else { return .None }
+    let face = r.face ?? (0.0, 0.0, if role == .Positive { 1.0 } else { -1.0 })
+    .Some(RemixFile { file: r.file.clone(), slots: r.slots ?? i.slots, grow: r.grow ?? i.grow, face })
+}
+
+/// As `remix`, but an interface that does not have the file is an error.
+pub fn Interface.file(i: Interface, role: RemixRole) -> RemixFile fails { Error } {
+    i.check()?
+    i.remix(role) ?? fail i.error("there is no ${role_name(role)} file")
+}
+
+/// The full path of a file. `library` is the folder of the remix library.
+pub fn Interface.path(i: Interface, file: str, library: str) -> str {
+    std.path.normalize(if i.folder.starts_with("/") { "${i.folder}/$file" } else { "$library/${i.folder}/$file" })
+}
+
+priv fn test_interface() -> Interface {
+    Interface {
+        name: "test.plug", folder: "test", positive: .Some(Remix { file: "Tab.step" }),
+        negative: .Some(Remix { file: "Channel.step", slots: .Some(4), grow: .Some(.Trim) }),
+    }
+}
+
+test "the positive role of an interface has the positive file" { assert test_interface().file(.Positive)?.file == "Tab.step" }
+
+test "the negative role of an interface has the negative file" { assert test_interface().file(.Negative)?.file == "Channel.step" }
+
+test "a STEP file with no slots of its own has the slots of the interface" {
+    assert Interface { slots: 5, ..test_interface() }.file(.Positive)?.slots == 5
+}
+
+test "an interface has one slot if it gives no number" { assert test_interface().file(.Positive)?.slots == 1 }
+
+test "a STEP file with its own slots does not use the slots of the interface" { assert test_interface().file(.Negative)?.slots == 4 }
+
+test "an interface repeats its file if it gives no grow" { assert test_interface().file(.Positive)?.grow == .Repeat }
+
+test "a STEP file with no grow of its own has the grow of the interface" {
+    assert Interface { grow: .Trim, ..test_interface() }.file(.Positive)?.grow == .Trim
+}
+
+test "a STEP file with its own grow does not use the grow of the interface" { assert test_interface().file(.Negative)?.grow == .Trim }
+
+test "the face of a positive file is +z" { assert test_interface().file(.Positive)?.face == (0.0, 0.0, 1.0) }
+
+test "the face of a negative file is -z" { assert test_interface().file(.Negative)?.face == (0.0, 0.0, -1.0) }
+
+test "a STEP file can have its own face" {
+    let i = Interface { positive: .Some(Remix { file: "Tab.step", face: .Some((1.0, 0.0, 0.0)) }), ..test_interface() }
+    assert i.file(.Positive)?.face == (1.0, 0.0, 0.0)
+}
+
+test "a relative folder of an interface is in the library" { assert test_interface().path("a.step", "/lib") == "/lib/test/a.step" }
+
+test "the path of a file changes with the library" { assert test_interface().path("b.step", "/home/me") == "/home/me/test/b.step" }
+
+test "an absolute folder of an interface does not use the library" {
+    assert Interface { folder: "/x/", ..test_interface() }.path("a.step", "/lib") == "/x/a.step"
+}
+
+test "an interface has no remix for a role with no file" { assert Interface { negative: .None, ..test_interface() }.remix(.Negative) is .None }
+
+test "an interface has a pitch of 25 mm if it gives none" { assert test_interface().pitch == 25.0 }
+
+test "an interface slides out along y if it gives no direction" { assert test_interface().up == (0.0, 1.0, 0.0) }
+
+/// The error of an interface for its negative file. For the tests.
+priv fn interface_error(bad: Interface) -> str { message_of(match try bad.file(.Negative) { .Ok(_) => .Ok(()), .Err(e) => .Err(e) }) }
+
+test "an interface with no file is an error" {
+    let want = "interface 'test.plug': give a positive file, a negative file, or both"
+    assert interface_error(Interface { positive: .None, negative: .None, ..test_interface() }) == want
+}
+
+test "an interface with a pitch of 0 is an error" {
+    assert interface_error(Interface { pitch: 0.0, ..test_interface() }) == "interface 'test.plug': pitch must be more than 0"
+}
+
+test "an interface with 0 slots is an error" {
+    assert interface_error(Interface { slots: 0, ..test_interface() }) == "interface 'test.plug': slots must be at least 1"
+}
+
+test "an interface with up in the direction of the positive face is an error" {
+    let want = "interface 'test.plug': up must be perpendicular to the positive face"
+    assert interface_error(Interface { up: (0.0, 0.0, 1.0), ..test_interface() }) == want
+}
+
+test "an interface with up in the direction of the negative face is an error" {
+    let want = "interface 'test.plug': up must be perpendicular to the negative face"
+    assert interface_error(Interface { positive: .None, up: (0.0, 0.0, 1.0), ..test_interface() }) == want
+}
+
+/// An interface with this face and this up direction. For the tests.
+priv fn interface_turned(face: (f64, f64, f64), up: (f64, f64, f64)) -> Interface {
+    Interface { positive: .Some(Remix { file: "Tab.step", face: .Some(face) }), negative: .None, up, ..test_interface() }
+}
+
+test "an interface can have its face along x and slide out along y" {
+    assert message_of(try interface_turned((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)).check()) == "ok"
+}
+
+test "an interface can have its face along y and slide out along z" {
+    assert message_of(try interface_turned((0.0, 1.0, 0.0), (0.0, 0.0, 1.0)).check()) == "ok"
+}
+
+test "a positive file that is not in the folder of the interface is an error" {
+    let want = "interface 'test.plug': the positive file must be in the folder of the interface"
+    assert interface_error(Interface { positive: .Some(Remix { file: "../a.step" }), ..test_interface() }) == want
+}
+
+test "a negative file that is not in the folder of the interface is an error" {
+    let want = "interface 'test.plug': the negative file must be in the folder of the interface"
+    assert interface_error(Interface { negative: .Some(Remix { file: "../a.step" }), ..test_interface() }) == want
+}
+
+test "the negative role of an interface with no negative file is an error" {
+    assert interface_error(Interface { negative: .None, ..test_interface() }) == "interface 'test.plug': there is no negative file"
+}
+
+test "the positive role of an interface with no positive file is an error" {
+    let .Err(e) = try Interface { positive: .None, ..test_interface() }.file(.Positive) else { assert false }
+    assert e.message == "interface 'test.plug': there is no positive file"
+}

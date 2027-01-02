@@ -1,0 +1,180 @@
+/// The settings files for the slicer. The wall generator of each print file is Arachne.
+namespace grimoire
+
+pub const WALLS: str = "arachne"
+
+/// The three settings files that the slicer reads, as JSON objects.
+pub struct SlicerSettings {
+    pub machine: Fields
+    pub process: Fields
+    pub filament: Fields
+}
+
+/// Make the settings for a print. `changes` replaces values of the process profile. `different_settings_to_system`
+/// names the settings that are not the same as in the system preset, in the form that the slicer uses in a project: one
+/// text for the process, the filament, and the machine.
+pub fn slicer_settings(presets: Presets, order: PrintOrder) -> SlicerSettings fails { Error } {
+    let changes = order.settings.clone()
+    if changes.get("wall_generator") is .None { changes.set_text("wall_generator", WALLS) }
+    if changes.text_of("wall_generator") != .Some(WALLS) {
+        fail Error { message: "[manifestation.settings] wall_generator = ${shown_json(changes.get("wall_generator"))}: each print file uses 'arachne'; remove the key from the rubric" }
+    }
+    let machine = presets.flat("machine", order.printer)?
+    machine.set_text("from", "system")
+    let process = presets.flat("process", presets.pick("process", order.process, order.printer)?)?
+    let changed: Vec<str> = []
+    for key in changes.keys() { if changes.get(key) is .Some(v) { if !is_same(process.get(key), v) { changed.push(key.clone()) } } }
+    changed.sort()
+    process.update(changes)
+    process.set_text("from", "User")
+    process.set_texts("different_settings_to_system", [std.text.join(changed, ";"), "", ""])
+    let filament = presets.flat("filament", presets.pick("filament", order.filament, order.printer)?)?
+    filament.set_text("from", "system")
+    for key in ["filament_colour", "default_filament_colour"] { filament.set_texts(key, [order.color.clone()]) }
+    only_for(mut process, order.printer)
+    only_for(mut filament, order.printer)
+    SlicerSettings { machine, process, filament }
+}
+
+priv fn only_for(mut f: Fields, printer: str) {
+    f.set_texts("compatible_printers", [printer.clone()])
+    f.set_text("compatible_printers_condition", "")
+}
+
+/// The process settings for a system preset with more keys. For the tests.
+priv fn test_process(preset: str, settings: str) -> Fields fails { Error, toml.Error } {
+    let order = PrintOrder { settings: setting_fields(entries_of(settings)?), ..test_order() }
+    slicer_settings(test_presets(preset), order)?.process
+}
+
+/// The settings for an order with the profiles of a different printer. For the tests.
+priv fn settings_example() -> SlicerSettings fails { Error } {
+    let order = PrintOrder { process: "0.20mm Standard @B", filament: "Brand PLA @B", ..test_order() }
+    slicer_settings(test_presets(""), order)?
+}
+
+test "the filament settings are from the profile that fits the printer" {
+    let s = settings_example()?
+    assert s.filament.text_of("name") == .Some("Brand PLA @A")
+}
+
+test "the process settings are from the profile that fits the printer" {
+    let s = settings_example()?
+    assert s.process.text_of("name") == .Some("0.20mm Standard @A")
+}
+
+test "the machine settings are from the profile of the printer" {
+    let s = settings_example()?
+    assert s.machine.text_of("name") == .Some("Printer A")
+}
+
+test "the filament settings have the values that the profile inherits" {
+    let s = settings_example()?
+    assert s.filament.texts_of("filament_type") == ["PLA"]
+}
+
+test "the two colors of the filament settings are the color of the order" {
+    let s = settings_example()?
+    assert s.filament.texts_of("filament_colour") == ["#123456"] && s.filament.texts_of("default_filament_colour") == ["#123456"]
+}
+
+test "the filament settings and the machine settings are from the system" {
+    let s = settings_example()?
+    assert s.filament.text_of("from") == .Some("system") && s.machine.text_of("from") == .Some("system")
+}
+
+test "the process settings are from the user" {
+    let s = settings_example()?
+    assert s.process.text_of("from") == .Some("User")
+}
+
+test "the process settings are only for the printer of the order" {
+    let f = settings_example()?.process
+    assert f.texts_of("compatible_printers") == ["Printer A"] && f.text_of("compatible_printers_condition") == .Some("")
+}
+
+test "the filament settings are only for the printer of the order" {
+    let f = settings_example()?.filament
+    assert f.texts_of("compatible_printers") == ["Printer A"] && f.text_of("compatible_printers_condition") == .Some("")
+}
+
+test "the wall generator of each print is Arachne" { assert WALLS == "arachne" }
+
+test "a system preset with a classic wall generator becomes Arachne" {
+    let p = test_process(", \"wall_generator\": \"classic\"", "")?
+    assert p.text_of("wall_generator") == .Some("arachne")
+}
+
+test "the wall generator is a change to a system preset with a classic wall generator" {
+    let p = test_process(", \"wall_generator\": \"classic\"", "")?
+    assert p.texts_of("different_settings_to_system") == ["wall_generator", "", ""]
+}
+
+test "a system preset without a wall generator becomes Arachne" {
+    let p = test_process("", "")?
+    assert p.text_of("wall_generator") == .Some("arachne")
+}
+
+test "the wall generator is a change to a system preset without a wall generator" {
+    let p = test_process("", "")?
+    assert p.texts_of("different_settings_to_system") == ["wall_generator", "", ""]
+}
+
+test "a system preset with Arachne stays Arachne" {
+    let p = test_process(", \"wall_generator\": \"arachne\"", "")?
+    assert p.text_of("wall_generator") == .Some("arachne")
+}
+
+test "the wall generator is not a change to a system preset with Arachne" {
+    let p = test_process(", \"wall_generator\": \"arachne\"", "")?
+    assert p.texts_of("different_settings_to_system") == ["", "", ""]
+}
+
+test "a rubric can name Arachne as its wall generator" {
+    assert test_process("", "wall_generator = 'arachne'")?.text_of("wall_generator") == .Some("arachne")
+}
+
+test "a rubric with a classic wall generator is an error" {
+    let .Err(e) = try slicer_settings(test_presets(""), PrintOrder { settings: test_fields("{\"wall_generator\": \"classic\"}")?, ..test_order() }) else { assert false }
+    assert e.message == "[manifestation.settings] wall_generator = 'classic': each print file uses 'arachne'; remove the key from the rubric"
+}
+
+/// The process settings for a rubric with three settings. For the tests.
+priv fn settings_changed() -> Fields fails { Error, toml.Error } {
+    test_process(", \"wall_generator\": \"classic\", \"wall_loops\": \"2\", \"brim_width\": \"0\"", "wall_loops = 3\nlayer_height = 0.2\nbrim_width = '5'")?
+}
+
+test "a number of the rubric replaces the value of the system preset" {
+    let p = settings_changed()?
+    assert p.text_of("wall_loops") == .Some("3")
+}
+
+test "a text of the rubric replaces the value of the system preset" {
+    let p = settings_changed()?
+    assert p.text_of("brim_width") == .Some("5")
+}
+
+test "a value of the rubric that is equal to the system preset stays" {
+    let p = settings_changed()?
+    assert p.text_of("layer_height") == .Some("0.2")
+}
+
+test "the process settings name only the changes to the system preset, in alphabetical order" {
+    let p = settings_changed()?
+    assert p.texts_of("different_settings_to_system")[0] == "brim_width;wall_generator;wall_loops"
+}
+
+/// The changes to a system preset with this JSON value for the supports, if the rubric has `value`. For the tests.
+priv fn settings_named(preset: str, value: str) -> str fails { Error, toml.Error } {
+    test_process(", \"wall_generator\": \"arachne\", \"enable_support\": $preset", "enable_support = $value")?.texts_of("different_settings_to_system")[0].clone()
+}
+
+test "true in the rubric is not a change to a system preset with 1" { assert settings_named("\"1\"", "true")? == "" }
+
+test "true in the rubric is a change to a system preset with 0" { assert settings_named("\"0\"", "true")? == "enable_support" }
+
+test "false in the rubric is not a change to a system preset with 0" { assert settings_named("\"0\"", "false")? == "" }
+
+test "a list of booleans is not a change to a system preset with the same list" { assert settings_named("[\"1\", \"0\"]", "[true, false]")? == "" }
+
+test "a list of booleans is a change to a system preset with a different list" { assert settings_named("[\"1\", \"1\"]", "[true, false]")? == "enable_support" }

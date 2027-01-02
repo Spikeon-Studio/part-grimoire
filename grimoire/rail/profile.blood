@@ -1,0 +1,56 @@
+/// The profile of a rail, and the rail.
+namespace grimoire
+
+/// The slot at the +y side of the profile, as a shape to remove.
+priv fn slot(s: RailSeries) -> badbloodcad.Shape needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let top = s.size / 2.0 - s.lip
+    let (bottom, wide, narrow) = (top - (s.depth - s.lip), s.cavity / 2.0, s.opening / 2.0 - 0.3)
+    let opening = badbloodcad.square(s.opening, s.lip + 1.0)?.translate(x: -s.opening / 2.0, y: top)?
+    let cavity = badbloodcad.polygon([(-wide, top), (-wide, top - 1.5), (-narrow, bottom), (narrow, bottom), (wide, top - 1.5), (wide, top)])?
+    opening.add(cavity)?
+}
+
+/// The profile around the origin, with a slot at each side.
+pub fn rail_profile(series: str) -> badbloodcad.Shape needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let s = rail_series(series)?
+    let out = badbloodcad.square(s.size, s.size, center: true)?.cut(badbloodcad.square(s.bore, s.bore, center: true)?.rotate(45.0)?)?
+    for k in 0..4 { out = out.cut(slot(s)?.rotate(90.0 * k.to_f64())?)? }
+    out
+}
+
+/// A rail. The seat is the center of its one end, and the rail is below the seat.
+pub fn rail(length: f64, series: str) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    rail_profile(series)?.extrude(length)?.translate(z: -length)?
+}
+
+test "the area of the rail profile 2020 agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } { assert std.f64.abs(rail_profile("2020")?.area()? - 178.76) < 1e-6 }
+}
+
+test "a rail of 50 mm agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } { assert is_like(rail(50.0, "2020")?, 8938.0, [-10.0, -10.0, -50.0, 10.0, 10.0, 0.0])? }
+}
+
+/// The box around the slot of the series 2020.
+priv fn rail_slot_box() -> badbloodcad.Bounds needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } { slot(rail_series("2020")?)?.bounds()? }
+
+test "the slot of a rail is as wide as its cavity" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = rail_slot_box()?
+        assert is_near(b.x1, 5.5)
+    }
+}
+
+test "the bottom of the slot of a rail is 6.1 mm below the outer face" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = rail_slot_box()?
+        assert is_near(b.y0, 3.9)
+    }
+}
+
+test "the slot of a rail continues 1 mm above the outer face" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = rail_slot_box()?
+        assert is_near(b.y1, 11.0)
+    }
+}

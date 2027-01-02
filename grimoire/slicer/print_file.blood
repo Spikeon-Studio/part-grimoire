@@ -1,0 +1,125 @@
+/// A 3MF file of a slicer. It is a zip file with settings, meshes, pictures, and G-code.
+namespace grimoire
+
+pub struct PrintFile {
+    priv archive: zip.Archive
+}
+
+/// The limits for the files. The G-code of a large print has hundreds of MB.
+priv const LARGE: u64 = 4_294_967_296
+
+priv fn zip_limits() -> zip.Options { zip.Options { max_archive_bytes: LARGE, max_entry_bytes: LARGE, max_inflated_bytes: LARGE, max_inflate_bytes: LARGE } }
+
+/// A file with nothing in it.
+pub fn PrintFile.new() -> PrintFile { PrintFile { archive: zip.Archive.new() } }
+
+pub fn PrintFile.read(bytes: [u8], what: str) -> PrintFile fails { Error } {
+    match try zip.Archive.from_bytes_with(bytes, zip_limits()) {
+        .Ok(archive) => PrintFile { archive },
+        .Err(_) => fail Error { message: "$what is not a 3MF file" },
+    }
+}
+
+pub fn PrintFile.has(f: PrintFile, path: str) -> bool { f.archive.find(path) is .Some(_) }
+
+pub fn PrintFile.names(f: PrintFile) -> Vec<str> { [e.path.clone() for e in f.archive.entries()] }
+
+pub fn PrintFile.bytes(f: PrintFile, path: str) -> Vec<u8> fails { Error } {
+    match try f.archive.bytes(path, zip_limits()) {
+        .Ok(b) => b,
+        .Err(_) => fail Error { message: "can not read $path in the 3MF file" },
+    }
+}
+
+/// Replace the file at `path`, or add it at the end. The other files stay as they are.
+pub fn PrintFile.put(mut f: PrintFile, path: str, bytes: [u8]) fails { Error } {
+    let out = zip.Archive.new()
+    try {
+        for e in f.archive.entries() { if e.path == path { out.put(path, bytes, .Deflated)? } else { out.put_entry(e.clone())? } }
+        if out.find(path) is .None { out.put(path, bytes, .Deflated)? }
+    } catch { _ => fail Error { message: "can not write $path in the 3MF file" } }
+    f.archive = out
+}
+
+/// Keep only the files with these paths.
+pub fn PrintFile.retain(mut f: PrintFile, keep: str -> bool) fails { Error } {
+    let out = zip.Archive.new()
+    for e in f.archive.entries() {
+        if !keep(e.path) { continue }
+        try { out.put_entry(e.clone())? } catch { _ => fail Error { message: "can not write ${e.path} in the 3MF file" } }
+    }
+    f.archive = out
+}
+
+pub fn PrintFile.to_bytes(f: PrintFile) -> Vec<u8> { f.archive.to_bytes() }
+
+/// A file with these texts. For the tests.
+priv fn test_print_file(files: Vec<(str, str)>) -> PrintFile fails { Error } {
+    let out = PrintFile.new()
+    for (path, text) in files { out.put(path, std.bytes.of_str(text)[..])? }
+    out
+}
+
+/// A 3MF file with the files `a`, `b/c`, and `d`, after a program replaced `b/c` and added `e`. For the tests.
+priv fn print_file_example() -> PrintFile fails { Error } {
+    let f = test_print_file([("a", "1"), ("b/c", "2"), ("d", "3")])?
+    f.put("b/c", std.bytes.of_str("new")[..])?
+    f.put("e", [7])?
+    PrintFile.read(f.to_bytes()[..], "x")?
+}
+
+test "a new file in a 3MF file goes after the files that are there" {
+    let g = print_file_example()?
+    assert g.names() == ["a", "b/c", "d", "e"]
+}
+
+test "a 3MF file has a file that a program added" {
+    let g = print_file_example()?
+    assert g.has("e")
+}
+
+test "a 3MF file does not have a file with only the last part of the path" {
+    let g = print_file_example()?
+    assert !g.has("c")
+}
+
+test "a replaced file in a 3MF file has the new bytes" {
+    let g = print_file_example()?
+    assert g.bytes("b/c")? == std.bytes.of_str("new")
+}
+
+test "an added file in a 3MF file has its bytes" {
+    let g = print_file_example()?
+    assert g.bytes("e")? == [7]
+}
+
+test "the other files in a 3MF file keep their bytes" {
+    let g = print_file_example()?
+    assert g.bytes("a")? == std.bytes.of_str("1")
+}
+
+test "a 3MF file gives an error for a file that is not in it" {
+    let g = print_file_example()?
+    let .Err(e) = try g.bytes("no") else { assert false }
+    assert e.message == "can not read no in the 3MF file"
+}
+
+test "bytes that are not a zip file are not a 3MF file" {
+    let .Err(bad) = try PrintFile.read([1, 2, 3], "x.3mf") else { assert false }
+    assert bad.message == "x.3mf is not a 3MF file"
+}
+
+test "a 3MF file can have a file of 4 GB" { assert zip_limits().max_entry_bytes == LARGE }
+
+test "a 3MF file refuses a file without a path" {
+    let g = print_file_example()?
+    let .Err(name) = try g.put("", [1]) else { assert false }
+    assert name.message == "can not write  in the 3MF file"
+}
+
+test "a program can remove files from a 3MF file" {
+    let f = test_print_file([("a", "1"), ("b", "2"), ("c", "3")])?
+    f.retain({ path => path != "b" })?
+    let again = PrintFile.read(f.to_bytes()[..], "x")?
+    assert again.names() == ["a", "c"] && again.bytes("c")? == std.bytes.of_str("3")
+}

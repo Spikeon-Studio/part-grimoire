@@ -1,0 +1,197 @@
+/// The printed parts: the wings, their back covers, and the treble horn.
+namespace mantis
+
+/// All the plans and the fasteners of the wings.
+pub struct Wings {
+    pub body: Body
+    pub rails: Vec<(Piece, grimoire.Fastener)>
+    pub seam: Vec<grimoire.Fastener>
+    pub straps: Vec<EdgeScrew>
+    pub horn: Vec<EdgeScrew>
+    pub jack: grimoire.EdgePoint
+}
+
+pub fn wings_of(b: Body) -> Wings needs { badbloodcad.Kernel } fails { grimoire.Error, badbloodcad.Error } {
+    Wings { body: b.clone(), rails: rail_screws()?, seam: seam_screws()?, straps: strap_screws(b)?, horn: horn_screws(b)?, jack: jack_edge(b)? }
+}
+
+/// The back covers clip in: two hinge lugs at the rail edge, and a latch at the opposite edge.
+priv fn clip_of(p: Piece) -> grimoire.Clip {
+    match p {
+        .UpperLeft => grimoire.Clip { lugs: [(-65.0, 60.0), (-65.0, 100.0)], latch: shoulder((-110.0, 120.0)) },
+        .LowerLeft => grimoire.Clip { lugs: [(-65.0, -60.0), (-65.0, -20.0)], latch: (-160.0, -40.0) },
+        .Right => grimoire.Clip { lugs: [(65.0, -50.0), (65.0, 10.0)], latch: (150.0, -20.0) },
+    }
+}
+
+/// The material that stays solid in the pocket: behind each strap screw and behind each horn screw.
+priv fn keep(w: Wings, p: Piece) -> Vec<badbloodcad.Shape> needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let out: Vec<badbloodcad.Shape> = []
+    for s in w.straps { if s.piece == p { out.push(s.edge.block(width: 16.0, depth: 32.0)?) } }
+    if p != .Right { return out }
+    for s in w.horn {
+        let (at, n, band) = (s.edge.at, s.edge.normal, HORN_BAND + HORN_FIT)
+        let inner = grimoire.EdgePoint { at: (at.0 - n.0 * band, at.1 - n.1 * band), normal: n }
+        out.push(inner.block(width: 16.0, depth: 25.0, out: 2.0)?)
+    }
+    out
+}
+
+/// The shell of a piece: a pocket with a wall, a front skin, and a back cover.
+pub fn Wings.shell(w: Wings, p: Piece) -> grimoire.Shell needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    grimoire.shell(w.body.plan(p), height: T, wall: WALL, skin: SKIN, keep: keep(w, p)?, trim: .Some(flange_zone()?), round: 4.0,
+        cover: .Some(grimoire.Cover { clip: .Some(clip_of(p)) }))?
+}
+
+priv fn has_contact(a: badbloodcad.Solid, b: badbloodcad.Solid) -> bool needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let (p, q) = (a.bounds()?, b.bounds()?)
+    p.x0 <= q.x1 && q.x0 <= p.x1 && p.y0 <= q.y1 && q.y0 <= p.y1 && p.z0 <= q.z1 && q.z0 <= p.z1
+}
+
+/// Remove the cuts that touch the solid.
+priv fn cut_all(solid: badbloodcad.Solid, cuts: Vec<badbloodcad.Solid>) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let near: Vec<badbloodcad.Solid> = []
+    for c in cuts { if has_contact(solid, c)? { near.push(c) } }
+    if near.is_empty() { solid } else { solid.cut(badbloodcad.union(near)?)? }
+}
+
+/// The holes of a piece.
+priv fn holes(w: Wings, p: Piece) -> Vec<badbloodcad.Solid> needs { badbloodcad.Kernel } fails { grimoire.Error, badbloodcad.Error } {
+    let out: Vec<badbloodcad.Solid> = []
+    for (piece, f) in w.rails { if piece == p { out.push(f.cut()?) } }
+    if p != .Right { for f in w.seam { out.push(f.cut()?) } }
+    for s in w.straps { if s.piece == p { out.push(s.screw.cut()?) } }
+    if p != .Right { return out }
+    for s in w.horn { out.push(s.screw.cut()?) }
+    let (seat, axis) = w.jack.frame(JACK_Z)
+    out.push(grimoire.panel_hole(at: seat, axis: axis, d: 9.7, wall: WALL, spot_d: 15.0, spot: 0.5)?)
+    for c in controls() { out.push(grimoire.knockout(cap_shape(c))?) }
+    out
+}
+
+pub fn Wings.piece(w: Wings, p: Piece) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { grimoire.Error, badbloodcad.Error } {
+    cut_all(w.shell(p)?.solid()?, holes(w, p)?)?
+}
+
+pub fn Wings.treble_horn(w: Wings) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { grimoire.Error, badbloodcad.Error } {
+    let cuts: Vec<badbloodcad.Solid> = []
+    for s in w.horn { cuts.push(s.screw.cut()?) }
+    cut_all(grimoire.slab(w.body.horn, 0.0, T)?, cuts)?
+}
+
+test "a solid has contact with a cut that is in it" {
+    provide { badbloodcad.Kernel.Exact } {
+        let block = badbloodcad.cube(10.0, 10.0, 10.0)?
+        let hole = badbloodcad.cube(2.0, 2.0, 10.0)?
+        assert has_contact(block, hole)?
+    }
+}
+
+test "a solid has no contact with a cut that is 10 mm away on any side" {
+    provide { badbloodcad.Kernel.Exact } {
+        let block = badbloodcad.cube(10.0, 10.0, 10.0)?
+        for (x, y, z) in [(20.0f64, 0.0f64, 0.0f64), (-20.0, 0.0, 0.0), (0.0, 20.0, 0.0), (0.0, -20.0, 0.0), (0.0, 0.0, 20.0), (0.0, 0.0, -20.0)] {
+            let far = block.translate(x: x, y: y, z: z)?
+            assert !has_contact(block, far)?
+        }
+    }
+}
+
+test "a solid loses only the material of the cuts that touch it" {
+    provide { badbloodcad.Kernel.Exact } {
+        let block = badbloodcad.cube(10.0, 10.0, 10.0)?
+        let far = block.translate(x: 20.0)?
+        let hole = badbloodcad.cube(2.0, 2.0, 10.0)?
+        assert std.f64.abs(cut_all(block, [far, hole])?.volume()? - 960.0) < 1e-6
+    }
+}
+
+test "a solid without cuts keeps its volume" {
+    provide { badbloodcad.Kernel.Exact } {
+        let block = badbloodcad.cube(10.0, 10.0, 10.0)?
+        assert std.f64.abs(cut_all(block, [])?.volume()? - 1000.0) < 1e-6
+    }
+}
+
+test "each bass piece keeps the material behind its strap screw" {
+    provide { badbloodcad.Kernel.Exact } {
+        let w = wings_of(round_body()?)?
+        assert keep(w, .UpperLeft)?.len() == 1 && keep(w, .LowerLeft)?.len() == 1
+    }
+}
+
+test "the treble piece keeps the material behind the three horn screws" {
+    provide { badbloodcad.Kernel.Exact } { assert keep(wings_of(round_body()?)?, .Right)?.len() == 3 }
+}
+
+test "each bass piece has holes for the rail screws, the seam screws, and the strap screw" {
+    provide { badbloodcad.Kernel.Exact } {
+        let w = wings_of(round_body()?)?
+        assert holes(w, .UpperLeft)?.len() == 5 && holes(w, .LowerLeft)?.len() == 5
+    }
+}
+
+test "the treble piece has holes for the rail screws, the horn screws, the jack, and the controls" {
+    provide { badbloodcad.Kernel.Exact } { assert holes(wings_of(round_body()?)?, .Right)?.len() == 10 }
+}
+
+test "the hinge lugs of each cover are at the rail edge" {
+    for p in pieces() { assert clip_of(p).lugs.all({ l => l.0 == p.side() * 65.0 }) }
+}
+
+test "the latch of each cover is opposite the rail edge" { for p in pieces() { assert clip_of(p).latch.0 * p.side() > 100.0 } }
+
+test "the holes remove material from a piece" {
+    provide { badbloodcad.Kernel.Exact } {
+        let w = wings_of(round_body()?)?
+        let s = w.shell(.LowerLeft)?
+        let solid = w.piece(.LowerLeft)?
+        assert solid.volume()? < s.solid()?.volume()?
+    }
+}
+
+test "the front face of a piece is at the thickness of the body" {
+    provide { badbloodcad.Kernel.Exact } {
+        let solid = wings_of(round_body()?)?.piece(.LowerLeft)?
+        assert solid.bounds()?.z1 == T
+    }
+}
+
+test "the back cover of a piece is at the back face" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = wings_of(round_body()?)?.shell(.LowerLeft)?
+        assert s.cover_plate()?.bounds()?.z0 == 0.0
+    }
+}
+
+/// The bounds of a piece of a round body. The meshes are sufficient here, and they need less time. For the tests.
+priv fn wing_bounds(p: Piece) -> badbloodcad.Bounds needs { badbloodcad.Kernel } fails { grimoire.Error, badbloodcad.Error } { wings_of(round_body()?)?.piece(p)?.bounds()? }
+
+test "the upper bass piece ends at the core and at the seam" {
+    provide { badbloodcad.Kernel.Mesh } {
+        let upper = wing_bounds(.UpperLeft)?
+        assert std.f64.abs(upper.x1 + CORE) < 1e-6 && std.f64.abs(upper.y0 - SEAM_Y) < 1e-6
+    }
+}
+
+test "the lower bass piece ends at the core and at the seam" {
+    provide { badbloodcad.Kernel.Mesh } {
+        let lower = wing_bounds(.LowerLeft)?
+        assert std.f64.abs(lower.x1 + CORE) < 1e-6 && std.f64.abs(lower.y1 - SEAM_Y) < 1e-6
+    }
+}
+
+test "the treble piece starts at the core" {
+    provide { badbloodcad.Kernel.Mesh } {
+        let right = wing_bounds(.Right)?
+        assert std.f64.abs(right.x0 - CORE) < 1e-6
+    }
+}
+
+test "the screws go through the treble horn, and the horn stays one solid" {
+    provide { badbloodcad.Kernel.Exact } {
+        // each of the three screws makes a hole of more than 3 mm through the band of the horn
+        let horn = wings_of(round_body()?)?.treble_horn()?
+        assert horn.volume()? < 40.0 * 80.0 * T - 200.0 && horn.decompose()?.len() == 1
+    }
+}

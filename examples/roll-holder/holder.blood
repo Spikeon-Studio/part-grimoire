@@ -1,0 +1,77 @@
+/// A Multiboard holder for a row of toilet paper rolls on two 3/4 in wooden dowels.
+///
+/// Print the bracket two times: one for each end of the dowels. The back of each bracket has a 3-slot Lite Rail channel.
+/// The bracket slides down onto three Lite Fix-Points on a Multiboard tile. The rolls lie on the two dowels, with their
+/// axes along the wall.
+///
+/// The channel comes from the Multiboard remix files. Download them before you cast: see docs/interfaces.md.
+namespace roll_holder
+
+pub fn talismans() -> grimoire.Talismans needs { badbloodcad.Kernel, grimoire.Remixes } fails { grimoire.Error, badbloodcad.Error } {
+    grimoire.Talismans.of([("end bracket", bracket()?)])
+}
+
+pub fn ritual(parts: grimoire.Talismans) -> grimoire.Ritual needs { badbloodcad.Kernel } fails { grimoire.Error, badbloodcad.Error } {
+    let end = parts.solid("end bracket")?
+    let r = grimoire.Ritual.new()
+    r.rite("dowels")?
+    r.rite("points")?
+    r.rite("hang", free: true, direction: .Some((0.0, 0.0, 1.0)))?
+    r.rite("rolls")?
+    let point = fix_point()?
+    for y in [0.0f64, SPAN] {
+        r.talisman("end bracket", end.translate(y: y)?, rite: "dowels", direction: (0.0, 0.0, 1.0), explode: 0.0)?
+        for k in 0..SLOTS {
+            r.reagent("Lite Fix-Point", at: (0.0, y + T / 2.0, SLOT0 - k.to_f64() * GRID), axis: (1.0, 0.0, 0.0), rite: "points", solid: .Some(point), color: "#2f6db3", explode: 0.5)?
+        }
+    }
+    r.reagent("Multiboard wall", at: (0.0, 0.0, 0.0), rite: "points", solid: .Some(wall()?), color: "#d9d4c7", explode: 0.0, phantom: true)?
+    for x in dowels() {
+        r.reagent("3/4 in wooden dowel", at: (x, -OVERHANG, DOWEL_Z), axis: (0.0, -1.0, 0.0), rite: "dowels", explode: 0.25)?
+    }
+    let paper = roll()?
+    for y in roll_seats() {
+        r.reagent("roll of toilet paper", at: (ROLL_X, y, roll_z()), axis: (0.0, -1.0, 0.0), rite: "rolls", solid: .Some(paper), color: "#f4f1ea", direction: .Some((0.0, 0.0, 1.0)), explode: 0.4, phantom: true)?
+    }
+    r
+}
+
+/// The y positions of the rolls: as many as fit between the brackets, with equal gaps of 5 mm or more.
+priv fn roll_seats() -> Vec<f64> {
+    let width = SPAN - T
+    let count = std.f64.floor(width / (ROLL_W + 5.0))
+    let gap = (width - count * ROLL_W) / (count + 1.0)
+    [T + gap + k.to_f64() * (ROLL_W + gap) for k in 0..count.to_u64()]
+}
+
+test "the holder has space for four rolls" {
+    let list = roll_seats()
+    assert list.len() == 4
+}
+
+test "the gap between the bracket and the first roll is more than 5 mm" {
+    let list = roll_seats()
+    assert list[0] > T + 5.0
+}
+
+test "the gaps at the two ends of the row of rolls are equal" {
+    let list = roll_seats()
+    assert std.f64.abs(SPAN - (list[3] + ROLL_W) - (list[0] - T)) < 1e-9
+}
+
+test "the holder has one printed part without errors" {
+    provide { badbloodcad.Kernel.Exact, Channel } {
+        let parts = talismans()?
+        parts.check()?
+        assert parts.list.len() == 1
+    }
+}
+
+test "the assembly has four rites, and all the items of the holder" {
+    // one test makes the assembly, because the solid of the wall needs much time
+    provide { badbloodcad.Kernel.Exact, Channel } {
+        let r = ritual(talismans()?)?
+        assert r.rites.len() == 4
+        assert r.items.len() == 2 + 6 + 1 + 2 + 4
+    }
+}

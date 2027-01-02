@@ -1,0 +1,197 @@
+/// The page text before the next cast, and the pictures of the last cast.
+namespace grimoire
+
+/// The answer to `page`.
+pub fn Oracle.page(o: Oracle) -> str needs { badbloodcad.Kernel, std.sys.Fs } fails { Error, badbloodcad.Error } {
+    let folder = o.page_folder()
+    let last = last_cast(folder)?
+    let is_cast = last is .Some(_)
+    let known = last ?? LastCast { seal: "", auto: "", warnings: [], times: .None }
+    let bom = gather_bom(o.bound, o.rubric)?
+    let files = if is_file("$folder/README.md") { listed_files(read_text("$folder/README.md")?) } else { [] }
+    let build = Build { rubric: o.rubric.clone(), aspect: o.aspect.clone(), seal: known.seal.clone(), warnings: [] }
+    if known.times is .Some(t) { build.print = .Some(PrintReport { backend: "", times: .Some(t), layers: Layers { first: 0.2, height: 0.2 } }) }
+    let facts = PageFacts {
+        build, bound: o.bound.clone(), bom: bom.clone(), size: size_text(box_of([i.solid for i in o.bound.items])?),
+        parts: part_rows(o.talismans, bom, files)?, files,
+    }
+    let pictures: Vec<str> = []
+    for (key, label, file) in o.page_pictures() {
+        let path = "$folder/$file"
+        if is_file(path) { pictures.push(json_object([("key", std.json.encode(key)), ("label", std.json.encode(label)), ("path", std.json.encode(path))])) }
+    }
+    json_object([
+        ("folder", std.json.encode(folder)), ("text", std.json.encode(page_text(facts))), ("pictures", json_list(pictures)), ("cast", std.json.encode(is_cast)),
+        ("current", std.json.encode(is_cast && known.seal == o.new_seal(known.auto)?)), ("warnings", std.json.encode(known.warnings)),
+    ])
+}
+
+/// The key, the label, and the file of each picture that a page can have. The pictures with numbers and with wires have no
+/// view in the glass, because they have the camera of a different picture.
+priv fn Oracle.page_pictures(o: Oracle) -> Vec<(str, str, str)> {
+    let out: Vec<(str, str, str)> = [(k.clone(), o.label(k), o.picture(k)) for k in o.keys()]
+    if o.bound.rites.is_empty() { return out }
+    out.push(("numbered", "The unveiling with numbers", NUMBERED.clone()))
+    for i in 0..o.bound.rites.len() {
+        let key = o.bound.rites[i].key.clone()
+        out.push(("wiring:$key", "Wiring: $key", wiring_picture(i, key)))
+    }
+    out
+}
+
+/// The build hash of the next cast. `auto` is the camera search of the last cast.
+priv fn Oracle.new_seal(o: Oracle, auto: str) -> str needs { std.sys.Fs } fails { Error } {
+    chapter_seal(o.file, o.rubric, read_sources(o.source, o.rubric.folder)?, if auto.is_empty() { o.rubric.scrying.auto.clone() } else { auto.clone() })?
+}
+
+/// The text of the page of a chapter with words for its rite, before the first cast. For the tests.
+priv fn page_before_cast() -> str needs { badbloodcad.Kernel, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error, std.sys.IoError } {
+    let o = box_oracle("[rites.lid]\ntext = \"New words.\"\n")?
+    Fields.parse(std.bytes.of_str(o.page()?)[..], "p")?.text_of("text") ?? ""
+}
+
+/// The oracle after a cast with a picture and a print time, and with the correct build hash. For the tests.
+priv fn page_oracle() -> Oracle needs { badbloodcad.Kernel, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error, std.sys.IoError } {
+    let o = box_oracle("")?
+    std.sys.Fs.make_dir_all("/c/pages/x--size-10/images")?
+    std.sys.Fs.write("/c/pages/x--size-10/$THUMBNAIL", [1])?
+    std.sys.Fs.write("/c/pages/x--size-10/README.md", std.bytes.of_str("## Contents of this page\n| [$THUMBNAIL]($THUMBNAIL) | the picture |\n"))?
+    std.sys.Fs.write("/c/pages/x--size-10/build.json", std.bytes.of_str("{\"build_hash\": \"${o.new_seal("off")?}\", \"auto\": \"off\", \"warnings\": [\"w\"], \"slice\": {\"seconds\": 60, \"grams\": 2.5, \"plates\": 1}}"))?
+    o
+}
+
+test "the page before a cast has the new words of the rubric" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let text = page_before_cast()?
+        assert text.contains("\nNew words.\n")
+    }
+}
+
+test "the page before a cast has an empty table of contents and no build hash" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let text = page_before_cast()?
+        assert text.ends_with("| File | Contents |\n| --- | --- |\n\nMade by part-grimoire. Build hash: ``.\n")
+    }
+}
+
+test "the page before a cast has no pictures" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let text = page_before_cast()?
+        assert !text.contains("![")
+    }
+}
+
+test "the page answer gives the folder of the page" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        let page = Fields.parse(std.bytes.of_str(o.page()?)[..], "p")?
+        assert page.text_of("folder") == .Some("/c/pages/x--size-10")
+    }
+}
+
+test "the page answer before a cast has no pictures, no cast, and no warnings" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert o.page()?.ends_with("\"pictures\":[],\"cast\":false,\"current\":false,\"warnings\":[]}")
+    }
+}
+
+test "the page after a cast has the print time of the cast" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let after = page_oracle()?.page()?
+        assert after.contains("| Print time (") && after.contains("0 h 1 min")
+    }
+}
+
+test "the page after a cast shows the picture of the cast" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let after = page_oracle()?.page()?
+        assert after.contains("![x]($THUMBNAIL)")
+    }
+}
+
+test "the page after a cast has the note of each file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let after = page_oracle()?.page()?
+        assert after.contains("| the picture |")
+    }
+}
+
+test "the page after a cast has the start of the build hash" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = page_oracle()?
+        let after = o.page()?
+        let seal = o.new_seal("off")?
+        assert after.contains(seal[..12])
+    }
+}
+
+test "the page answer after a cast gives the pictures, the cast, and the warnings" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let after = page_oracle()?.page()?
+        assert after.contains("\"pictures\":[{\"key\":\"sigil\",\"label\":\"The sigil\",\"path\":\"/c/pages/x--size-10/$THUMBNAIL\"}],\"cast\":true,\"current\":true,\"warnings\":[\"w\"]}")
+    }
+}
+
+/// The pictures of a page with these picture files. For the tests.
+priv fn pictures_with(files: Vec<str>) -> str needs { badbloodcad.Kernel, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error, std.sys.IoError } {
+    let o = box_oracle("")?
+    for f in files {
+        std.sys.Fs.make_dir_all(folder_of("/c/pages/x--size-10/$f"))?
+        std.sys.Fs.write("/c/pages/x--size-10/$f", [1])?
+    }
+    let text = o.page()?
+    text[std.text.find(text, "\"pictures\":") ?? 0..std.text.find(text, ",\"cast\":") ?? 0].clone()
+}
+
+test "the page answer gives the exploded view with numbers" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert pictures_with([NUMBERED.clone()])? == "\"pictures\":[{\"key\":\"numbered\",\"label\":\"The unveiling with numbers\",\"path\":\"/c/pages/x--size-10/$NUMBERED\"}]"
+    }
+}
+
+test "the page answer gives the picture of the wires of a rite" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert pictures_with(["images/wiring/01-lid.png"])? == "\"pictures\":[{\"key\":\"wiring:lid\",\"label\":\"Wiring: lid\",\"path\":\"/c/pages/x--size-10/images/wiring/01-lid.png\"}]"
+    }
+}
+
+test "the page after a cast with a guide has the link of the guide" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = page_oracle()?
+        std.sys.Fs.write("/c/pages/x--size-10/README.md", std.bytes.of_str("## Contents of this page\n| [$GUIDE_HTML]($GUIDE_HTML) | the guide |\n"))?
+        assert o.page()?.contains("Get the [assembly guide]($GUIDE_HTML) to print.")
+    }
+}
+
+test "the build hash without a camera search has the camera search of the rubric" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        let seal = o.new_seal("off")?
+        assert o.new_seal("")? == seal
+    }
+}
+
+test "a different camera search changes the build hash" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        let seal = o.new_seal("off")?
+        assert o.new_seal("fit")? != seal
+    }
+}
+
+test "a page is not current after a change of the incantation" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = page_oracle()?
+        std.sys.Fs.write("/c/x.blood", std.bytes.of_str("namespace x\n"))?
+        assert o.page()?.contains("\"cast\":true,\"current\":false")
+    }
+}
+
+test "the page answer of a different aspect has the folder of that aspect" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        o.aspect = Aspect { values: entries_of("size = 20\n")? }
+        assert o.page()?.contains("\"folder\":\"/c/pages/x--size-20\"")
+    }
+}

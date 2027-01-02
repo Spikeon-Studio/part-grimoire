@@ -1,0 +1,55 @@
+/// The map of the picture of a rite: the group of the item that each pixel shows.
+namespace grimoire
+
+/// The largest number of groups in a map. A pixel has one byte, and 0 is a pixel with no item.
+priv const MOST_GROUPS: u64 = 254
+
+/// A grey picture with the size of the view. The value of a pixel is 1 + the number of the group of its item.
+priv fn item_map(figures: Vec<Body>, scene: Scene, view: View, groups: Vec<Group>) -> Vec<u8> fails { Error } {
+    let numbers: Vec<u8> = Vec.filled(scene.items.len(), 0)
+    for g in 0..std.num.min(groups.len(), MOST_GROUPS) { for m in groups[g].members { numbers[m] = (g + 1).to_u8() } }
+    let all = triangles(figures, scene)?
+    let p = empty_picture(view.width, view.height)
+    let items = items_of(raster(all, view, 1), all)
+    for i in 0..items.len() { if items[i] != NOTHING { p.pixels[4 * i] = numbers[items[i].to_u64()] } }
+    grey_png(p)
+}
+
+/// A group as JSON text. `vector` is the move in the picture for 1 mm.
+priv fn group_row(g: Group, view: View) -> str {
+    let (a, b) = (project(view, ORIGIN), project(view, g.direction))
+    json_object([("name", std.json.encode(g.name)), ("vector", json_numbers([b.0 - a.0, b.1 - a.1])), ("moves", std.json.encode(g.moves))])
+}
+
+test "the map of a rite has the number of the group in each pixel" {
+    let groups: Vec<Group> = [Group { name: "a", members: [1], moves: true, direction: UP }, Group { name: "b", members: [0], moves: false, direction: UP }]
+    let view = test_view()
+    let map = item_map(test_figures(), test_scene(), view, groups)?
+    let shown = items_of(raster(triangles(test_figures(), test_scene())?, view, 1), triangles(test_figures(), test_scene())?)
+    let want = [if i == NOTHING { 0u8 } else if i == 1 { 1u8 } else { 2u8 } for i in shown]
+    let p = read_picture(map[..], "map")?
+    assert [p.pixels[4 * i] for i in 0..want.len()] == want
+}
+
+/// The answer for a group that moves up, from the front with 10 pixels for each mm. For the tests.
+priv fn map_up_row(name: str, moves: bool) -> str { group_row(Group { name: name.clone(), members: [], moves, direction: UP }, view_of_corners(1.0, .None)) }
+
+test "a group that moves up moves to the top of the picture" { assert map_up_row("a", true).contains("\"vector\":[0.0,-10.0]") }
+
+test "the row of a group starts with its name" { assert map_up_row("a b", true).starts_with("{\"name\":\"a b\",") }
+
+test "the row of a group that moves ends with true" { assert map_up_row("a", true).ends_with("\"moves\":true}") }
+
+test "the row of a group that does not move ends with false" { assert map_up_row("a", false).ends_with("\"moves\":false}") }
+
+test "the move of a group is two times as long in a picture with the zoom 2" {
+    let g = Group { name: "a", members: [], moves: true, direction: UP }
+    assert group_row(g, view_of_corners(2.0, .None)).contains("\"vector\":[0.0,-20.0]")
+}
+
+test "a group that moves along +y moves to the right for a camera at the side +x" {
+    let v = view_of([p for p in CORNER_POINTS], (90.0, 0.0), size: 100.0, margin: 0.0)
+    let (x, _) = project(v, (0.0, 1.0, 0.0))
+    let g = Group { name: "a", members: [], moves: true, direction: (0.0, 1.0, 0.0) }
+    assert std.f64.abs(x - project(v, ORIGIN).0 - 10.0) < 1e-9 && group_row(g, v).contains("\"vector\":[10.0,")
+}

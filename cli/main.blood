@@ -1,0 +1,58 @@
+/// The program `grimoire`.
+namespace grimoire_cli
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live } {
+        try {
+            match cli.parse_versioned<Command>("part-grimoire", grimoire.VERSION, std.os.args())? {
+                .Cast(c) => run_cast(c, std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"),
+                .Divine(d) => run_divine(d, std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"),
+                .Gaze(g) => run_gaze(g),
+                .Oracle(o) => run_oracle(o, std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"),
+                .Scry(s) => run_scry(s, std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"),
+                .Inscribe(i) => run_small(.Inscribe(i)),
+                .Augur(a) => run_small(.Augur(a)),
+                .Lore(l) => run_small(.Lore(l)),
+                .Interfaces(i) => run_small(.Interfaces(i)),
+                .Mcp(_) => serve_tools(std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"),
+            }
+        } catch {
+            u => cli.report(u)
+        }
+    }
+}
+
+/// Do the command with these words. The folder for the workspace is `temporary`. The result is the exit code.
+priv fn main_in_test(words: Vec<str>, temporary: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } fails { cli.Usage } {
+    match cli.parse<Command>(words)? {
+        .Cast(c) => run_cast(c, temporary),
+        .Divine(d) => run_divine(d, temporary),
+        .Oracle(o) => run_oracle(o, temporary),
+        .Scry(s) => run_scry(s, temporary),
+        _ => 255,
+    }
+}
+
+/// The exit code and the errors of a command on a disk that has only the chapter `/c`.
+priv fn main_error(words: Vec<str>) -> (u8, str) fails { cli.Usage, std.sys.IoError, std.Malformed } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.Process.Test, std.sim.SimClockStore(), std.sim.SimClock, std.sys.Stdio.Capture } {
+        write_small_chapter("/c", "namespace x\n\npub fn talismans() {}\n")?
+        // this home folder has no packages
+        std.sys.Env.TestControl.set("GRIMOIRE_HOME", "/g")
+        write_test_file("/g/package.lock", "")?
+        let code = main_in_test(words, "/t")?
+        (code, std.sys.Stdio.CaptureControl.stderr_text()?)
+    }
+}
+
+/// Do a command with the small home folder, and give its text and its errors with `F` in place of the name of the folder.
+/// The command must leave no workspace. The program of the chapter waits for `seconds`.
+priv fn main_small(words: Vec<str>, seconds: u64) -> (str, str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl, std.sys.Process, std.sys.Clock } fails { cli.Usage, std.sys.IoError, std.Malformed } {
+    let folder = work_folder("/tmp")
+    write_small_home(folder, seconds)?
+    std.sys.Fs.make_dir_all("$folder/t")?
+    let _ = main_in_test([w.replace("F/", "$folder/") for w in words], "$folder/t")?
+    assert std.sys.Fs.list("$folder/t")?.is_empty()
+    remove_folder(folder)?
+    (std.sys.Stdio.CaptureControl.stdout_text()?.replace(folder, "F"), std.sys.Stdio.CaptureControl.stderr_text()?.replace(folder, "F"))
+}

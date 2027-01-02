@@ -1,0 +1,180 @@
+/// The bill of materials from the items of a ritual.
+namespace grimoire
+
+/// Count the items. The printed parts come first, and each group is in the order of the names.
+pub fn gather_bom(bound: Bound, rubric: Rubric) -> Bom needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let lines: Vec<BomLine> = []
+    for item in bound.items {
+        if item.is_phantom { continue }
+        let at = lines.find_index({ l => l.name == item.name })
+        let i = match at {
+            .Some(i) => i,
+            .None => {
+                lines.push(new_line(item, rubric)?)
+                lines.len() - 1
+            }
+        }
+        lines[i].qty += 1
+        let rite = if item.is_entrapped { "print" } else if item.rite.is_empty() { "start" } else { item.rite.clone() }
+        if !lines[i].used_in.contains(rite) { lines[i].used_in.push(rite) }
+    }
+    if rubric.has_numbers() && !lines.is_empty() { add_numbers(mut lines, bound, rubric)? }
+    lines.sort_by({ a, b => if comes_before(a, b) { .Less } else { .Greater } })
+    Bom { lines }
+}
+
+/// The bill of materials of `test_reagents.py`. For the tests.
+priv fn test_bom() -> Bom needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let small = badbloodcad.cube(1.0, 1.0, 1.0)?
+    let r = Ritual.new()
+    r.rite("s")?
+    r.talisman("lid", badbloodcad.cube(10.0, 10.0, 1.0)?, rite: "s")?
+    r.talisman("block", badbloodcad.cube(10.0, 10.0, 10.0)?)?
+    for x in 0..51 { r.reagent("M2 screw", at: (x.to_f64(), 0.0, 0.0), solid: .Some(small), rite: "s")? }
+    r.reagent("spacer", at: (0.0, 0.0, 0.0), solid: .Some(small))?
+    r.reagent("jig", at: (0.0, 0.0, 0.0), solid: .Some(small), phantom: true)?
+    r.talisman("block", badbloodcad.cube(10.0, 10.0, 10.0)?, rite: "s")?
+    let rubric = test_rubric("[materia]\ndensity = 1.0\nprice_per_kg = 10\n[reagents.\"M2 screw\"]\nprice = 5\npack = 50\nurl = \"https://example.com/m2\"\n[reagents.lid]\nprice = 1.25")?
+    gather_bom(r.bind(rubric)?, rubric)?
+}
+
+test "the printed parts are before the hardware in a bill of materials" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = test_bom()?
+        assert [l.name.clone() for l in b.lines] == ["block", "lid", "M2 screw", "spacer"]
+    }
+}
+
+test "a bill of materials counts the items with the same name" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = test_bom()?
+        assert [l.qty for l in b.lines] == [2, 1, 51, 1]
+    }
+}
+
+test "a bill of materials has the number of packs to buy" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = test_bom()?
+        assert [l.packs() for l in b.lines] == [2, 1, 2, 1]
+    }
+}
+
+test "a line of the bill of materials lists each rite that uses the item" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = test_bom()?
+        assert b.lines[0].used_in == ["start", "s"]
+    }
+}
+
+test "a line of the bill of materials lists a rite only one time" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = test_bom()?
+        assert b.lines[2].used_in == ["s"]
+    }
+}
+
+test "the cost of a printed part with no price is the cost of its filament" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = test_bom()?
+        assert std.f64.abs((b.lines[0].cost() ?? 0.0) - 0.02) < 1e-9
+    }
+}
+
+test "the rubric can give the price of a printed part" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = test_bom()?
+        assert std.f64.abs((b.lines[1].cost() ?? 0.0) - 1.25) < 1e-9
+    }
+}
+
+test "the cost of 51 screws is 51 times the price of one screw of a pack" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = test_bom()?
+        assert std.f64.abs((b.lines[2].cost() ?? 0.0) - 5.1) < 1e-9
+    }
+}
+
+test "a printed part of 1 cm³ has the mass of its filament" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = test_bom()?
+        assert std.f64.abs((b.lines[0].grams ?? 0.0) - 1.0) < 1e-9
+    }
+}
+
+test "a screw in the bill of materials has no mass" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = test_bom()?
+        assert b.lines[2].grams is .None
+    }
+}
+
+test "an item with no price in the rubric has no cost" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = test_bom()?
+        assert b.lines[3].cost() is .None
+    }
+}
+
+test "the bill of materials of a ritual lists the item with no price" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = test_bom()?
+        assert b.unpriced() == ["spacer"]
+    }
+}
+
+test "the bill of materials of a ritual counts its printed parts" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = test_bom()?
+        assert b.printed_count() == 3
+    }
+}
+
+test "the bill of materials of a ritual has the total of its costs" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = test_bom()?
+        assert std.f64.abs(b.total() - 6.37) < 1e-9
+    }
+}
+
+test "the bill of materials of a ritual has the mass of its printed parts" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = test_bom()?
+        assert std.f64.abs(b.grams() - 2.1) < 1e-9
+    }
+}
+
+test "a line of the bill of materials has the web address of the rubric" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = test_bom()?
+        assert b.lines[2].url == "https://example.com/m2"
+    }
+}
+
+test "a line of the bill of materials has the pack of the rubric" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = test_bom()?
+        assert b.lines[2].pack == 50
+    }
+}
+
+test "an item with no pack in the rubric has a pack of 1" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = test_bom()?
+        assert b.lines[1].pack == 1
+    }
+}
+
+test "a bill of materials does not count a phantom" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = test_bom()?
+        assert !b.lines.any({ l => l.name == "jig" })
+    }
+}
+
+test "an entrapped item is in the rite `print` of the bill of materials" {
+    provide { badbloodcad.Kernel.Exact } {
+        let item = BoundItem { rite: "lid", is_entrapped: true, ..bom_test_item()? }
+        let b = gather_bom(Bound { rites: [], items: [item] }, test_rubric("")?)?
+        assert b.lines[0].used_in == ["print"]
+    }
+}

@@ -4,17 +4,33 @@
 
 ## 1. Install
 
-Clone the repository and start the installer:
+You need a Linux computer with an x86-64 processor, and [Docker](https://docs.docker.com/engine/install/). Your user must be able to start `docker` without `sudo`.
 
-```bash
-git clone https://github.com/Spikeon-Studio/part-grimoire.git
-```
+1. Download the archive of the last release:
 
-```bash
-cd part-grimoire && ./install.sh
-```
+   ```bash
+   curl -fLO https://github.com/Spikeon-Studio/part-grimoire/releases/latest/download/part-grimoire-linux-x86_64.tar.gz
+   ```
 
-The installer installs the system packages, a Python environment, the `part-grimoire` command, and the familiar (Bambu Studio). At the end it starts `part-grimoire augur`, which checks each dependency. The [README](https://github.com/Spikeon-Studio/part-grimoire/blob/main/README.md#install) lists the installer options.
+2. Open the archive:
+
+   ```bash
+   tar -xzf part-grimoire-linux-x86_64.tar.gz
+   ```
+
+3. Start the installer:
+
+   ```bash
+   part-grimoire/install.sh
+   ```
+
+4. Get the slicer Bambu Studio as a Docker image. This step is optional. Without a slicer, a cast makes no print files.
+
+   ```bash
+   docker pull ghcr.io/spikeon/bambu-studio-mcp:latest
+   ```
+
+The installer copies part-grimoire to `~/.local/share/part-grimoire/blood`, and it makes the command `~/.local/bin/part-grimoire`. It also makes a Docker image with the Blood compiler, and it gets the Blood packages. The [README](https://github.com/Spikeon-Studio/part-grimoire/blob/main/README.md#install) shows the other ways to install part-grimoire.
 
 If `~/.local/bin` is not in your `PATH`, add it. Then make sure that the command works:
 
@@ -31,13 +47,15 @@ Each line must say `ok` or `warn`. A `FAIL` line names a dependency that is miss
 
 ## 2. Inscribe a chapter
 
-A chapter is a folder with a rubric (`rubric.toml`) and an incantation (a Python file). Make one with the example part:
+A chapter is a folder with a rubric (`rubric.toml`) and an incantation (a Blood file). Make one with the example part:
 
 ```bash
 part-grimoire inscribe my-box
 ```
 
-This makes `my-box/rubric.toml` and `my-box/my-box.py`: a box with rounded edges and an empty space in the `base` talisman, and a cap. Four M3 screws hold the cap. They go into four heat-set inserts in the `base` talisman. `install()` from `partgrimoire.fasteners` makes their holes and their reagents. See [Fasteners](fasteners.md).
+This makes `my-box/rubric.toml` and `my-box/my-box.blood`: a box with rounded edges and an empty space in the `base` talisman, and a cap. Four M3 screws hold the cap. They go into four heat-set inserts in the `base` talisman. `grimoire.install()` makes their holes and their reagents. See [Fasteners](fasteners.md).
+
+If you do not know the language Blood, read [Blood for a chapter](blood.md).
 
 ![inscribe makes the two files of a new chapter.](https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/docs/assets/figures/term-inscribe.png)
 
@@ -65,7 +83,7 @@ part-grimoire scry my-box
 part-grimoire cast my-box
 ```
 
-The cast shows one line for each stage. When it stops, the page is in `my-box/pages/my-box/` and the spell is `my-box/pages/my-box.zip`. Open `my-box/pages/my-box/README.md` to read the page text.
+The cast first compiles the incantation. Then it shows one line for each stage. When it stops, the page is in `my-box/pages/my-box/` and the spell is `my-box/pages/my-box.zip`. Open `my-box/pages/my-box/README.md` to read the page text.
 
 ![The cast shows one line for each stage, with its time.](https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/docs/assets/figures/term-cast.png)
 
@@ -85,7 +103,7 @@ If you cast again and nothing changed, the cast says that the spell is cast. Use
 
 ## 5. Change the part
 
-1. Edit `my-box/my-box.py`. For example, change the dimensions in `base()` and `cap()`, or change `HeatSetInsert(grip=3)` in `SCREWS` to `HexNut(recess=5)`. The nut then sits in a pocket in the bottom of the `base` talisman.
+1. Edit `my-box/my-box.blood`. For example, change the dimensions in `base()` and `cap()`. Or change `.HeatSetInsert { grip: 3.0 }` in `screws()` to `.Nut { recess: 5.0 }`. The nut then sits in a pocket in the bottom of the `base` talisman.
 2. Edit `my-box/rubric.toml`. For example, change the `[tinctures]` colour of `cap`, or add a `[rites.screws]` camera.
 3. Cast again.
 
@@ -109,6 +127,7 @@ To find the cameras by hand, open the scrying glass with `part-grimoire gaze my-
 ## Next steps
 
 - [The incantation](incantation.md): write your own part.
+- [Blood for a chapter](blood.md): the rules of the language, and the errors of the compiler.
 - [Fasteners](fasteners.md): install screws, nuts, washers, and inserts.
 - [Rubric reference](rubric.md): all the settings.
 - [The familiar](familiar.md): set the printer and the print settings.

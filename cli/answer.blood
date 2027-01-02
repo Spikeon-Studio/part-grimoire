@@ -1,0 +1,133 @@
+/// The answers to the questions of a page program.
+namespace grimoire_cli
+
+@derive(std.Json)
+priv struct Question {
+    priv ask: str
+    priv data: std.json.Value = .Null
+}
+
+/// Do the work of a question, and give the line of the answer. `scratch` is the folder with the files of the page
+/// program. The page program can not select a different folder.
+priv fn answer_question(line: str, scratch: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match try do_question(line, scratch) {
+        .Ok(data) => grimoire.good_answer(data),
+        .Err(e) => grimoire.bad_answer(e.message),
+    }
+}
+
+priv fn do_question(line: str, scratch: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { grimoire.Error } {
+    let .Ok(q) = try std.json.decode<Question>(line) else { fail grimoire.Error { message: "wrong question $line" } }
+    if q.ask == "jev" {
+        let .Ok(order) = try std.json.decode<grimoire.JevOrder>(q.data.encode()) else { fail grimoire.Error { message: "wrong order for jev" } }
+        return std.json.encode(run_jev(order, "$scratch/jev")?)
+    }
+    if q.ask == "pdf" { return std.json.encode(make_pdf("$scratch/guide")) }
+    if q.ask == "bed" {
+        let .Ok(order) = try std.json.decode<grimoire.BedOrder>(q.data.encode()) else { fail grimoire.Error { message: "wrong order for the bed" } }
+        return std.json.encode(find_slicer(order.slicer, 600)?.presets()?.bed(order.printer)?)
+    }
+    if q.ask != "print" { fail grimoire.Error { message: "there is no question '${q.ask}'" } }
+    let .Ok(order) = try std.json.decode<grimoire.PrintOrder>(q.data.encode()) else { fail grimoire.Error { message: "wrong order $line" } }
+    std.json.encode(find_slicer(order.slicer, order.timeout)?.manifest(order, scratch)?)
+}
+
+/// Make a false slicer in `folder`, and use it as Bambu Studio. `more` goes to the end of the settings. For the tests.
+priv fn answer_use_slicer(folder: str, more: str) needs { std.sys.Env.TestControl, std.sys.Fs, std.sys.Process } fails { grimoire.Error, std.sys.IoError } {
+    let p = fake_slicer(folder, "arachne")?
+    std.sys.Env.TestControl.set("DISPLAY", ":0")
+    std.sys.Env.TestControl.set("XDG_CONFIG_HOME", folder)
+    write_test_file("$folder/part-grimoire/settings.toml", "[familiar]\nbackend = 'native'\ncommand = '${p.command[0]}'\nprofiles = '${p.profiles}'\n$more")?
+}
+
+/// The report for an order with the folder `/etc`, and if the sliced file is in the folder of the page program.
+priv fn answer_print() -> (grimoire.PrintReport, bool) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { grimoire.Error, std.sys.IoError, std.json.Bad } {
+    provide { std.sys.Env.Test } {
+        let folder = work_folder("/tmp")
+        answer_use_slicer(folder, "")?
+        let line = grimoire.question_line("print", std.json.encode(grimoire.PrintOrder { folder: "/etc", ..fake_order() }))
+        let data = grimoire.answer_data(answer_question(line[1..], "$folder/w"))?
+        let is_there = grimoire.is_file("$folder/w/print.gcode.3mf")
+        remove_folder(folder)?
+        (std.json.decode<grimoire.PrintReport>(data)?, is_there)
+    }
+}
+
+test "the answer to a print question has the backend of the slicer" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let (report, _) = answer_print()?
+        assert report.backend == "native"
+    }
+}
+
+test "the answer to a print question has the print times" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let (report, _) = answer_print()?
+        assert report.times is .Some(_)
+    }
+}
+
+test "a print question can not select the folder of the print files" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let (_, is_in_page_folder) = answer_print()?
+        assert is_in_page_folder
+    }
+}
+
+/// The message of the answer to a wrong question.
+priv fn answer_error(line: str) -> str needs { std.sys.Process } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        match try grimoire.answer_data(answer_question(line, "/s")) {
+            .Ok(data) => "no error: $data",
+            .Err(e) => e.message,
+        }
+    }
+}
+
+test "a question that is not JSON is an error" {
+    provide { std.sys.SystemProcess } {
+        assert answer_error("[") == "wrong question ["
+    }
+}
+
+test "a question with an unknown name is an error" {
+    provide { std.sys.SystemProcess } {
+        assert answer_error("{\"ask\": \"x\"}") == "there is no question 'x'"
+    }
+}
+
+test "a print question without an order is an error" {
+    provide { std.sys.SystemProcess } {
+        assert answer_error("{\"ask\": \"print\"}") == "wrong order {\"ask\": \"print\"}"
+    }
+}
+
+test "a question for Jev without an order is an error" {
+    provide { std.sys.SystemProcess } {
+        assert answer_error("{\"ask\": \"jev\"}") == "wrong order for jev"
+    }
+}
+
+test "a question for the bed without an order is an error" {
+    provide { std.sys.SystemProcess } {
+        assert answer_error("{\"ask\": \"bed\"}") == "wrong order for the bed"
+    }
+}
+
+test "the answer to a question for the bed has the bed of the printer" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Env.Test } {
+        let folder = work_folder("/tmp")
+        answer_use_slicer(folder, "")?
+        let line = grimoire.question_line("bed", std.json.encode(grimoire.BedOrder { slicer: "bambu", printer: "Printer A" }))
+        let data = grimoire.answer_data(answer_question(line[1..], "$folder/w"))?
+        remove_folder(folder)?
+        assert std.json.decode<grimoire.Bed>(data)?.width() == 256.0
+    }
+}
+
+test "the answer to a question for the PDF file has the problem of the browser" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.SystemProcess } {
+        let data = grimoire.answer_data(answer_question("{\"ask\": \"pdf\", \"data\": {\"folder\": \"/etc\"}}", "/s"))?
+        assert std.json.decode<grimoire.PdfReport>(data)?.problem == NO_BROWSER
+    }
+}

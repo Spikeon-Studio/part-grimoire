@@ -1,0 +1,27 @@
+/// The heights of the layers of a print.
+namespace grimoire
+
+/// The heights of the layers of a print, in mm.
+@derive(Copy, Eq, std.Json)
+pub struct Layers {
+    pub first: f64
+    pub height: f64
+}
+
+pub fn print_layers(process: Fields) -> Layers {
+    Layers { first: height_of(process, "initial_layer_print_height"), height: height_of(process, "layer_height") }
+}
+
+priv fn height_of(process: Fields, key: str) -> f64 { std.num.parse_f64(process.text_of(key) ?? "0.2") ?? 0.2 }
+
+test "a process with only a layer height has a first layer of 0.2 mm" { assert print_layers(test_process("", "")?) == Layers { first: 0.2, height: 0.2 } }
+
+test "a process without heights has layers of 0.2 mm" { assert print_layers(Fields.new()) == Layers { first: 0.2, height: 0.2 } }
+
+test "the heights of the layers come from the process" {
+    assert print_layers(test_process("", "layer_height = 0.12\ninitial_layer_print_height = '0.3'")?) == Layers { first: 0.3, height: 0.12 }
+}
+
+test "the heights of the layers can be the first values of lists" {
+    assert print_layers(test_process("", "layer_height = [0.12]\ninitial_layer_print_height = ['0.3']")?) == Layers { first: 0.3, height: 0.12 }
+}

@@ -1,0 +1,181 @@
+/// The command `inscribe`: write a new chapter with an example part.
+namespace grimoire_cli
+
+priv const NEW_RUBRIC: str = r##"[chapter]
+name = {name}
+title = {title}
+version = "1.0"
+description = "Describe the part here."
+incantation = {file}
+
+[tinctures]
+default = "#8f9296"
+cap = "#3d7ab8"
+
+[reagents."M3x10 socket head screw"]
+price = 6.99
+pack = 100
+
+[reagents."M3 heat-set insert"]
+price = 9.99
+pack = 100
+
+[rites.inserts]
+title = "Press in the inserts"
+text = "Use a soldering iron to press the four heat-set inserts into the base."
+
+[rites.screws]
+title = "Attach the cap"
+text = "Put the cap on the base. Install the four screws."
+
+[manifestation]
+printer = "Bambu Lab P1S 0.4 nozzle"
+process = "0.20mm Standard @BBL X1C"
+filament = "Bambu PLA Basic @BBL X1C"
+"##
+
+priv const NEW_INCANTATION: str = r##"/// A box with a cap and four screws. Change this example.
+namespace {namespace}
+
+/// Four M3x10 screws go down through the 3 mm cap into heat-set inserts in the base.
+priv fn screws() -> Vec<grimoire.Fastener> fails { grimoire.Error } {
+    let out: Vec<grimoire.Fastener> = []
+    for (x, y) in [(-15.0f64, -15.0f64), (-15.0, 15.0), (15.0, -15.0), (15.0, 15.0)] {
+        out.push(grimoire.install("M3", at: (x, y, 15.0), direction: (0.0, 0.0, -1.0), length: 10.0, end: .HeatSetInsert { grip: 3.0 })?)
+    }
+    out
+}
+
+/// A block with round vertical edges. Its bottom is at z = 0.
+priv fn rounded(x: f64, y: f64, h: f64, r: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    badbloodcad.square(x - 2.0 * r, y - 2.0 * r, center: true)?.offset(r, join: .Round)?.extrude(h)?
+}
+
+/// The base and the cap as one block, with round edges at its top and its bottom.
+priv fn block() -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let body = rounded(40.0, 40.0, 15.0, 4.0)?
+    body.fillet(1.5, body.edges(kind: .Convex)?)?
+}
+
+priv fn base() -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error, grimoire.Error } {
+    let low = badbloodcad.cube(50.0, 50.0, 12.0, center: true)?.translate(z: 6.0)?
+    let body = block()?.common(low)?.cut(rounded(22.0, 22.0, 10.0, 3.0)?.translate(z: 3.0)?)?
+    for s in screws()? { body = body.cut(s.cut()?)? }
+    body
+}
+
+priv fn cap() -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error, grimoire.Error } {
+    let high = badbloodcad.cube(50.0, 50.0, 3.0, center: true)?.translate(z: 13.5)?
+    let plate = block()?.common(high)?
+    for s in screws()? { plate = plate.cut(s.cut()?)? }
+    plate
+}
+
+pub fn talismans() -> grimoire.Talismans needs { badbloodcad.Kernel } fails { badbloodcad.Error, grimoire.Error } {
+    grimoire.Talismans.of([("base", base()?), ("cap", cap()?)])
+}
+
+pub fn ritual(parts: grimoire.Talismans) -> grimoire.Ritual needs { badbloodcad.Kernel } fails { badbloodcad.Error, grimoire.Error } {
+    let r = grimoire.Ritual.new()
+    r.rite("inserts", camera: .Some((-40.0, 35.0)))?
+    r.rite("screws", camera: .Some((-40.0, 35.0)))?
+    r.talisman("base", parts.solid("base")?)?
+    r.talisman("cap", parts.solid("cap")?, rite: "screws", explode: 1.4)?
+    for s in screws()? { r.fastener(s, rite: "screws", explode: 2.4, end_rite: .Some("inserts"), end_explode: .Some(1.0))? }
+    r
+}
+
+test "the cap is on the base" {
+    provide { badbloodcad.Kernel.Exact } { assert base()?.bounds()?.z1 == cap()?.bounds()?.z0 }
+}
+"##
+
+/// The files of a new chapter.
+@derive(std.Json)
+pub struct NewChapter {
+    pub rubric: str
+    pub incantation: str
+}
+
+/// Write a new chapter with the example part. An empty name gives the name of the folder.
+pub fn write_new_chapter(folder: str, name: str) -> NewChapter needs { std.sys.Env, std.sys.Fs } fails { grimoire.Error } {
+    let place = full_path(folder)
+    let parts = place.split("/")
+    let known = if name.is_empty() { parts[parts.len() - 1].clone() } else { name.clone() }
+    if known.is_empty() || known.starts_with(".") || known.contains("/") { fail grimoire.Error { message: "\"$known\" can not be the name of a chapter" } }
+    let entries: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(place)
+    if entries is .Some(list) && !list.is_empty() { fail grimoire.Error { message: "$folder is not empty" } }
+    let file = "$known.blood"
+    let rubric = NEW_RUBRIC.replace("{name}", std.json.encode(known)).replace("{title}", std.json.encode(title_of(known))).replace("{file}", std.json.encode(file))
+    let out = NewChapter { rubric: "$place/rubric.toml", incantation: "$place/$file" }
+    try {
+        std.sys.Fs.make_dir_all(place)?
+        std.sys.Fs.write(out.rubric, std.bytes.of_str(rubric))?
+        std.sys.Fs.write(out.incantation, std.bytes.of_str(NEW_INCANTATION.replace("{namespace}", new_namespace(known))))?
+    } catch { e => fail grimoire.Error { message: "can not write the chapter: $e" } }
+    out
+}
+
+test "a new chapter has a rubric and an incantation with the name of its folder" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("PWD", "/w")
+        let c = write_new_chapter("my-box", "")?
+        assert c.rubric == "/w/my-box/rubric.toml"
+        assert c.incantation == "/w/my-box/my-box.blood"
+    }
+}
+
+/// Write a new chapter in `/w`, and read its rubric. For the tests.
+priv fn inscribe_rubric(folder: str, name: str) -> grimoire.Rubric needs { std.sys.Fs } fails { grimoire.Error } {
+    provide { std.sys.Env.Test } { grimoire.load_rubric(write_new_chapter("/w/$folder", name)?.rubric)? }
+}
+
+test "the rubric of a new chapter has the name of the folder" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } { assert inscribe_rubric("my-box", "")?.chapter.name == "my-box" }
+}
+
+test "the rubric of a new chapter has a title from its name" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } { assert inscribe_rubric("my-box", "")?.chapter.title == "My Box" }
+}
+
+test "the incantation of a new chapter has a namespace from its name" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        let _ = inscribe_rubric("my-box", "")?
+        assert read_chapter("/w/my-box")?.name == "my_box"
+    }
+}
+
+test "the rubric of a new chapter can have a name with quotes" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } { assert inscribe_rubric("new", "a \"b\"")?.chapter.name == "a \"b\"" }
+}
+
+test "a new chapter can use an empty folder and a name that is not the name of the folder" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("PWD", "/w")
+        std.sys.Fs.make_dir_all("/w/new")?
+        assert write_new_chapter("new", "a \"b\"")?.incantation == "/w/new/a \"b\".blood"
+    }
+}
+
+/// The message of the error for a new chapter in `/w`. This folder has the chapter `my-box` and the file `file`.
+priv fn inscribe_error(folder: str, name: str) -> str fails { grimoire.Error, std.sys.IoError } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("PWD", "/w")
+        let _ = write_new_chapter("my-box", "")?
+        std.sys.Fs.write("/w/file", [1])?
+        match try write_new_chapter(folder, name) {
+            .Ok(_) => "",
+            .Err(e) => e.message,
+        }
+    }
+}
+
+test "a new chapter does not replace a folder that has files" { assert inscribe_error("my-box", "")? == "my-box is not empty" }
+
+test "a new chapter can not be in the root folder" { assert inscribe_error("/", "")? == "\"\" can not be the name of a chapter" }
+
+test "the name of a new chapter can not have a `/`" { assert inscribe_error("x", "a/b")? == "\"a/b\" can not be the name of a chapter" }
+
+test "the name of a new chapter can not start with a dot" { assert inscribe_error("x", ".a")? == "\".a\" can not be the name of a chapter" }
+
+test "a new chapter can not be in a file" { assert inscribe_error("file/x", "")?.starts_with("can not write the chapter: ") }

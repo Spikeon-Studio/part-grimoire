@@ -1,0 +1,144 @@
+/// A page program that runs, and that can ask this program for a service.
+///
+/// The chapter has no capabilities, and its page program can not start a program. The page program writes a question as
+/// one line that starts with `grimoire.ASK`, and it reads one line with the answer.
+namespace grimoire_cli
+
+/// The limits of the page program.
+@derive(Copy)
+pub struct Limits {
+    pub seconds: u64
+    pub gigabytes: u64
+}
+
+pub linear struct Child {
+    priv io: std.sys.IoChild
+    /// The bytes that the program wrote, but that this program did not use.
+    priv buffer: std.bytes.Bytes
+    priv seen: u64 = 0
+    /// The file with the errors of the program.
+    priv log: str
+    priv limits: Limits
+}
+
+/// Start the page program with a limit for its memory. `log` is a file for its errors.
+priv fn start_child(program: str, args: Vec<str>, limits: Limits, log: str) -> Child needs { std.sys.Process } fails { grimoire.Error } {
+    let c = std.sys.command("sh")
+    c.args = ["-c", "ulimit -v \"$$1\" && shift && exec \"$$@\"", "sh", "${limits.gigabytes * 1024 * 1024}", program.clone()]
+    for a in args { c.args.push(a.clone()) }
+    // the program gets no environment, because it needs none
+    c.env = .Some([])
+    let options = std.sys.SpawnOptions { stderr: .File { path: log.clone() }, ..std.sys.SpawnOptions.piped() }
+    match try std.sys.spawn_io(c, options) {
+        .Ok(io) => Child { io, buffer: std.bytes.Bytes.new(), log: log.clone(), limits },
+        .Err(e) => fail grimoire.Error { message: "can not run the page program: $e" },
+    }
+}
+
+/// The next event. If the program writes nothing before `deadline`, this is an error.
+pub fn Child.next(mut c: Child, deadline: u64) -> Event needs { std.sys.Clock } fails { std.sys.IoError } {
+    while true {
+        if next_event(mut c.buffer, mut c.seen) is .Some(e) { return e }
+        let now = std.sys.Clock.now()
+        if now >= deadline { fail std.sys.IoError { kind: .TimedOut, path: "" } }
+        if c.io.read_stdout_within(mut c.buffer, deadline - now)? == 0 { return .End }
+    }
+    .End
+}
+
+/// Give the program one line.
+pub fn Child.answer(mut c: Child, line: str) fails { std.sys.IoError } { c.io.write_all(std.bytes.of_str("$line\n")[..])? }
+
+/// Wait for the end of the program. `.None`: the program had no error.
+pub fn Child.end(move c: Child) -> Option<str> needs { std.sys.Process, std.sys.Fs } fails { grimoire.Error } {
+    let Child { io, log, limits, .. } = move c
+    let status = match try (move io).wait() {
+        .Ok(s) => s,
+        .Err(e) => fail grimoire.Error { message: "can not run the page program: $e" },
+    }
+    if status is .Code { code } && code == 0 { return .None }
+    let errors: Option<str> = try grimoire.read_text(log)
+    .Some(why_stopped(std.sys.Output { status, stdout: "", stderr: errors ?? "" }, limits))
+}
+
+/// Stop the program.
+pub fn Child.stop(move c: Child) needs { std.sys.Process } {
+    let Child { io, .. } = move c
+    (move io).abort()
+}
+
+/// Run a program that asks a question and that then fails. The result is its texts with each question in `[]`, and its
+/// error. For the tests.
+priv fn child_talk() -> (str, Option<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { grimoire.Error, std.sys.IoError } {
+    let folder = work_folder("/tmp")
+    std.sys.Fs.make_dir_all(folder)?
+    let c = start_child("/bin/sh", ["-c", "printf 'a\\001q\\n'; read x; echo \"$$x$$1\"; echo 'ERROR: bad' >&2; exit 3", "sh", "!"], Limits { seconds: 5, gigabytes: 1 }, "$folder/log")?
+    let end = std.sys.Clock.now() + 5_000_000_000
+    let events: Vec<str> = []
+    while true {
+        match try c.next(end) {
+            .Ok(.Text(t)) => events.push(t),
+            .Ok(.Line(l)) => {
+                events.push("[$l]")
+                if (try c.answer("yes")) is .Err(e) { events.push("$e") }
+            }
+            _ => break,
+        }
+    }
+    let message = (move c).end()?
+    remove_folder(folder)?
+    (std.text.join(events, ""), message)
+}
+
+test "a page program gets the answer to its question" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let (events, _) = child_talk()?
+        assert events == "a[q]yes!\n"
+    }
+}
+
+test "the end of a page program that fails gives the error from its log" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let (_, message) = child_talk()?
+        assert message == .Some("bad")
+    }
+}
+
+/// The message of a shell script that fails with the limit of 4 GB, and the text of its log.
+priv fn child_failure(script: str) -> (Option<str>, str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { grimoire.Error, std.sys.IoError } {
+    let folder = work_folder("/tmp")
+    std.sys.Fs.make_dir_all(folder)?
+    let c = start_child("/bin/sh", ["-c", script.clone()], Limits { seconds: 5, gigabytes: 4 }, "$folder/log")?
+    let message = (move c).end()?
+    let log = grimoire.read_text("$folder/log")?
+    remove_folder(folder)?
+    (message, log)
+}
+
+test "a page program has the memory limit in KiB" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert child_failure("echo \"ERROR: $$(ulimit -v)\" >&2; exit 1")?.0 == .Some("4194304")
+    }
+}
+
+test "the errors of a page program go to the file of its log" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert child_failure("echo a >&2; exit 1")?.1 == "a\n"
+    }
+}
+
+test "a page program that writes nothing before the deadline is too late" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live } {
+        let slow = start_child("/bin/sleep", ["9"], Limits { seconds: 5, gigabytes: 1 }, "/dev/null")?
+        let is_late = (try slow.next(std.sys.Clock.now() + 50_000_000)) is .Err(e) && e.kind == .TimedOut
+        (move slow).stop()
+        assert is_late
+    }
+}
+
+test "the end of a page program without an error gives no message" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let c = start_child("/bin/true", [], Limits { seconds: 5, gigabytes: 1 }, "/dev/null")?
+        assert (move c).end()? is .None
+    }
+}

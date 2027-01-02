@@ -1,0 +1,109 @@
+/// The words, the material, and the reagents of a chapter as the glass shows them.
+namespace grimoire
+
+/// The answer to `chapter`.
+pub fn Oracle.chapter(o: Oracle) -> str needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let c = o.rubric.chapter.clone()
+    let m = o.rubric.materia.clone()
+    let bom = gather_bom(o.bound, o.rubric)?
+    let words = [("name", c.name), ("title", c.title), ("version", c.version), ("description", c.description), ("author", c.author), ("license", c.license), ("url", c.url)]
+    json_object([
+        ("file", std.json.encode(o.file)), ("chapter", json_object([(w.0.clone(), std.json.encode(w.1)) for w in words])),
+        ("materia", json_object([("name", std.json.encode(m.name)), ("density", std.json.encode(m.density)), ("price_per_kg", std.json.encode(m.price_per_kg))])),
+        ("rites", json_list([o.rite_words(r) for r in o.bound.rites])), ("reagents", json_list([o.reagent_row(l) for l in bom.lines])),
+        ("total", std.json.encode(rounded(bom.total(), 2))), ("grams", std.json.encode(rounded(bom.grams(), 1))), ("unpriced", std.json.encode(bom.unpriced())),
+    ])
+}
+
+/// The words of a rite in the rubric, and in the incantation.
+priv fn Oracle.rite_words(o: Oracle, rite: Rite) -> str {
+    let words = o.rubric.rite(rite.key) ?? RiteText { key: "", title: "", text: "" }
+    // a rite that only the rubric defines has no words in the incantation
+    let list = [("key", rite.key.clone()), ("title", words.title), ("text", words.text), ("incantation_title", rite.title.clone()), ("incantation_text", rite.text.clone())]
+    json_object([(w.0.clone(), std.json.encode(w.1)) for w in list])
+}
+
+/// A line of the bill of materials, and the values of the rubric that a person can change.
+priv fn Oracle.reagent_row(o: Oracle, l: BomLine) -> str {
+    let price: Option<Price> = if o.rubric.reagent(l.name) is .Some(r) { r.price.clone() } else { .None }
+    let each: Option<f64> = if price is .Some(p) { .Some(p.price) } else { .None }
+    let pack: Option<i64> = if price is .Some(p) { .Some(p.pack) } else { .None }
+    let (url, notes) = if price is .Some(p) { (p.url.clone(), p.notes.clone()) } else { ("", "") }
+    json_object([
+        ("name", std.json.encode(l.name)), ("kind", if l.kind() == "printed" { "\"talisman\"" } else { "\"reagent\"" }), ("qty", "${l.qty}"), ("used_in", std.json.encode(l.used_in)),
+        ("unit_price", std.json.encode(l.unit_price)), ("cost", std.json.encode(l.cost())), ("packs", "${l.packs()}"), ("grams", std.json.encode(l.grams)),
+        ("price", std.json.encode(each)), ("pack", std.json.encode(pack)), ("url", std.json.encode(url)), ("notes", std.json.encode(notes)),
+    ])
+}
+
+/// The answer to `chapter` for a chapter with prices, a material, and words for its rite. For the tests.
+priv fn chapter_answer() -> str needs { badbloodcad.Kernel, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error, std.sys.IoError } {
+    box_oracle("notes = \"steel\"\nurl = \"https://example.com/m2\"\n[materia]\ndensity = 1.0\nprice_per_kg = 10\n[rites.lid]\ntitle = \"Shut it\"\n")?.chapter()?
+}
+
+test "the chapter answer starts with the rubric file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert chapter_answer()?.starts_with("{\"file\":\"/c/rubric.toml\",\"chapter\":{")
+    }
+}
+
+test "the chapter answer has the words of the chapter" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert chapter_answer()?.contains("\"chapter\":{\"name\":\"x\",\"title\":\"x\",\"version\":\"1\",\"description\":\"\",\"author\":\"\",\"license\":\"\",\"url\":\"\"}")
+    }
+}
+
+test "the chapter answer has the density and the price of the material" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert chapter_answer()?.contains("\"url\":\"\"},\"materia\":{\"name\":\"PLA\",\"density\":1.0,\"price_per_kg\":10.0}")
+    }
+}
+
+test "the chapter answer has the words of a rite in the rubric and in the incantation" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let text = chapter_answer()?
+        assert text.contains("\"rites\":[{\"key\":\"lid\",\"title\":\"Shut it\",\"text\":\"\",\"incantation_title\":\"Close the box\",\"incantation_text\":\"Put on the lid.\"}]")
+    }
+}
+
+test "the chapter answer has the price, the pack, and the notes of a reagent" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let text = chapter_answer()?
+        assert text.contains("{\"name\":\"M2 screw\",\"kind\":\"reagent\",\"qty\":2,\"used_in\":[\"lid\"],\"unit_price\":0.1,\"cost\":0.2,\"packs\":1,\"grams\":null,\"price\":5.0,\"pack\":50,\"url\":\"https://example.com/m2\",\"notes\":\"steel\"}")
+    }
+}
+
+test "the chapter answer has no price for a reagent that is not in the rubric" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let text = chapter_answer()?
+        assert text.contains("{\"name\":\"washer A\",\"kind\":\"reagent\",\"qty\":1,\"used_in\":[\"lid\"],\"unit_price\":null,\"cost\":null,\"packs\":1,\"grams\":null,\"price\":null,\"pack\":null,\"url\":\"\",\"notes\":\"\"}")
+    }
+}
+
+test "the chapter answer has the kind talisman for a printed part" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert chapter_answer()?.contains("{\"name\":\"lid\",\"kind\":\"talisman\",\"qty\":1,\"used_in\":[\"lid\"]")
+    }
+}
+
+test "the chapter answer ends with the total, the grams, and the reagents without a price" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let text = chapter_answer()?
+        // the lid has 0.8 g, and the shell 1.95 g
+        assert text.ends_with("\"total\":0.23,\"grams\":2.8,\"unpriced\":[\"washer A\"]}")
+    }
+}
+
+test "a rite that is not in the rubric has empty words of the rubric" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert o.rite_words(Rite { key: "a", title: "T", text: "Do it." }) == "{\"key\":\"a\",\"title\":\"\",\"text\":\"\",\"incantation_title\":\"T\",\"incantation_text\":\"Do it.\"}"
+    }
+}
+
+test "the row of a printed part has its mass in grams" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let line = BomLine { name: "lid", is_printed: true, qty: 1, used_in: ["lid"], unit_price: .None, pack: 1, url: "", grams: .Some(1.5) }
+        assert box_oracle("")?.reagent_row(line).contains("\"grams\":1.5,")
+    }
+}

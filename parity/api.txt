@@ -1,0 +1,172 @@
+# What a chapter can use in the Python version, and has a different name or no version in the Blood version.
+# `parity/api.py` reads this file. See the text at the start of that file for the format.
+
+module api -  the commands of Python. The command `part-grimoire` has them, and `parity/server.py` compares them
+module beds -  the positions of the parts. `parity/prints.py` compares the print files
+module cast -  the steps of a cast. `parity/pages.py` compares the pages
+module cli -  the command. `parity/server.py` compares it
+module drawing -  the text in the pictures. `parity/pages.py` compares the pictures
+module exports -  the files of a page. `parity/pages.py` compares them
+module familiar -  the slicer. A program gives a `PrintOrder` to the service `Familiar`. `parity/prints.py` compares the files
+module glyphs -  the outlines of a page. `parity/pages.py` compares them
+module guide -  the assembly guide. `parity/pages.py` compares it
+module layout -  the names of the files and the folders of a page
+module mcp -  the MCP server. `parity/server.py` compares it
+module oracle -  the oracle. `parity/oracle.py` compares it
+module page -  the text of a page. `parity/pages.py` compares it
+module pagefiles -  the MCP server reads pages with it. `parity/server.py` compares it
+module plates -  the pictures of the print plates. `parity/prints.py` compares them
+module reagents -  the bill of materials. `parity/pages.py` compares it
+module reference -  it makes the documents of the Python version
+module rubric -  the rubric. `parity/api.py` compares its keys, and `parity/pages.py` compares its results
+module scrying -  the pictures of a page. `parity/pictures.py` compares them. A program makes a picture with `Solid.png`
+module viewer -  the viewer of the MCP server. `parity/server.py` compares it
+module visions -  the search for the cameras. `parity/pages.py` compares its results
+
+*: tincture = color
+*: phantom = is_phantom
+*: free = is_free
+*: flip = is_flipped
+*: repel = repels
+*: positive_down = is_positive_below
+*: sz = size
+
+# All the errors of a chapter have one type.
+extrusions.ExtrusionError = Error
+fasteners.FastenerError = Error
+hardware.ReagentError = Error
+interfaces.InterfaceError = Error
+interfaces.MissingFile = Error
+outline.OutlineError = Error
+ritual.RitualError = Error
+
+extrusions.Series = RailSeries
+extrusions.series = rail_series
+extrusions.profile = rail_profile
+extrusions.profile: name = series
+extrusions.extrusion = rail
+extrusions.extrusion: name = series
+extrusions.t_nut: name = series
+extrusions.nut_name = t_nut_name
+extrusions.nut_name: name = series
+extrusions.rail_name: name = series
+
+fasteners.System -  an enum. `System.sizes` and `System.lengths` give its values
+fasteners.System.size: size = name
+fasteners.System.length: length = value
+fasteners.pilot = Size.pilot
+fasteners.pilot: size -  the receiver of the method
+fasteners.screw = machine_screw
+fasteners.hex_nut = machine_nut
+fasteners.hex_nut: system -  a `Size` has the dimensions of its system
+fasteners.square_nut = machine_nut
+fasteners.square_nut: system -  a `Size` has the dimensions of its system
+fasteners.washer = flat_washer
+fasteners.washer: system -  a `Size` has the dimensions of its system
+fasteners.heat_set_insert: system -  a `Size` has the dimensions of its system
+fasteners.heat_set_insert: teeth -  all the callers use the usual value
+fasteners.thread_label -  `ScrewSpec.name`, `nut_name`, and `insert_name` have this text
+fasteners.screw_name = ScrewSpec.name
+fasteners.screw_name: sz -  a field of `ScrewSpec`
+fasteners.screw_name: length_label -  a field of `ScrewSpec`
+fasteners.screw_name: head -  a field of `ScrewSpec`
+fasteners.screw_name: bit -  a field of `ScrewSpec`
+fasteners.screw_name: tip -  a field of `ScrewSpec`
+fasteners.screw_name: thread -  a field of `ScrewSpec`
+fasteners.screw_name: thread_length_label -  a field of `ScrewSpec`
+fasteners.Threaded = End.Threaded
+fasteners.Through = End.Through
+fasteners.RailNut = End.RailNut
+fasteners.HeatSetInsert = End.HeatSetInsert
+fasteners.HexNut = End.Nut
+fasteners.SquareNut = End.Nut
+fasteners.Part = FastenerPart
+fasteners.Part: phantom = is_phantom
+fasteners.Part: entrapped = is_entrapped
+fasteners.Part.placed = FastenerPart.placed
+fasteners.Fastener: size -  a field of its `ScrewSpec`
+fasteners.Fastener: system -  a field of its `ScrewSpec`
+fasteners.Fastener: length -  a field of its `ScrewSpec`
+fasteners.Fastener: length_label -  a field of its `ScrewSpec`
+fasteners.Fastener: head -  a field of its `ScrewSpec`
+fasteners.Fastener: bit -  a field of its `ScrewSpec`
+fasteners.Fastener: tip_shape -  a field of its `ScrewSpec`
+fasteners.Fastener: thread -  a field of its `ScrewSpec`
+fasteners.Fastener: thread_length -  a field of its `ScrewSpec`
+fasteners.Fastener: thread_length_label -  a field of its `ScrewSpec`
+fasteners.Fastener: washer = has_washer
+fasteners.Fastener.screw = ScrewSpec.solid
+fasteners.Fastener.point: s = distance
+fasteners.Fastener.check -  `install` does it
+fasteners.Magnet: name -  a field of its `MagnetSize`
+fasteners.Magnet: d -  a field of its `MagnetSize`
+fasteners.Magnet: h -  a field of its `MagnetSize`
+fasteners.magnet_warnings: items = magnets
+fasteners.pause_plan = plan_pauses
+fasteners.pause_plan: items = traps
+
+hardware.kind -  a chapter gives its own solid and color to `Ritual.reagent`
+hardware.hexagon -  a chapter makes it with `badbloodcad.circle(segments: 6)`
+hardware.bolt: s = across
+hardware.nut: s = across
+hardware.magnet -  a chapter makes it with `badbloodcad.cylinder`. The rubric has the kind `magnet`
+hardware.model -  the rubric gives the model, and `Ritual.bind` makes it
+
+figures.FigureError = Error
+figures.Callout = callout
+figures.Dimension = dimension
+figures.pin_text = Pin.text
+figures.pin_text: pin -  the receiver of the method
+figures.Wiring: show -  a field of its `WiringOptions`
+figures.Wiring: camera -  a field of its `WiringOptions`
+figures.Wiring: marks -  a field of its `WiringOptions`
+figures.Wiring.check: rite -  a field of `Wiring`
+figures.Wiring.check: names = items
+figures.Wiring.rows -  the page text and the guide use it
+
+interfaces.library -  a chapter can not read files. The service `Remixes` does it
+interfaces.Interface.remix -  a chapter does not use the paths of the files
+interfaces.Interface.directory -  a chapter does not use the paths of the files
+interfaces.Interface.path -  a chapter does not use the paths of the files
+interfaces.Interface.raw = Remixes.read
+interfaces.register -  a chapter uses its `Interface` directly
+interfaces.load_toml -  the remix library has the files `interfaces.toml`
+interfaces.get = Interface.find
+
+outline.read_dxf: path = text
+outline.dxf_layers: path = text
+outline.dxf_plan -  `plan(read_dxf(...))`
+outline.resample: loop = loop_points
+outline.edge_frame = EdgePoint.frame
+outline.edge_frame: point -  the receiver of the method
+outline.edge_frame: normal -  the receiver of the method
+outline.edge_block = EdgePoint.block
+outline.edge_block: point -  the receiver of the method
+outline.edge_block: normal -  the receiver of the method
+
+ritual.Item: kind = is_printed
+ritual.Item: printing = is_entrapped
+ritual.Item.in_reagent_list -  the bill of materials uses it
+ritual.Scene -  a picture of the page
+ritual.SceneObject -  a picture of the page
+ritual.Ritual.fastener: fastener = f
+ritual.Ritual.resolve = Ritual.bind
+ritual.Ritual.resolve: kinds = rubric
+ritual.Ritual.add_free -  the rubric gives the free rites, and `Ritual.bind` adds them
+ritual.Ritual.order -  a picture of the page
+ritual.Ritual.bound = Bound.parts
+ritual.Ritual.factor -  a picture of the page
+ritual.Ritual.scene_items -  a picture of the page
+ritual.Ritual.rite_scenes -  a picture of the page
+ritual.Ritual.unveiling -  a picture of the page
+ritual.Ritual.wiring_scene -  a picture of the page
+ritual.default = Ritual.of
+
+shell.Cover: t = thickness
+shell.Shell = ShellOptions
+shell.Shell: plan -  the first parameter of `shell`
+shell.Shell: bosses -  a field of `Shell`. A chapter sets it after `shell`
+shell.Shell.pocket -  a field of `Shell`
+shell.Shell.boss_solid -  `Shell.solid` adds the bosses
+shell.clip_cover -  `Shell.cover_plate` makes it
+shell.clip_room -  `Shell.solid` cuts it

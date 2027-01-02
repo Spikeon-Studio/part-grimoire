@@ -1,0 +1,121 @@
+/// The command `scry`: tell what a chapter makes, without files.
+namespace grimoire_cli
+
+@derive(std.Json)
+pub struct Scried {
+    pub title: str
+    pub version: str
+    pub engine: str
+    pub incantation: str
+    pub aspects: Vec<grimoire.Seen>
+}
+
+/// Read a chapter, and run its program for each aspect.
+pub fn scry_chapter(o: Options) -> Scried needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock } fails { grimoire.Error } {
+    let c = read_chapter(o.chapter)?
+    let jobs = select_jobs(c.rubric, o.filters, "")?
+    let program = make_program(o, c)?
+    let aspects: Vec<grimoire.Seen> = []
+    for j in jobs {
+        let args = grimoire.JobArgs { file: c.file.clone(), folder: "", aspect: j.aspect, seal: "", allow_mesh: true, work: .Scry, library: o.library.clone() }
+        for line in run_program(program, args.to_list(), o.limits, c.folder, o.work)? { aspects.push(grimoire.read_seen(line)?) }
+    }
+    let r = c.rubric.chapter
+    Scried { title: r.title.clone(), version: r.version.clone(), engine: if r.is_exact { "occt" } else { "manifold" }, incantation: r.incantation.clone(), aspects }
+}
+
+/// Show the result, and give the exit code. A reagent that has no price is a problem.
+priv fn show_scried(s: Scried) -> u8 needs { std.sys.Stdio } {
+    grimoire.say("${s.title} v${s.version} (${s.engine} engine), incantation ${s.incantation}\n")
+    let code: u8 = 0
+    for a in s.aspects {
+        grimoire.say("\naspect ${if a.tag.is_empty() { "(default)" } else { a.tag }}\n")
+        for t in a.talismans { grimoire.say("  talisman ${t.name}: ${if t.exact { "exact" } else { "mesh" }}, ${grimoire.fixed(t.volume_cm3, 1)} cm³\n") }
+        for r in a.rites { grimoire.say("  rite ${r.key}: ${r.items} items\n") }
+        grimoire.say("  reagent cost ${grimoire.dollars(a.reagent_cost)}\n")
+        if !a.unpriced.is_empty() {
+            code = 1
+            grimoire.say("  no price in [reagents]: ${std.text.join(a.unpriced, ", ")}\n")
+        }
+    }
+    code
+}
+
+/// The text and the exit code of scry for one aspect. For the tests.
+priv fn scry_shown(tag: str, unpriced: Vec<str>) -> (str, u8) fails { std.Malformed } {
+    provide { std.sys.Stdio.Capture } {
+        let talismans: Vec<grimoire.SeenTalisman> = [grimoire.SeenTalisman { name: "a", exact: true, volume_cm3: 2.25 }, grimoire.SeenTalisman { name: "b", exact: false, volume_cm3: 1.0 }]
+        let seen = grimoire.Seen { aspect: .Null, tag: tag.clone(), talismans, rites: [grimoire.SeenRite { key: "lid", items: 3 }], reagent_cost: 1.5, unpriced: unpriced.clone() }
+        let code = show_scried(Scried { title: "T", version: "1", engine: "exact", incantation: "x.blood", aspects: [seen] })
+        (std.sys.Stdio.CaptureControl.stdout_text()?, code)
+    }
+}
+
+test "the text of scry has the chapter, the talismans, the rites, and the cost" {
+    let (text, _) = scry_shown("", [])?
+    assert text == "T v1 (exact engine), incantation x.blood\n\naspect (default)\n  talisman a: exact, 2.2 cm³\n  talisman b: mesh, 1.0 cm³\n  rite lid: 3 items\n  reagent cost $$1.50\n"
+}
+
+test "the text of scry has the tag of the aspect and the reagents without a price" {
+    let (text, _) = scry_shown("--a-1", ["x", "y"])?
+    assert text.ends_with("aspect --a-1\n  talisman a: exact, 2.2 cm³\n  talisman b: mesh, 1.0 cm³\n  rite lid: 3 items\n  reagent cost $$1.50\n  no price in [reagents]: x, y\n")
+}
+
+test "scry gives the exit code 0 if each reagent has a price" {
+    let (_, code) = scry_shown("", [])?
+    assert code == 0
+}
+
+test "scry gives the exit code 1 if a reagent has no price" {
+    let (_, code) = scry_shown("--a-1", ["x", "y"])?
+    assert code == 1
+}
+
+test "scry gives its options to the page program" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        let _ = scry_chapter(small_home_options(folder, Options { library: "/l", filters: [("n", "2")], ..small_cast() })?)?
+        assert small_home_shown(folder, [0, 2, 5, 9])? == ["F/c/rubric.toml", "1", "scry", "/l"]
+    }
+}
+
+test "scry without a remix library gives an empty text to the page program" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        let _ = scry_chapter(small_home_options(folder, small_cast())?)?
+        assert small_home_shown(folder, [2, 9])? == ["0", ""]
+    }
+}
+
+test "scry makes its workspace in the folder of the options" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.Process.Test, std.sim.SimClockStore(), std.sim.SimClock, std.sys.Stdio.Capture } {
+        write_small_chapter("/c", "namespace x\n\npub fn talismans() {}\n")?
+        write_test_file("/g/package.lock", "")?
+        let .Err(e) = try scry_chapter(small_cast()) else { assert false }
+        assert e.message.starts_with("can not make the workspace /w: ")
+    }
+}
+
+test "scry of a new chapter gives its parts, its rites, and its cost, and writes no page" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        let _ = write_new_chapter(folder, "my-box")?
+        let s = scry_chapter(usual_options(folder, [], "", USUAL, "$folder.work")?)?
+        assert s.title == "My Box"
+        assert s.version == "1.0"
+        assert s.engine == "occt"
+        assert s.incantation == "my-box.blood"
+        assert s.aspects.len() == 1
+        let a = s.aspects[0]
+        assert [(t.name.clone(), t.exact) for t in a.talismans] == [("base", true), ("cap", true)]
+        assert a.talismans[0].volume_cm3 > a.talismans[1].volume_cm3
+        // the areas 15.9 cm² and 4.8 cm², the heights 1.2 cm and 0.3 cm, the hole of 0.9 cm, the edges, and the screws
+        assert [t.volume_cm3 for t in a.talismans] == [14.3, 4.58]
+        assert [(r.key.clone(), r.items) for r in a.rites] == [("inserts", 4), ("screws", 5)]
+        assert a.reagent_cost == 1.15
+        assert a.unpriced.is_empty()
+        assert !std.sys.Fs.exists("$folder/pages")?
+        remove_folder(folder)?
+        remove_folder("$folder.work")?
+    }
+}

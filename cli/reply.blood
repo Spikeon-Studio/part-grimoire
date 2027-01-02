@@ -1,0 +1,161 @@
+/// Start the program of a chapter for the scrying glass, and wait for its answers.
+namespace grimoire_cli
+
+priv fn start_oracle(o: Options, c: Chapter, program: str, aspect: u64) -> Child needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { grimoire.Error } {
+    let args = grimoire.JobArgs { file: c.file.clone(), folder: "", aspect, seal: "", allow_mesh: true, work: .Oracle, scratch: "${o.work}/views", library: o.library.clone(), fonts: "" }
+    let child = start_child(program, args.to_list(), o.limits, "${o.work}/errors.txt")?
+    match next_line(mut child, o.limits) {
+        .Line(_) => child,
+        .Stopped(message) => {
+            let cause = stop_reason(move child, message)
+            fail grimoire.Error { message: chapter_paths(cause, c.folder) }
+        }
+    }
+}
+
+/// The next answer of the program, or the cause that there is none.
+priv enum Reply {
+    Line(str)
+    /// The text is empty if the program stopped without a timeout.
+    Stopped(str)
+}
+
+/// Wait for a line of the program. Its other text goes to the output of this program.
+priv fn next_line(mut c: Child, limits: Limits) -> Reply needs { std.sys.Stdio, std.sys.Clock } {
+    let deadline = std.sys.Clock.now() + limits.seconds * 1_000_000_000
+    loop {
+        match try c.next(deadline) {
+            .Ok(.Text(t)) => grimoire.say(t),
+            .Ok(.Line(line)) => return .Line(line),
+            .Ok(.End) => return .Stopped(""),
+            .Err(e) => return .Stopped(if e.kind == .TimedOut { "the chapter did not stop in ${limits.seconds} s (--timeout)" } else { "can not read the page program: $e" }),
+        }
+    }
+}
+
+/// Stop a program that gives no answer, and give the cause.
+priv fn stop_reason(move c: Child, message: str) -> str needs { std.sys.Process, std.sys.Fs } {
+    if !message.is_empty() {
+        (move c).stop()
+        return message.clone()
+    }
+    match try (move c).end() {
+        .Ok(.Some(cause)) => cause,
+        .Ok(.None) => "the program of the chapter stopped",
+        .Err(e) => e.message,
+    }
+}
+
+/// Start a shell script as the program for the aspect 1 of a chapter, with 1 second and 2 GB. The result is its error,
+/// with `F` in place of the name of the folder. `started` is a file that the script can write.
+priv fn start_error(script: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { grimoire.Error, std.sys.IoError } {
+    provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        let o = Options { limits: Limits { seconds: 1, gigabytes: 2 }, library: "/r", ..oracle_chapter("$folder/c")? }
+        std.sys.Fs.make_dir_all(o.work)?
+        write_script("$folder/page", script)?
+        let message = match try start_oracle(o, read_chapter(o.chapter)?, "$folder/page", 1) {
+            .Ok(c) => {
+                (move c).stop()
+                ""
+            }
+            .Err(e) => e.message.replace(folder, "F"),
+        }
+        remove_folder(folder)?
+        message
+    }
+}
+
+test "a program that writes a line has started" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert start_error("printf '\\001ready\\n'; sleep 5")?.is_empty()
+    }
+}
+
+test "the program of the glass gets the rubric, the aspect, the folder for the pictures, and the remix library" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert start_error("echo \"ERROR: $$*\" >&2; exit 1")? == "F/c/rubric.toml  1  allow-mesh oracle F/c.work/views print  /r"
+    }
+}
+
+test "the program of the glass has a limit for its memory" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert start_error("echo \"ERROR: $$(ulimit -v)\" >&2; exit 1")? == "2097152"
+    }
+}
+
+test "a program that writes no line in the time limit has not started" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert start_error("sleep 5")? == "the chapter did not stop in 1 s (--timeout)"
+    }
+}
+
+test "the error of a program that does not start has the paths of the chapter" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert start_error("echo 'ERROR: bad chapter/x.blood' >&2; exit 1")? == "bad F/c/x.blood"
+    }
+}
+
+/// The first line of a shell script that runs as the page program with this time limit, and the text of the script. An
+/// error text has `stopped: ` before it.
+priv fn reply_of(script: str, seconds: u64) -> (str, str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { grimoire.Error, std.sys.IoError, std.Malformed } {
+    provide { std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        std.sys.Fs.make_dir_all(folder)?
+        let limits = Limits { seconds, gigabytes: 1 }
+        let c = start_child("/bin/sh", ["-c", script.clone()], limits, "$folder/log")?
+        let reply = match next_line(mut c, limits) {
+            .Line(line) => line,
+            .Stopped(message) => "stopped: $message",
+        }
+        (move c).stop()
+        remove_folder(folder)?
+        (reply, std.sys.Stdio.CaptureControl.stdout_text()?)
+    }
+}
+
+test "the reply is the first line for this program, and the text before it goes to the output" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert reply_of("printf 'one\\n\\001a\\n\\001b\\n'", 5)? == ("a", "one\n")
+    }
+}
+
+test "a program that stops without an answer gives an empty cause" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert reply_of("exit 0", 5)?.0 == "stopped: "
+    }
+}
+
+test "a program that gives no answer in the time limit gives a cause with the limit" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert reply_of("sleep 5", 1)?.0 == "stopped: the chapter did not stop in 1 s (--timeout)"
+    }
+}
+
+/// The cause for a shell script that gave no answer. `message` is the cause that this program knows.
+priv fn reply_cause(script: str, message: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { grimoire.Error, std.sys.IoError } {
+    let folder = work_folder("/tmp")
+    std.sys.Fs.make_dir_all(folder)?
+    let c = start_child("/bin/sh", ["-c", script.clone()], Limits { seconds: 5, gigabytes: 1 }, "$folder/log")?
+    let cause = stop_reason(move c, message)
+    remove_folder(folder)?
+    cause
+}
+
+test "the cause of a program that stopped with an error is its error" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert reply_cause("echo 'ERROR: bad' >&2; exit 1", "")? == "bad"
+    }
+}
+
+test "a program that stopped without an error has a usual cause" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert reply_cause("exit 0", "")? == "the program of the chapter stopped"
+    }
+}
+
+test "a cause that this program knows replaces the error of the program" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert reply_cause("echo 'ERROR: bad' >&2; exit 1", "slow")? == "slow"
+    }
+}

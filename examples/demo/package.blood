@@ -1,0 +1,9 @@
+Package {
+    name: "demo"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "badbloodcad", allow_ffi: true }
+        Dep { name: "grimoire", allow_ffi: true }
+    ]
+}

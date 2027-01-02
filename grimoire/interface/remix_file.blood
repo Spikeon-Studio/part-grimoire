@@ -1,0 +1,134 @@
+/// The STEP files of an interface in the remix library.
+namespace grimoire
+
+/// The path of a file. A chapter can make its own interface, but only with files of the remix library, or with files of a
+/// folder that an `interfaces.toml` file of the library gives.
+priv fn remix_path(i: Interface, role: RemixRole, library: str) -> str needs { std.sys.Fs } fails { Error } {
+    let f = i.file(role)?
+    if !stays_inside(i.folder) && !all_interfaces(library)?.any({ x => x.folder == i.folder }) {
+        fail i.error("the folder ${i.folder} is not in the remix library $library")
+    }
+    i.path(f.file, library)
+}
+
+priv fn read_remix_file(i: Interface, role: RemixRole, path: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    if !is_file(path) {
+        let start = if i.source.is_empty() { "Get the file" } else { "Download \"${i.package}\" from ${i.source}" }
+        fail i.error("""
+            the ${role_name(role)} file is missing: $path
+            $start, and put "${std.path.file_name(path) ?? path}" in ${folder_of(path)}. part-grimoire does not include the remix files: you download the files of each interface that you use.
+            """)
+    }
+    match try std.sys.Fs.read(path) {
+        .Ok(bytes) => bytes,
+        .Err(e) => fail i.error("can not read $path: $e"),
+    }
+}
+
+/// The paths of the files that are not in the library.
+pub fn Interface.missing(i: Interface, library: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for role in [RemixRole.Positive, RemixRole.Negative] {
+        let .Some(f) = i.remix(role) else { continue }
+        let path = i.path(f.file, library)
+        if !is_file(path) { out.push(path) }
+    }
+    out
+}
+
+test "Interface.missing gives the path of the only file of an interface" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_multiboard("[rail]\npositive = 'Mine.step'\n")?
+        assert find_interface(all_interfaces("/lib")?, "multiboard.rail")?.missing("/lib") == ["/lib/multiboard/Mine.step"]
+    }
+}
+
+test "Interface.missing does not give a file that is in the library" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, badbloodcad.Kernel.Exact } {
+        write_library()?
+        assert find_interface(all_interfaces("/lib")?, "test.latch")?.missing("/lib") == ["/lib/test/Channel.step"]
+    }
+}
+
+test "Interface.missing uses the library that the caller gives" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        let i = find_interface(all_interfaces("/lib")?, "multiboard.lite_rail")?
+        assert i.missing("/other")[0] == "/other/multiboard/Lite Rail - Positive.step"
+    }
+}
+
+test "Interface.missing gives the positive file and the negative file of an interface" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        let i = find_interface(all_interfaces("/lib")?, "multiboard.lite_rail")?
+        assert i.missing("/lib") == ["/lib/multiboard/Lite Rail - Positive.step", "/lib/multiboard/Lite Rail - Negative.step"]
+    }
+}
+
+test "the error for a negative file that is missing tells where to download it" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, badbloodcad.Kernel.Exact, Remixes.In("/lib") } {
+        write_library()?
+        assert read_error(Interface.find("test.latch")?, .Negative) == "interface 'test.latch': the negative file is missing: /lib/test/Channel.step\nDownload \"\" from https://example.com/latch, and put \"Channel.step\" in /lib/test. part-grimoire does not include the remix files: you download the files of each interface that you use."
+    }
+}
+
+/// The error for the positive file of an interface that a chapter makes, with this folder and this file. For the tests.
+priv fn interface_remix_error(folder: str, file: str) -> str needs { std.sys.Fs, badbloodcad.Kernel, Remixes } fails { badbloodcad.Error, std.sys.IoError } {
+    write_library()?
+    read_error(Interface { name: "mine", folder: folder.clone(), positive: .Some(Remix { file: file.clone() }) }, .Positive)
+}
+
+test "an interface of a chapter reads a file in a folder of the library" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, badbloodcad.Kernel.Exact, Remixes.In("/lib") } {
+        assert interface_remix_error("test", "Tab.step")?.is_empty()
+    }
+}
+
+test "an interface of a chapter reads a file in an absolute folder of an interface of the library" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, badbloodcad.Kernel.Exact, Remixes.In("/lib") } {
+        assert interface_remix_error("/lib/test", "Tab.step")?.is_empty()
+    }
+}
+
+test "an interface of a chapter does not read a different library" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, badbloodcad.Kernel.Exact, Remixes.In("/other") } {
+        assert interface_remix_error("test", "Tab.step")?.contains("the positive file is missing: /other/test/Tab.step")
+    }
+}
+
+test "an interface of a chapter does not read an absolute folder out of the library" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, badbloodcad.Kernel.Exact, Remixes.In("/lib") } {
+        assert interface_remix_error("/etc", "Tab.step")? == "interface 'mine': the folder /etc is not in the remix library /lib"
+    }
+}
+
+test "an interface of a chapter does not read a relative folder out of the library" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, badbloodcad.Kernel.Exact, Remixes.In("/lib") } {
+        assert interface_remix_error("../etc", "Tab.step")? == "interface 'mine': the folder ../etc is not in the remix library /lib"
+    }
+}
+
+test "an interface of a chapter with no folder is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, badbloodcad.Kernel.Exact, Remixes.In("/lib") } {
+        assert interface_remix_error("", "Tab.step")? == "interface 'mine': the folder  is not in the remix library /lib"
+    }
+}
+
+test "an interface of a chapter does not read a file out of its folder" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, badbloodcad.Kernel.Exact, Remixes.In("/lib") } {
+        assert interface_remix_error("test", "../../etc/passwd")?.ends_with("must be in the folder of the interface")
+    }
+}
+
+test "the error for a missing file gives the package and the source of the interface" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, badbloodcad.Kernel.Exact, Remixes.In("/lib") } {
+        write_library()?
+        let latch = Interface { source: "https://example.com/x", package: "Bolts", ..Interface.find("test.latch")? }
+        assert read_error(latch, .Negative).contains("\nDownload \"Bolts\" from https://example.com/x, and put \"Channel.step\" in /lib/test. ")
+    }
+}
+
+test "the error for a missing file of an interface with no source tells where to put the file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, badbloodcad.Kernel.Exact, Remixes.In("/lib") } {
+        assert interface_remix_error("test", "None.step")?.contains("\nGet the file, and put \"None.step\" in /lib/test. ")
+    }
+}

@@ -13,7 +13,9 @@ Start with `part-grimoire augur`. It checks each dependency and names the missin
 | `has an unknown key "x" (did you mean "y"?)` | The key name has a typing error, or the key is in the wrong table. |
 | `x must be a number, not '…'` | The value has the wrong type. Write numbers with no quotes, and strings with quotes. |
 | `[chapter] needs "version"` | A required key is missing. |
-| `the incantation x.py does not exist` | The path in `incantation` is relative to the rubric. |
+| `the incantation x.blood does not exist` | The path in `incantation` is relative to the rubric. |
+| `the incantation x.py must be a Blood file (.blood)` | The chapter is for version 1 of part-grimoire. See [Chapters from version 1](blood.md#chapters-from-version-1). |
+| `there is only the renderer 'soft'` | Remove `renderer` from `[scrying]`. |
 | `has dimensions (…) but no "kind"` | A `[reagents]` table has dimensions. Add `kind`. |
 
 ![A typing error in a key name. The message gives the nearest name.](https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/docs/assets/figures/term-error-rubric.png)
@@ -23,34 +25,31 @@ Start with `part-grimoire augur`. It checks each dependency and names the missin
 
 ## Incantation errors
 
-| Message | Cause and fix |
-| --- | --- |
-| `the incantation must define talismans(**aspect)` | Add the function `talismans()`. |
-| `talismans() must return a Solid or a dict of name → Solid` | Return a dict such as `{"base": base()}`. |
-| `talisman 'x' is empty` | A boolean removed all the material. |
-| `rite 'x' is not defined` | An item names a rite that `ritual()` did not add with `rite()`. Add the rite before the items. |
-| `reagent "x" has no kind` | Add `[reagents."x"]` with `kind` to the rubric, or give `solid=` to `reagent()`. |
-| `not exact solids …, so no STEP file` | A talisman is a mesh on the `occt` engine. Use exact operations, or `--allow-mesh`. |
-| `unexpected keyword argument 'x'` | The function does not take the axis `x` of `[aspects]`. Add the argument. |
+The compiler reads the incantation before the cast. If the code has an error, the cast stops, and it shows the file, the line, and the cause.
 
-| `x: absent has the rite 'y', but the ritual has no such rite` | `absent`, `shows`, or `carries` names a rite that `ritual()` did not add. |
-| `the wires 'x' and 'y' use the same pin` | Two `Wire` objects have the same pin number. Correct one of them. |
-| `the camera of the wiring shows the pins in 3 rows` | The camera of `wiring()` is not in line with the pins. Look at the connector from the side where the plugs go on. |
-| `the guide shows the figure 'x', but figures() … makes …` | `[guide] cover` or `[[guide.pages.blocks]] figure` has a name that `figures()` does not return. |
+![A word that is not correct in the incantation. The compiler shows its line.](https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/docs/assets/figures/term-error-compiler.png)
+
+*A word that is not correct in the incantation. The compiler shows its line.*
+
+The page [Blood for a chapter](blood.md) has the two lists of the errors:
+
+- [Errors of the compiler](blood.md#errors-of-the-compiler)
+- [Errors of the chapter](blood.md#errors-of-the-chapter), for example a rite that is not defined
 
 ![An item names a rite that ritual() did not add.](https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/docs/assets/figures/term-error-incantation.png)
 
 *An item names a rite that ritual() did not add.*
 
+If the program of the chapter does not stop, the cast stops it after 600 seconds. Use `--timeout` and `--memory` of `part-grimoire cast` to change the limits.
 
 ## Picture problems
 
 | Problem | Cause and fix |
 | --- | --- |
-| The cast is slow at the picture stages. | Headless OpenGL does not work, so the soft renderer makes the pictures. `augur` shows the cause. On a server, install Mesa (`libegl-mesa0`). |
+| `the computer does not have the font DejaVu Sans` | The pictures with text need this font. Install the package `fonts-dejavu-core`, or set `PART_GRIMOIRE_FONTS` to the folder of the font. |
 | An item hides another item. | Store a better camera in the rubric, or use `part-grimoire divine`. |
 | The items move too far or not far enough. | Set `explode` in `[scrying]`, in `[rites.<key>]`, or in `[scrying.unveiling]`. Or change the `explode` multiple of the item in `ritual()`. |
-| `jev: … does not exist` | Jev is not installed. The fit camera stays. Set `[scrying] jev` or `PART_GRIMOIRE_JEV` to the Jev script, or do not use `--jev`. |
+| `jev: … does not exist` | Jev is not installed. The fit camera stays. Set `PART_GRIMOIRE_JEV` to the Jev script, or do not use `--jev`. |
 
 ![An item that hides a different item (left), and the camera that the fit finds (right).](https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/docs/assets/figures/auto-fit.png)
 
@@ -70,19 +69,19 @@ Start with `part-grimoire augur`. It checks each dependency and names the missin
 
 | Message | Cause and fix |
 | --- | --- |
-| `the familiar (Bambu Studio) is not installed` | Run `./install.sh`, or use `--no-manifest`. |
-| `the familiar (Anycubic Slicer Next) is not installed` | On Linux, run `./install.sh --anycubic flatpak`. On macOS and Windows, install Anycubic Slicer Next in its default folder. Or use `--no-manifest`. |
+| `the familiar (Bambu Studio) is not installed` | Run `docker pull ghcr.io/spikeon/bambu-studio-mcp:latest`, or use `--no-manifest`. |
+| `the familiar (Anycubic Slicer Next) is not installed` | Install it. See [The anycubic familiar](familiar.md#the-anycubic-familiar). Or use `--no-manifest`. |
 | `Anycubic Slicer Next has no machine profile …` | The rubric has a Bambu Studio profile. Set `printer`, `process`, and `filament` from `part-grimoire lore … --familiar anycubic`. |
 | `[manifestation.settings] wall_generator = …: each print file uses 'arachne'` | Remove `wall_generator` from `[manifestation.settings]` in the rubric. |
-| `… wrote a print file with wall_generator = …, not 'arachne'` | The slicer did not use the settings. Install the version of the slicer that `./install.sh` gives you. |
-| `the Docker image … is not on this computer` | Run `docker pull ghcr.io/spikeon/bambu-studio-mcp:latest`, or `./install.sh --familiar docker`. |
+| `… wrote a print file with wall_generator = …, not 'arachne'` | The slicer did not use the settings. Install the slicer again. See [Install the slicer](familiar.md#install-the-slicer). |
+| `the Docker image … is not on this computer` | Run `docker pull ghcr.io/spikeon/bambu-studio-mcp:latest`. |
 | `Bambu Studio has no machine profile 'x'` | The printer name is not correct. `part-grimoire lore machine` lists the names. |
 | `no process profile like 'x' fits the printer` | Use a process for that printer. `part-grimoire lore process --printer "<printer>"` lists them. |
 | `[[manifestation.plates]] has no position for …` | Each talisman must have one position. Add the talisman to a plate. |
 | `x is not fully on plate 1` | The position is the center of the talisman. Move the talisman, or turn it with a third value. |
 | `x and y are nearer than 1 mm on plate 1` | Move one of the two talismans, or change `gap` in `[manifestation]`. |
 | `Bambu Studio did not stop in 900 s` | Increase `[manifestation] timeout`. |
-| `permission denied` from Docker | Your user is not in the `docker` group. Log out and log in after the installer adds you. |
+| `permission denied` from Docker | Your user is not in the `docker` group. Do the steps of [Docker after the installation](https://docs.docker.com/engine/install/linux-postinstall/). |
 
 ## The spell is already cast
 

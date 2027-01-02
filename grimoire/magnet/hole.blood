@@ -1,0 +1,143 @@
+/// The hole for a magnet that a person pushes in.
+namespace grimoire
+
+/// The hole is this much wider than the magnet: 0.2 for PLA, and about 0.3 for PETG.
+priv const PRESS_FIT: f64 = 0.2
+/// The hole is this much deeper than the magnet.
+priv const PRESS_DEPTH: f64 = 0.05
+/// The ribs go to the diameter of the magnet less this value, so that they hold it.
+priv const RIB_CRUSH: f64 = 0.1
+priv const RIBS: u64 = 8
+/// The 45 degree chamfer at the mouth of the hole.
+priv const LEAD_IN: f64 = 0.4
+
+/// The hole in the frame of the magnet. If the hole is on its side in the model, its top is a point, so that the print
+/// needs no support.
+priv fn press_fit_hole(d: f64, depth: f64, direction: (f64, f64, f64), gaps: Gaps = Gaps {}) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let r = (d + gaps.magnet) / 2.0
+    let shape = with_ribs(d, r, gaps.ribs)?
+    let up = up_in_frame(direction)?
+    let flat = std.f64.sqrt(up.0 * up.0 + up.1 * up.1)
+    if std.f64.abs(up.2) < 1e-6 && flat > 0.5 { shape = shape.add(pointed_top(r, (up.0 / flat, up.1 / flat))?)? }
+    let mouth = badbloodcad.conic(h: LEAD_IN + AIR, r1: r, r2: r + LEAD_IN + AIR, segments: ROUND)?.translate(z: -LEAD_IN)?
+    shape.extrude(depth + AIR)?.translate(z: -depth)?.add(mouth)?
+}
+
+/// A circle with round ribs that go into it.
+priv fn with_ribs(d: f64, r: f64, crush: f64 = RIB_CRUSH) -> badbloodcad.Shape needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let rib = 0.12 * d
+    let from_center = (d - crush) / 2.0 + rib
+    let out = badbloodcad.circle(r: r, segments: 2 * ROUND)?
+    for k in 0..RIBS {
+        let angle = 2.0 * std.f64.PI * (k.to_f64() + 0.5) / RIBS.to_f64()
+        out = out.cut(badbloodcad.circle(r: rib, segments: 24)?.translate(x: from_center * std.f64.cos(angle), y: from_center * std.f64.sin(angle))?)?
+    }
+    out
+}
+
+/// A shape with a point at the distance `r` × √2 in the direction `up`. Its sides have an angle of 45 degrees.
+priv fn pointed_top(r: f64, up: (f64, f64)) -> badbloodcad.Shape needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let s = r / std.f64.sqrt(2.0)
+    badbloodcad.polygon([beside(up, s, s), beside(up, 0.0, r * std.f64.sqrt(2.0)), beside(up, -s, s), beside(up, -s, -s), beside(up, s, -s)])?
+}
+
+/// The part of a 6x3 magnet that is in its hole, and not in the ribs. For the tests.
+priv fn magnet_hole_part() -> f64 needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let magnet = rod(6.0, 3.0)?
+    magnet.common(press_fit_hole(6.0, 3.05, (0.0, 0.0, -1.0))?)?.volume()? / magnet.volume()?
+}
+
+test "the ribs of a press-fit hole go into the magnet" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert magnet_hole_part()? < 1.0
+    }
+}
+
+test "the ribs of a press-fit hole go into less than 3 percent of the magnet" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert magnet_hole_part()? > 0.97
+    }
+}
+
+test "the ribs make the area of a press-fit hole smaller than its circle" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert with_ribs(6.0, 3.1)?.area()? < std.f64.PI * 3.1 * 3.1 - 0.5
+    }
+}
+
+test "a press-fit hole with ribs has more than 90 percent of the area of the magnet" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert with_ribs(6.0, 3.1)?.area()? > std.f64.PI * 9.0 * 0.9
+    }
+}
+
+test "a press-fit hole goes from 1 mm above the face to its depth" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = press_fit_hole(6.0, 4.0, (0.0, 0.0, -1.0))?.bounds()?
+        assert is_near(b.z0, -4.0) && is_near(b.z1, 1.0)
+    }
+}
+
+test "a press-fit hole with no direction is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        let message = try { press_fit_hole(6.0, 3.05, ORIGIN)?; "ok" } catch {
+            Error { message } => message
+            badbloodcad.Error { .. } => "an error of badbloodcad"
+        }
+        assert message == "a direction or axis can not be (0, 0, 0)"
+    }
+}
+
+test "the area of a hole with ribs in the mesh kernel agrees with the Python version" {
+    provide { badbloodcad.Kernel.Mesh } { assert std.f64.abs(with_ribs(6.0, 3.1)?.area()? - 29.549950737) < 1e-6 }
+}
+
+/// The box of a horizontal 6x3 hole at the height 10, after its chamfer. For the tests.
+priv fn magnet_hole_side() -> badbloodcad.Bounds needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let hole = into_face(press_fit_hole(6.0, 3.05, (0.0, 1.0, 0.0))?, (0.0, 0.0, 10.0), (0.0, 1.0, 0.0))?
+    hole.common(badbloodcad.cube(20.0, 1.0, 20.0, center: true)?.translate(y: 2.0, z: 10.0)?)?.bounds()?
+}
+
+test "a press-fit hole on its side has a point at its top" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = magnet_hole_side()?
+        assert std.f64.abs(b.z1 - 10.0 - 3.1 * std.f64.sqrt(2.0)) < 0.001
+    }
+}
+
+test "a press-fit hole on its side is round at its bottom" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = magnet_hole_side()?
+        assert std.f64.abs(10.0 - b.z0 - 3.1) < 0.01
+    }
+}
+
+test "the point of pointed_top is at the radius times the square root of 2" {
+    provide { badbloodcad.Kernel.Exact } {
+        let p = pointed_top(2.0, (0.0, 1.0))?.bounds()?
+        assert is_near(p.y1, 2.0 * std.f64.sqrt(2.0))
+    }
+}
+
+test "the sides of pointed_top touch the circle at 45 degrees" {
+    provide { badbloodcad.Kernel.Exact } {
+        let p = pointed_top(2.0, (0.0, 1.0))?.bounds()?
+        assert is_near(p.x1, std.f64.sqrt(2.0)) && is_near(p.y0, -std.f64.sqrt(2.0))
+    }
+}
+
+test "the point of pointed_top is at +x if up is x" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(pointed_top(2.0, (1.0, 0.0))?.bounds()?.x1, 2.0 * std.f64.sqrt(2.0))
+    }
+}
+
+test "a press-fit hole is 0.2 mm wider than the magnet" { assert PRESS_FIT == 0.2 }
+
+test "a press-fit hole is 0.05 mm deeper than the magnet" { assert PRESS_DEPTH == 0.05 }
+
+test "the ribs of a press-fit hole go 0.1 mm into the diameter of the magnet" { assert RIB_CRUSH == 0.1 }
+
+test "a press-fit hole has 8 ribs" { assert RIBS == 8 }
+
+test "a press-fit hole has a chamfer of 0.4 mm at its mouth" { assert LEAD_IN == 0.4 }

@@ -1,0 +1,136 @@
+/// The table `[chapter]` of the rubric.
+namespace grimoire
+
+pub struct Chapter {
+    pub name: str
+    pub version: str
+    /// The Blood file with `talismans()`, relative to the rubric.
+    pub incantation: str
+    pub title: str
+    pub description: str
+    pub author: str
+    pub license: str
+    pub url: str
+    /// True for exact solids (`occt`), and false for meshes (`manifold`).
+    pub is_exact: bool
+}
+
+priv fn read_chapter(raw: Vec<toml.Entry>, file: str) -> Chapter fails { Error } {
+    if find_value(raw, "chapter") is .None { fail Error { message: "$file: the [chapter] table is missing" } }
+    let c = fixed_table(raw, "chapter", chapter_keys(), file)?
+    let name = text_or(c, "name", "")
+    let title = text_or(c, "title", "")
+    Chapter {
+        title: if title.is_empty() { name.clone() } else { title },
+        name,
+        version: text_or(c, "version", ""),
+        incantation: text_or(c, "incantation", ""),
+        description: text_or(c, "description", ""),
+        author: text_or(c, "author", ""),
+        license: text_or(c, "license", ""),
+        url: text_or(c, "url", ""),
+        is_exact: text_or(c, "engine", "occt") == "occt",
+    }
+}
+
+/// A chapter with all its keys, but not `engine`.
+priv fn chapter_full() -> Chapter fails { Error } {
+    read_rubric(r#"
+[chapter]
+name = "test-box"
+title = "Test Box"
+version = "0.3"
+incantation = "box.blood"
+author = "A"
+license = "L"
+url = "U"
+description = "D"
+"#, "rubric.toml")?.chapter.clone()
+}
+
+test "a chapter has the name of the rubric" {
+    let c = chapter_full()?
+    assert c.name == "test-box"
+}
+
+test "a chapter has the title of the rubric" {
+    let c = chapter_full()?
+    assert c.title == "Test Box"
+}
+
+test "a chapter has the version of the rubric" {
+    let c = chapter_full()?
+    assert c.version == "0.3"
+}
+
+test "a chapter has the incantation of the rubric" {
+    let c = chapter_full()?
+    assert c.incantation == "box.blood"
+}
+
+test "a chapter has the author of the rubric" {
+    let c = chapter_full()?
+    assert c.author == "A"
+}
+
+test "a chapter has the license of the rubric" {
+    let c = chapter_full()?
+    assert c.license == "L"
+}
+
+test "a chapter has the link of the rubric" {
+    let c = chapter_full()?
+    assert c.url == "U"
+}
+
+test "a chapter has the description of the rubric" {
+    let c = chapter_full()?
+    assert c.description == "D"
+}
+
+test "a chapter without a title has its name as the title" {
+    let r = test_rubric("")?
+    assert r.chapter.title == "x"
+}
+
+test "a chapter without a description has an empty description" {
+    let r = test_rubric("")?
+    assert r.chapter.description == ""
+}
+
+test "a chapter without an author, a license, and a link has empty texts" {
+    let c = test_rubric("")?.chapter.clone()
+    assert [c.author.clone(), c.license.clone(), c.url.clone()] == ["", "", ""]
+}
+
+test "a chapter without an engine makes exact solids" {
+    let r = test_rubric("")?
+    assert r.chapter.is_exact
+}
+
+test "a chapter with the engine `occt` makes exact solids" {
+    let r = test_rubric("engine = \"occt\"")?
+    assert r.chapter.is_exact
+}
+
+test "a chapter with the engine `manifold` makes meshes" {
+    let c = read_chapter(entries_of("${HEAD}engine = \"manifold\"")?, "rubric.toml")?
+    assert !c.is_exact
+}
+
+test "a rubric without the table [chapter] is an error" {
+    assert error_message(try read_rubric("[page]\n", "rubric.toml")) == "rubric.toml: the [chapter] table is missing"
+}
+
+test "a chapter without a version is an error" {
+    let text = "[chapter]\nname = \"x\"\nincantation = \"x.blood\""
+    assert error_message(try read_rubric(text, "rubric.toml")) == "rubric.toml: [chapter] needs \"version\""
+}
+
+test "a chapter with an unknown engine is an error" {
+    assert rubric_error("engine = \"cgal\"") == "rubric.toml: [chapter] engine must be one of 'occt', 'manifold', not 'cgal'"
+}
+
+test "a chapter with an unknown key is an error" {
+    assert rubric_error("titel = \"y\"") == "rubric.toml: [chapter] has an unknown key \"titel\" (did you mean \"title\"?)"
+}

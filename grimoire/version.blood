@@ -1,0 +1,4 @@
+/// The version of part-grimoire. `scripts/release.py` writes it, so do not change it by hand.
+namespace grimoire
+
+pub const VERSION: str = "1.3.0"

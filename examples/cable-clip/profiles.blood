@@ -1,0 +1,57 @@
+/// The shapes that the parts of the clip use.
+namespace cable_clip
+
+priv const WALL: f64 = 2.4
+priv const BASE_H: f64 = 6.0
+
+/// A cylinder for a cable with the diameter `d`, along the Y axis.
+priv fn channel(d: f64, length: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    badbloodcad.cylinder(h: length, d: d + 0.4)?.rotate(x: 90.0)?.translate(y: length / 2.0)?
+}
+
+/// A block with its center at the origin. The radius of the vertical edges is `r`.
+priv fn rounded_block(x: f64, y: f64, z: f64, r: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let out = badbloodcad.cube(x - 2.0 * r, y, z, center: true)?.add(badbloodcad.cube(x, y - 2.0 * r, z, center: true)?)?
+    for sx in [-1.0f64, 1.0] {
+        for sy in [-1.0f64, 1.0] {
+            out = out.add(badbloodcad.cylinder(h: z, r: r, center: true)?.translate(x: sx * (x / 2.0 - r), y: sy * (y / 2.0 - r))?)?
+        }
+    }
+    out
+}
+
+test "the channel is 0.4 mm wider than the cable" {
+    provide { badbloodcad.Kernel.Exact } {
+        let c = channel(4.0, 10.0)?
+        assert std.f64.abs(c.volume()? - std.f64.PI * 2.2 * 2.2 * 10.0) < 1e-3
+    }
+}
+
+test "the middle of the channel along the Y axis is at the origin" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = channel(4.0, 10.0)?.bounds()?
+        assert std.f64.abs(b.y0 + 5.0) < 1e-6 && std.f64.abs(b.y1 - 5.0) < 1e-6
+    }
+}
+
+test "the axis of the channel has the height zero" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = channel(4.0, 10.0)?.bounds()?
+        assert std.f64.abs(b.z1 - 2.2) < 1e-6
+    }
+}
+
+test "the block has four round edges" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = rounded_block(20.0, 10.0, 4.0, 3.0)?
+        let corners = (4.0 - std.f64.PI) * 9.0 * 4.0
+        assert std.f64.abs(b.volume()? - (800.0 - corners)) < 1e-3
+    }
+}
+
+test "the center of the block is at the origin" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = rounded_block(20.0, 10.0, 4.0, 3.0)?
+        assert std.f64.abs(b.bounds()?.x1 - 10.0) < 1e-6 && std.f64.abs(b.bounds()?.z0 + 2.0) < 1e-6
+    }
+}

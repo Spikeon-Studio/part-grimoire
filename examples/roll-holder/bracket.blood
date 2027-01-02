@@ -1,0 +1,147 @@
+/// The end bracket: a frame of ribs with two holes for the dowels and a rail for the Multiboard wall.
+namespace roll_holder
+
+/// The width of the bottom of the bracket, of the back column (it has the rail), and of each rib.
+priv const FOOT: f64 = 14.0
+priv const BACK: f64 = 10.0
+priv const RIB: f64 = 5.0
+/// The height where the brace meets the back column.
+priv const BRACE: f64 = 22.0
+/// The radius of the corners of the windows, and of the round corners of the outline.
+priv const CORNER: f64 = 4.0
+priv const EDGE: f64 = 2.0
+/// The chamfer at each end of a dowel hole. It helps a person to put in the dowel.
+priv const CHAMFER: f64 = 1.5
+
+/// A straight rib with the width `w` from the point `a` to the point `b`, with round ends.
+priv fn strip(a: (f64, f64), b: (f64, f64), w: f64) -> badbloodcad.Shape needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1)
+    let length = std.f64.sqrt(dx * dx + dy * dy)
+    let end = badbloodcad.circle(r: w / 2.0)?
+    let bar = badbloodcad.polygon([(0.0, -w / 2.0), (length, -w / 2.0), (length, w / 2.0), (0.0, w / 2.0)])?
+    bar.add(end)?.add(end.translate(x: length)?)?.rotate(std.f64.atan2(dy, dx) * 180.0 / std.f64.PI)?.translate(x: a.0, y: a.1)?
+}
+
+/// The outer side shape: x out from the wall, y up. The back is at x = 0.
+priv fn outline() -> badbloodcad.Shape needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let front = dowels()[1]
+    let body = badbloodcad.polygon([(0.0, 0.0), (FOOT, 0.0), (front, DOWEL_Z - BOSS), (front, H), (0.0, H)])?
+    body.add(badbloodcad.circle(r: BOSS)?.translate(x: front, y: DOWEL_Z)?)?
+}
+
+/// The side shape: a frame of ribs with windows between them. Solid walls are stronger than infill, and the windows use
+/// less filament.
+priv fn profile() -> badbloodcad.Shape needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    // the round corners of the outline are vertical on the bed, and the faces on the bed and on top stay flat
+    let body = outline()?.offset(EDGE, join: .Round)?.offset(-2.0 * EDGE, join: .Round)?.offset(EDGE, join: .Round)?
+    // the back column with the rail, and a ring around each dowel hole
+    let ribs = badbloodcad.polygon([(0.0, 0.0), (BACK, 0.0), (BACK, H), (0.0, H)])?
+    for x in dowels() { ribs = ribs.add(badbloodcad.circle(r: BOSS)?.translate(x: x, y: DOWEL_Z)?)? }
+    // a brace from the column to the back dowel, and a post from the back dowel to the strut
+    let hub = (dowels()[0], DOWEL_Z)
+    ribs = ribs.add(strip((BACK, BRACE), hub, RIB)?)?.add(strip(hub, (hub.0, 0.0), RIB)?)?
+    let windows = body.offset(-RIB, join: .Round)?.cut(ribs)?
+    body.cut(windows.offset(-CORNER, join: .Round)?.offset(CORNER, join: .Round)?)?
+}
+
+/// A cone that cuts the chamfer at the end of a dowel hole. It starts 0.5 mm outside the face, and goes along +z.
+priv fn lead_in() -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    badbloodcad.conic(h: CHAMFER + 0.5, r1: HOLE_D / 2.0 + CHAMFER + 0.5, r2: HOLE_D / 2.0)?
+}
+
+/// The bracket without the rail.
+priv fn frame() -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let out = profile()?.extrude(T)?.rotate(x: 90.0)?.translate(y: T)?
+    for x in dowels() {
+        out = out.cut(badbloodcad.cylinder(h: T + 2.0, d: HOLE_D)?.rotate(x: -90.0)?.translate(x: x, y: -1.0, z: DOWEL_Z)?)?
+        out = out.cut(lead_in()?.rotate(x: -90.0)?.translate(x: x, y: -0.5, z: DOWEL_Z)?)?
+        out = out.cut(lead_in()?.rotate(x: 90.0)?.translate(x: x, y: T + 0.5, z: DOWEL_Z)?)?
+    }
+    out
+}
+
+priv fn bracket() -> badbloodcad.Solid needs { badbloodcad.Kernel, grimoire.Remixes } fails { grimoire.Error, badbloodcad.Error } {
+    // the channel goes out at the bottom of the bracket
+    let run = SLOT0 - (SLOTS - 1).to_f64() * GRID - GRID / 2.0 + 1.0
+    let rail = grimoire.Interface.find("multiboard.lite_rail")?
+    rail.cut(frame()?, at: (0.0, T / 2.0, SLOT0), face: (-1.0, 0.0, 0.0), up: (0.0, 0.0, 1.0), slots: SLOTS, run: run)?
+}
+
+/// A remix library with a channel that is almost the same as the Lite Rail. The tests can not use the file of MultiBuild.
+priv layer Channel: grimoire.Remixes needs { badbloodcad.Kernel } {
+    fn find(name: str) -> grimoire.Interface {
+        grimoire.Interface { name: name.clone(), folder: "x", slots: 10, grow: .Trim, negative: .Some(grimoire.Remix { file: "x.step" }) }
+    }
+    fn read(i: grimoire.Interface, role: grimoire.RemixRole) -> badbloodcad.Solid fails { grimoire.Error, badbloodcad.Error } {
+        badbloodcad.cube(16.0, 250.0, 2.1)?.translate(x: -8.0, y: -242.0, z: -0.1)?
+    }
+}
+
+test "a rib has two round ends" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = strip((1.0, 1.0), (1.0, 11.0), 2.0)?
+        assert std.f64.abs(s.area()? - (20.0 + std.f64.PI)) < 1e-6
+    }
+}
+
+test "a rib goes from its first point to its second point" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = strip((1.0, 1.0), (1.0, 11.0), 2.0)?.bounds()?
+        assert std.f64.abs(b.x0) < 1e-6 && std.f64.abs(b.y1 - 12.0) < 1e-6
+    }
+}
+
+test "the windows remove between 30% and 70% of the side shape" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (all, side) = (outline()?, profile()?)
+        assert side.area()? < 0.7 * all.area()? && side.area()? > 0.3 * all.area()?
+    }
+}
+
+test "the windows do not change the size of the side shape" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (all, side) = (outline()?, profile()?)
+        assert std.f64.abs(side.bounds()?.x1 - all.bounds()?.x1) < 1e-6 && std.f64.abs(side.bounds()?.y1 - H) < 1e-6
+    }
+}
+
+test "the frame is an exact solid" {
+    provide { badbloodcad.Kernel.Exact } {
+        let f = frame()?
+        assert f.is_exact()?
+    }
+}
+
+test "the frame has the thickness and the height of the bracket" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = frame()?.bounds()?
+        assert std.f64.abs(b.y0) < 1e-6 && std.f64.abs(b.y1 - T) < 1e-6
+        assert std.f64.abs(b.z1 - H) < 1e-6
+    }
+}
+
+test "each dowel goes through the frame" {
+    provide { badbloodcad.Kernel.Exact } {
+        let f = frame()?
+        for x in dowels() {
+            let dowel = badbloodcad.cylinder(h: 2.0 * T, d: DOWEL_D)?.rotate(x: -90.0)?.translate(x: x, y: -T / 2.0, z: DOWEL_Z)?
+            assert f.common(dowel)?.is_empty()?
+        }
+    }
+}
+
+test "the cone for a chamfer is 2 mm high" {
+    provide { badbloodcad.Kernel.Exact } { assert std.f64.abs(lead_in()?.bounds()?.z1 - 2.0) < 1e-6 }
+}
+
+test "the rail goes from the closed end to the bottom" {
+    provide { badbloodcad.Kernel.Exact, Channel } {
+        // the stand-in channel is 16 mm wide and 2 mm deep, and it starts 8 mm above the top slot
+        let removed = frame()?.volume()? - bracket()?.volume()?
+        assert std.f64.abs(removed - 16.0 * 2.0 * (SLOT0 + 8.0)) < 40.0
+    }
+}
+
+test "the bracket with its rail is an exact solid" {
+    provide { badbloodcad.Kernel.Exact, Channel } { assert bracket()?.is_exact()? }
+}

@@ -1,0 +1,85 @@
+/// The answer with all the views of a chapter.
+namespace grimoire
+
+pub fn json_list(items: Vec<str>) -> str { "[${std.text.join(items, ",")}]" }
+
+/// The picture of the view in the page of the last cast. Its path is relative to the page.
+pub fn Oracle.picture(o: Oracle, key: str) -> str {
+    if key == "sigil" { return THUMBNAIL.clone() }
+    if key == "unveiling" { return EXPLODED.clone() }
+    if key.starts_with("talisman:") { return part_picture(key["talisman:".len()..].clone()) }
+    step_picture(o.rite_number(key), key["rite:".len()..].clone())
+}
+
+/// Where a value of a view comes from: the rubric, `visions.toml`, the incantation, or the table [scrying].
+priv fn origin(in_rubric: bool, in_visions: bool, in_incantation: bool) -> str {
+    if in_rubric { "rubric" } else if in_visions { "visions" } else if in_incantation { "incantation" } else { "scrying" }
+}
+
+/// The values of an aspect as JSON text. The glass shows them, so all of them are texts.
+priv fn aspect_text(a: Aspect) -> str { json_object([(e.key.clone(), std.json.encode(plain(e.value))) for e in a.values]) }
+
+/// The members of the answer to `views`: the chapter, its aspects, and all its views.
+pub fn Oracle.views(o: Oracle) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let rows: Vec<str> = []
+    for key in o.keys() { rows.push(o.row(key)) }
+    [
+        ("title", std.json.encode(o.rubric.chapter.title)), ("version", std.json.encode(o.rubric.chapter.version)), ("chapter", std.json.encode(o.source)),
+        ("visions", std.json.encode("${o.source}/$VISIONS")), ("aspect", aspect_text(o.aspect)), ("aspects", json_list([aspect_text(a) for a in each_aspect(o.rubric.aspects)])),
+        ("rules", json_list([std.json.encode(r.text) for r in jev_rules()])), ("views", json_list(rows)),
+    ]
+}
+
+test "each view has the path of its picture in the page" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle(EXTRA)?
+        assert [o.picture(k) for k in o.keys()] == [THUMBNAIL.clone(), "images/parts/shell.png", "images/parts/lid.png", "images/steps/01-lid.png", "images/steps/02-last.png", EXPLODED.clone()]
+    }
+}
+
+test "the rubric is the first source of a value" { assert origin(true, true, true) == "rubric" }
+
+test "`visions.toml` is the source of a value that the rubric does not have" { assert origin(false, true, true) == "visions" }
+
+test "the incantation is the source of a value that no file has" { assert origin(false, false, true) == "incantation" }
+
+test "the table scrying is the last source of a value" { assert origin(false, false, false) == "scrying" }
+
+/// The answer to `views`. For the tests.
+priv fn views_answer() -> str needs { badbloodcad.Kernel, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error, std.sys.IoError } { json_object(box_oracle("")?.views()) }
+
+test "the answer with the views starts with the words, the files, and the aspects of the chapter" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let text = views_answer()?
+        assert text.starts_with("{\"title\":\"x\",\"version\":\"1\",\"chapter\":\"/c\",\"visions\":\"/c/visions.toml\",\"aspect\":{\"size\":\"10\"},\"aspects\":[{\"size\":\"10\"},{\"size\":\"20\"}],\"rules\":[\"Every part")
+    }
+}
+
+test "the answer with the views has a row for each view" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let v = std.json.Value.parse(views_answer()?)?
+        assert v.get_view("views") is .Some(views) && views.len() == 5
+    }
+}
+
+test "the answer with the views has the 3 rules for a good picture" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let v = std.json.Value.parse(views_answer()?)?
+        assert v.get_view("rules") is .Some(rules) && rules.len() == 3
+    }
+}
+
+test "the text of an aspect has all its values as texts" {
+    let a = Aspect { values: entries_of("size = 10\nname = 'a'\n")? }
+    assert aspect_text(a) == "{\"size\":\"10\",\"name\":\"a\"}"
+}
+
+test "a JSON list has a comma between its items" { assert json_list(["1", "2"]) == "[1,2]" }
+
+test "the answer with the views has the values of a different aspect" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        o.aspect = Aspect { values: entries_of("size = 20\n")? }
+        assert json_object(o.views()).contains("\"aspect\":{\"size\":\"20\"}")
+    }
+}

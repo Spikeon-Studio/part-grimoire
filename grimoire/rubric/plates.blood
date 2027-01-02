@@ -1,0 +1,94 @@
+/// The positions of the talismans on the plates of the printer: the tables `[[manifestation.plates]]`.
+namespace grimoire
+
+/// The position of one talisman on its plate.
+@derive(std.Json)
+pub struct PlateSpot {
+    /// The name of the talisman. In an order for the slicer, it is the name of its STL file.
+    pub name: str
+    /// The center of the talisman on the plate in mm.
+    pub x: f64
+    pub y: f64
+    /// The turn around the vertical axis in degrees.
+    pub turn: f64
+}
+
+/// The talismans of one plate.
+@derive(std.Json)
+pub struct PlateSpots {
+    pub spots: Vec<PlateSpot>
+}
+
+/// Make sure that each position has 2 or 3 numbers, and that no talisman has two positions.
+priv fn check_plates(plates: Vec<toml.Value>, at: Place) fails { Error } {
+    let seen: Vec<str> = []
+    for k in 0..plates.len() {
+        let .Table(plate) = plates[k] else { continue }
+        for e in plate {
+            let here = at.key("${k + 1} \"${e.key}\"")
+            let numbers: Vec<toml.Value> = if e.value is .Array(items) { items.clone() } else { [] }
+            if numbers.len() != 2 && numbers.len() != 3 { fail here.error("must be [x, y] or [x, y, turn], not ${shown(e.value)}") }
+            if seen.contains(e.key) { fail at.error("has \"${e.key}\" two times") }
+            seen.push(e.key.clone())
+            for n in numbers { check_value(.Number, n, [], here)? }
+        }
+    }
+}
+
+/// The positions of the key `plates`, after their check.
+priv fn read_plates(entries: Vec<toml.Entry>) -> Vec<PlateSpots> {
+    let out: Vec<PlateSpots> = []
+    let plates: Vec<toml.Value> = if find_value(entries, "plates") is .Some(.Array(items)) { items.clone() } else { [] }
+    for p in plates {
+        let .Table(plate) = p else { continue }
+        let spots: Vec<PlateSpot> = []
+        for e in plate {
+            let v = numbers(plate, e.key)
+            spots.push(PlateSpot { name: e.key.clone(), x: v[0], y: v[1], turn: if v.len() > 2 { v[2] } else { 0.0 } })
+        }
+        out.push(PlateSpots { spots })
+    }
+    out
+}
+
+/// The message for these plates, or `ok`.
+priv fn plates_message(text: str) -> str fails { toml.Error } {
+    let .Array(items) = entries_of("p = $text")?[0].value else { return "no list" }
+    message_of(try check_plates(items, Place { file: "r.toml", table: "[manifestation] plates" }))
+}
+
+test "a position with two numbers and a position with three numbers are correct" { assert plates_message("[{ a = [1, 2.5], b = [1, 2, 90] }]")? == "ok" }
+
+test "a position with one number is an error with the number of its plate" {
+    assert plates_message("[{ a = [1, 2] }, { b = [1] }]")? == "r.toml: [manifestation] plates 2 \"b\" must be [x, y] or [x, y, turn], not [1]"
+}
+
+test "a position with four numbers is an error" { assert plates_message("[{ a = [1, 2, 3, 4] }]")?.contains("not [1, 2, 3, 4]") }
+
+test "a position that is not a list is an error" { assert plates_message("[{ a = 3 }]")?.contains("must be [x, y] or [x, y, turn], not 3") }
+
+test "a position with a text is an error" {
+    assert plates_message("[{ a = [1, 'x'] }]")? == "r.toml: [manifestation] plates 1 \"a\" must be a number, not 'x'"
+}
+
+test "a talisman with a position on two plates is an error" {
+    assert plates_message("[{ a = [1, 2] }, { a = [3, 4] }]")? == "r.toml: [manifestation] plates has \"a\" two times"
+}
+
+/// The plates of the key `plates` with this text.
+priv fn plates_of_text(text: str) -> Vec<PlateSpots> fails { toml.Error } { read_plates(entries_of("plates = $text")?) }
+
+test "each table of `plates` is one plate" { assert [p.spots.len() for p in plates_of_text("[{ a = [1, 2], b = [3, 4] }, { c = [5, 6] }]")?] == [2, 1] }
+
+test "a position has the name of its talisman" { assert plates_of_text("[{ lid = [1, 2] }]")?[0].spots[0].name == "lid" }
+
+test "a position has its x and its y" {
+    let s = plates_of_text("[{ lid = [1, 2.5] }]")?[0].spots[0].clone()
+    assert s.x == 1.0 && s.y == 2.5
+}
+
+test "a position with three numbers has a turn" { assert plates_of_text("[{ lid = [1, 2, 45] }]")?[0].spots[0].turn == 45.0 }
+
+test "a position with two numbers has no turn" { assert plates_of_text("[{ lid = [1, 2] }]")?[0].spots[0].turn == 0.0 }
+
+test "a table without the key `plates` has no plates" { assert read_plates([]).is_empty() }

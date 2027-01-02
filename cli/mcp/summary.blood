@@ -1,0 +1,146 @@
+/// The summary of a page, and the parts of a page that Claude can read.
+namespace grimoire_cli
+
+/// Read a JSON file of a page.
+priv fn read_json(path: str) -> std.json.Value needs { std.sys.Fs } fails { grimoire.Error } {
+    match try std.json.Value.parse(grimoire.read_text(path)?) {
+        .Ok(v) => v,
+        .Err(_) => fail grimoire.Error { message: "$path is not a JSON file" },
+    }
+}
+
+/// The JSON text of a member, or `other` if the object does not have it.
+priv fn member(v: std.json.Value, key: str, other: str) -> str { if v.get_view(key) is .Some(found) { found.encode() } else { other.clone() } }
+
+/// The reagent list of a page, or an empty object.
+priv fn reagents_of(page: str) -> std.json.Value needs { std.sys.Fs } fails { grimoire.Error } {
+    if grimoire.is_file("$page/$BOM") { read_json("$page/$BOM")? } else { std.json.object().finish() }
+}
+
+/// The important facts of a page. The caller gives the JSON text of its list of pictures.
+priv fn summary_of(page: str, pictures: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { grimoire.Error } {
+    let colophon = read_json("$page/$RECORD")?
+    let reagents = reagents_of(page)?
+    let spell = grimoire.zip_path(page)
+    [
+        ("page", std.json.encode(page)), ("spell", if grimoire.is_file(spell) { std.json.encode(spell) } else { "null" }), ("aspect", member(colophon, "variant", "null")),
+        ("warnings", member(colophon, "warnings", "[]")), ("slice", member(colophon, "slice", "null")),
+        ("reagent_total", member(reagents, "total", "null")), ("unpriced", member(reagents, "unpriced", "[]")), ("guide", guide_of(page)), ("pictures", pictures.clone()),
+    ]
+}
+
+/// The JSON text of the path of the assembly guide: the PDF file, or the HTML file if there is no PDF file.
+priv fn guide_of(page: str) -> str needs { std.sys.Fs } {
+    for file in [grimoire.GUIDE_PDF, grimoire.GUIDE_HTML] { if grimoire.is_file("$page/$file") { return std.json.encode("$page/$file") } }
+    "null"
+}
+
+/// The lines of the reagent list as JSON text.
+priv fn reagent_lines(page: str) -> str needs { std.sys.Fs } fails { grimoire.Error } { member(reagents_of(page)?, "lines", "[]") }
+
+/// The parts of a page for `read_page`.
+priv fn page_parts(page: str, parts: Vec<str>) -> str needs { std.sys.Fs } fails { grimoire.Error } {
+    let out: Vec<(str, str)> = [("page", std.json.encode(page))]
+    if parts.any({ p => p == "colophon" }) {
+        let record = read_json("$page/$RECORD")?
+        let .Object { keys, values } = record else { fail grimoire.Error { message: "$page/$RECORD is not a build record" } }
+        out.push(("colophon", grimoire.json_object([(keys[i].clone(), values[i].encode()) for i in 0..keys.len() if keys[i] != "files"])))
+    }
+    if parts.any({ p => p == "reagents" }) && grimoire.is_file("$page/$BOM") { out.push(("reagents", read_json("$page/$BOM")?.encode())) }
+    if parts.any({ p => p == "readme" }) && grimoire.is_file("$page/README.md") { out.push(("readme", std.json.encode(grimoire.read_text("$page/README.md")?))) }
+    if parts.any({ p => p == "files" }) {
+        let files: Vec<str> = []
+        add_files(mut files, page, "")
+        files.sort_by({ a, b => if a < b { .Less } else { .Greater } })
+        out.push(("files", std.json.encode(files)))
+    }
+    grimoire.json_object(out)
+}
+
+/// Add the paths of all the files below a folder. `place` is the path of the folder in the page.
+priv fn add_files(mut out: Vec<str>, folder: str, place: str) needs { std.sys.Fs } {
+    for e in entries_in(folder) {
+        if e.kind == .Dir { add_files(mut out, "$folder/${e.name}", "$place${e.name}/") }
+        if e.kind == .File { out.push("$place${e.name}") }
+    }
+}
+
+/// The summary of a page on the disk of `write_test_pages`. For the tests.
+priv fn summary_in_test(page: str) -> str fails { grimoire.Error, std.sys.IoError, std.Malformed } {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_test_pages()?
+        grimoire.json_object(summary_of(page, "[]")?)
+    }
+}
+
+test "the summary of a page has the zip file, the aspect, the warnings, and the cost" {
+    assert summary_in_test("/c/pages/x")? == "{\"page\":\"/c/pages/x\",\"spell\":\"/c/pages/x.zip\",\"aspect\":{\"n\":2},\"warnings\":[\"be careful\"],\"slice\":null,\"reagent_total\":1.5,\"unpriced\":[\"a\"],\"guide\":null,\"pictures\":[]}"
+}
+
+test "the summary of a page without a zip file has no zip file" { assert summary_in_test("/c/pages/x--n-2")?.contains("\"spell\":null") }
+
+test "the summary of a page without a reagent list has no cost" { assert summary_in_test("/c/pages/x--n-2")?.contains("\"reagent_total\":null,\"unpriced\":[]") }
+
+/// The guide in the summary of a page with these files. For the tests.
+priv fn guide_in_summary(files: Vec<str>) -> str fails { std.sys.IoError, std.Malformed } {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_test_pages()?
+        for f in files { write_test_file("/c/pages/x/$f", "g")? }
+        guide_of("/c/pages/x")
+    }
+}
+
+test "the summary of a page has the PDF file of its guide" { assert guide_in_summary([grimoire.GUIDE_PDF.clone(), grimoire.GUIDE_HTML.clone()])? == "\"/c/pages/x/${grimoire.GUIDE_PDF}\"" }
+
+test "the summary of a page without a PDF file has the HTML file of its guide" { assert guide_in_summary([grimoire.GUIDE_HTML.clone()])? == "\"/c/pages/x/${grimoire.GUIDE_HTML}\"" }
+
+test "the summary of a page without a guide has no guide" { assert guide_in_summary([])? == "null" }
+
+test "a build record that is not JSON is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_test_file("/c/pages/x/build.json", "{")?
+        let .Err(e) = try summary_of("/c/pages/x", "[]") else { assert false }
+        assert e.message == "/c/pages/x/build.json is not a JSON file"
+    }
+}
+
+test "the reagent lines of a page come from its reagent list" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_test_pages()?
+        assert reagent_lines("/c/pages/x")? == "[{\"name\":\"a\"}]"
+    }
+}
+
+test "a page without a reagent list has no reagent lines" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_test_pages()?
+        assert reagent_lines("/c/pages/x--n-2")? == "[]"
+    }
+}
+
+/// These parts of a page on the disk of `write_test_pages`. For the tests.
+priv fn parts_in_test(page: str, parts: Vec<str>) -> str fails { grimoire.Error, std.sys.IoError, std.Malformed } {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_test_pages()?
+        page_parts(page, parts)?
+    }
+}
+
+test "the colophon of a page is its build record without the list of the files" {
+    assert parts_in_test("/c/pages/x", ["colophon"])? == "{\"page\":\"/c/pages/x\",\"colophon\":{\"variant\":{\"n\":2},\"warnings\":[\"be careful\"]}}"
+}
+
+test "the reagents and the text of a page come from their files" {
+    assert parts_in_test("/c/pages/x", ["readme", "reagents"])? == "{\"page\":\"/c/pages/x\",\"reagents\":{\"total\":1.5,\"unpriced\":[\"a\"],\"lines\":[{\"name\":\"a\"}]},\"readme\":\"# X\"}"
+}
+
+test "the files of a page are the paths of all its files, and a page without a reagent list has no reagents" {
+    assert parts_in_test("/c/pages/x--n-2", ["reagents", "files"])? == "{\"page\":\"/c/pages/x--n-2\",\"files\":[\"README.md\",\"build.json\",\"images/parts/lid.png\",\"images/steps/01-lid.png\",\"images/steps/02-a-b.png\",\"images/steps/x.png\",\"images/thumbnail.png\"]}"
+}
+
+test "a build record that is a list is an error for the colophon" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_test_file("/c/pages/x/build.json", "[]")?
+        assert failure_text(try page_parts("/c/pages/x", ["colophon"])) == "/c/pages/x/build.json is not a build record"
+    }
+}

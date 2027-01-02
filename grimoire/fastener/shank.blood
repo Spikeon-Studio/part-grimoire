@@ -1,0 +1,94 @@
+/// The shank of a screw.
+namespace grimoire
+
+/// The segments of the round faces of the fasteners.
+priv const ROUND: u32 = 48
+
+/// The solid of a profile (radius, height) that turns around the z axis.
+priv fn turned(points: Vec<(f64, f64)>) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    badbloodcad.polygon(points)?.revolve(segments: ROUND)?
+}
+
+@derive(Copy)
+priv struct Shank {
+    priv d: f64
+    priv length: f64
+    priv pitch: f64
+    priv tip: Tip
+    /// The thread starts this far above the tip. No value is a full thread.
+    priv thread_length: Option<f64>
+}
+
+/// The shank below z = 0. The thread is a list of rings, because a helix is too slow for the pictures.
+priv fn shank_profile(s: Shank) -> Vec<(f64, f64)> {
+    let (r, root) = (s.d / 2.0, s.d / 2.0 - 0.55 * s.pitch)
+    let point = if s.tip == .SelfTapping { std.f64.min(s.length / 3.0, 0.9 * s.d) } else { std.f64.min(0.15 * s.d, s.length / 4.0) }
+    let plain_part = if s.thread_length is .Some(t) { std.f64.max(0.0, s.length - t) } else { 0.0 }
+    let z = -std.f64.max(plain_part, 0.5 * s.pitch)
+    let out: Vec<(f64, f64)> = [(0.0, 0.0), (r, 0.0)]
+    if plain_part > 0.0 { out.push((r, z)) }
+    while z - s.pitch > -(s.length - point) {
+        out.push((root, z - 0.5 * s.pitch))
+        out.push((r, z - s.pitch))
+        z -= s.pitch
+    }
+    let end = if s.tip == .SelfTapping { 0.15 * r } else { r - point }
+    out.push((r, -(s.length - point)))
+    out.push((end, -s.length))
+    out.push((0.0, -s.length))
+    out
+}
+
+/// A shank with a diameter of 3 mm, a length of 10 mm, and a pitch of 0.5 mm. For the tests.
+priv fn shank_m3() -> Shank { Shank { d: 3.0, length: 10.0, pitch: 0.5, tip: .Flat, thread_length: .None } }
+
+/// The point of a profile at this number from the end. The number of the last point is 1. For the tests.
+priv fn shank_end(s: Shank, number: u64) -> (f64, f64) {
+    let p = shank_profile(s)
+    p[p.len() - number]
+}
+
+test "a shank starts with its full radius at the height 0" { assert shank_profile(shank_m3())[1] == (1.5, 0.0) }
+
+test "the first groove of a full thread has its root at one pitch below the head" {
+    let p = shank_profile(shank_m3())
+    assert is_near(p[2].0, 1.225) && is_near(p[2].1, -0.5)
+}
+
+test "a shank ends on its axis at its length" { assert shank_end(shank_m3(), 1) == (0.0, -10.0) }
+
+test "the flat tip of a shank has a chamfer of 0.15 times the diameter" { assert is_near(shank_end(shank_m3(), 2).0, 1.05) }
+
+test "the chamfer of a flat tip starts 0.45 mm above the end of an M3 shank" { assert is_near(shank_end(shank_m3(), 3).1, -9.55) }
+
+test "a shank with 4 mm of thread is plain to 4 mm above its end" {
+    let q = shank_profile(Shank { thread_length: .Some(4.0), ..shank_m3() })
+    assert q[2] == (1.5, -6.0)
+}
+
+test "the first groove of a thread of 4 mm is a half of the pitch below the plain part" {
+    let q = shank_profile(Shank { thread_length: .Some(4.0), ..shank_m3() })
+    assert is_near(q[3].1, -6.25)
+}
+
+test "a shank with a plain part has fewer rings" {
+    let (p, q) = (shank_profile(shank_m3()), shank_profile(Shank { thread_length: .Some(4.0), ..shank_m3() }))
+    assert q.len() < p.len()
+}
+
+test "the end of a self-tapping shank has 0.15 times the radius" {
+    assert is_near(shank_end(Shank { tip: .SelfTapping, ..shank_m3() }, 2).0, 0.225)
+}
+
+test "the point of a self-tapping shank starts 0.9 times the diameter above its end" {
+    assert is_near(shank_end(Shank { tip: .SelfTapping, ..shank_m3() }, 3).1, -7.3)
+}
+
+test "a profile that turns around the z axis is a round solid" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = turned([(0.0, 0.0), (2.0, 0.0), (2.0, 3.0), (0.0, 3.0)])?
+        assert is_like(s, std.f64.PI * 12.0, [-2.0, -2.0, 0.0, 2.0, 2.0, 3.0])?
+    }
+}
+
+test "the round faces of the fasteners have 48 segments" { assert ROUND == 48 }

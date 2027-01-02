@@ -1,0 +1,102 @@
+/// The files that go to the slicer and come from it, and a slicer for the tests.
+namespace grimoire
+
+priv fn write_work_file(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Error } {
+    try {
+        std.sys.Fs.make_dir_all(folder_of(path))?
+        std.sys.Fs.write(path, bytes)?
+    } catch { e => fail Error { message: "can not write $path: $e" } }
+}
+
+/// Read a print file, and make sure again that it uses the correct wall generator.
+priv fn read_print(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    let .Ok(bytes) = try std.sys.Fs.read(path) else { fail Error { message: "the slicer made no file $path" } }
+    check_walls(PrintFile.read(bytes[..], path)?, "the slicer", Fields.new())?
+    bytes
+}
+
+/// A slicer and a browser for the tests. The order goes to `/s/order.json`, and `/s/walls` is the wall generator of the files.
+pub layer Familiar.Fake: Familiar needs { std.sys.Fs } {
+    fn make_print(order: PrintOrder) -> PrintReport fails { Error } {
+        write_work_file("/s/order.json", std.bytes.of_str(std.json.encode(order)))?
+        let text: Option<str> = try read_text("/s/walls")
+        let walls = text ?? "arachne"
+        let bytes = test_print_file([(PROJECT_SETTINGS, "{\"wall_generator\": \"$walls\"}")])?.to_bytes()
+        write_work_file("${order.folder}/$PROJECT_FILE", bytes)?
+        if order.slice { write_work_file("${order.folder}/$SLICED_FILE", bytes)? }
+        let pauses = [PlatePause { plate: 1, z: pause_height(s.top, Layers { first: 0.2, height: 0.2 }), items: [s.item.clone()] } for s in order.stops]
+        // the slicer for the tests does not know the setting `unknown`
+        let ignored: Vec<IgnoredSetting> = [IgnoredSetting { key: k.clone(), value: "None" } for k in order.settings.keys() if k == "unknown"]
+        PrintReport { backend: "fake", slicer: "Fake Slicer", settings: "0.2 mm layers", ignored, pauses, layers: Layers { first: 0.2, height: 0.2 }, times: if order.slice { .Some(SliceTimes { seconds: 60.0, grams: 1.0, plates: 1 }) } else { .None } }
+    }
+    // the bed is 256 x 256 mm
+    fn print_bed(order: BedOrder) -> Bed fails { Error } { Bed { x0: 0.0, y0: 0.0, x1: 256.0, y1: if order.printer.is_empty() { 0.0 } else { 256.0 } } }
+    // the file `/s/problem` has the text of the problem of the browser
+    fn make_pdf(order: PdfOrder) -> PdfReport fails { Error } {
+        let problem: Option<str> = try read_text("/s/problem")
+        if problem is .None { write_work_file("${order.folder}/$GUIDE_PDF_FILE", std.bytes.of_str("%PDF-1.4"))? }
+        PdfReport { problem: problem ?? "" }
+    }
+}
+
+test "a file for the slicer can go to a new folder" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_work_file("/s/a/b.stl", [1, 2])?
+        assert std.sys.Fs.read("/s/a/b.stl")? == [1, 2]
+    }
+}
+
+test "the slicer for the tests makes no sliced file if the order does not ask for it" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, Familiar.Fake } {
+        Familiar.make_print(print_order_of("slice = false")?)?
+        assert !is_file("/s/print/$SLICED_FILE")
+    }
+}
+
+test "the slicer for the tests gives no times without a sliced file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, Familiar.Fake } {
+        assert Familiar.make_print(print_order_of("slice = false")?)?.times is .None
+    }
+}
+
+test "the slicer for the tests gives a pause for each stop of the order" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, Familiar.Fake } {
+        let report = Familiar.make_print(print_order_of("")?)?
+        assert [(p.z, p.items.clone()) for p in report.pauses] == [(6.8, ["nut"])]
+    }
+}
+
+test "the slicer for the tests has a bed only for a printer with a name" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, Familiar.Fake } {
+        assert Familiar.print_bed(BedOrder { slicer: "fake", printer: "P1S" })?.y1 == 256.0
+        assert Familiar.print_bed(BedOrder { slicer: "fake", printer: "" })?.y1 == 0.0
+    }
+}
+
+test "a file for the slicer can not go to a folder with the name of a file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_work_file("/s/walls", std.bytes.of_str("classic"))?
+        assert error_message(try write_work_file("/s/walls/x", [])).starts_with("can not write /s/walls/x: ")
+    }
+}
+
+test "a print file that the slicer did not make is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        assert error_message(try read_print("/s/x.3mf")) == "the slicer made no file /s/x.3mf"
+    }
+}
+
+test "the browser for the tests writes the PDF file to the folder of the order" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, Familiar.Fake } {
+        assert Familiar.make_pdf(PdfOrder { folder: "/s/guide" })?.problem.is_empty()
+        assert is_file("/s/guide/$GUIDE_PDF_FILE")
+    }
+}
+
+test "the browser for the tests can have a problem" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, Familiar.Fake } {
+        write_work_file("/s/problem", std.bytes.of_str("no display"))?
+        assert Familiar.make_pdf(PdfOrder { folder: "/s/guide" })?.problem == "no display"
+        assert !is_file("/s/guide/$GUIDE_PDF_FILE")
+    }
+}

@@ -20,38 +20,35 @@ familiar = "anycubic"
 
 The two slicers use the same command line and the same project format. Thus the other keys of `[manifestation]` are the same. Only the profile names are different. The sections below are about Bambu Studio. [The anycubic familiar](#the-anycubic-familiar) gives the differences.
 
-## Backends
+## Install the slicer
 
-part-grimoire can call Bambu Studio with one of three backends:
+part-grimoire can start Bambu Studio with one of three backends:
 
-| Backend | How it runs Bambu Studio |
+| Backend | How it starts Bambu Studio |
 | --- | --- |
 | `docker` | The Docker image `ghcr.io/spikeon/bambu-studio-mcp:latest`. The image has a headless display. |
-| `flatpak` | `com.bambulab.BambuStudio` from Flathub, through `xvfb-run` if the computer has no display. Linux only. |
-| `native` | Bambu Studio as installed on the computer, or a Bambu Studio command that you give. |
+| `flatpak` | `com.bambulab.BambuStudio` from Flathub, through `xvfb-run` if the computer has no display. |
+| `native` | A command for Bambu Studio that you give. |
 
-## Operating systems
+For the `docker` backend, get the image:
 
-The familiars work on Linux, macOS, and Windows:
+```bash
+docker pull ghcr.io/spikeon/bambu-studio-mcp:latest
+```
 
-| OS | Backends | Where part-grimoire looks for the slicer |
-| --- | --- | --- |
-| Linux | `docker`, `flatpak`, `native` | The Docker image, then the Flatpak, then the command on the `PATH`. |
-| macOS | `docker`, `native` | `/Applications` and `~/Applications`. |
-| Windows | `docker`, `native` | The `Program Files` folders and `%LOCALAPPDATA%\Programs`, then the `PATH`. |
+For the `flatpak` backend, install the app from Flathub:
 
-On macOS and Windows, install the slicer from the website of its maker. part-grimoire finds it in the default install folder, and it finds the profiles in that install. A settings file is not necessary:
+```bash
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+```
 
-| Slicer | macOS | Windows |
-| --- | --- | --- |
-| Bambu Studio | `BambuStudio.app` | `Bambu Studio\bambu-studio.exe` |
-| Anycubic Slicer Next | `AnycubicSlicerNext.app` | `AnycubicSlicerNext\AnycubicSlicerNext.exe` |
+```bash
+flatpak install --user flathub com.bambulab.BambuStudio
+```
 
-The `docker` backend also works on macOS and Windows with Docker Desktop. It is for Bambu Studio only.
+A settings file is not necessary. part-grimoire looks for the Docker image, then for the Flatpak app, then for the command of the slicer in the `PATH`.
 
-`install.sh` is for Linux and macOS. On Windows, install part-grimoire with pip, and install the slicer from the website of its maker. On all OSes, the settings file is `.config/part-grimoire/settings.toml` in your home folder.
-
-On Linux, the installer installs the `docker` backend if Docker is on the computer, else the `flatpak` backend. It writes the backend to `~/.config/part-grimoire/settings.toml`:
+To select a backend, write the file `~/.config/part-grimoire/settings.toml`:
 
 ```toml
 [familiar]
@@ -68,7 +65,7 @@ command = "/opt/bambu-studio/bambu-studio"
 profiles = "/opt/bambu-studio/resources/profiles"
 ```
 
-The environment variable `PART_GRIMOIRE_FAMILIAR` overrides the backend. With no settings file, part-grimoire looks for the Docker image, then for the Flatpak app, then for the installed slicer.
+The environment variable `PART_GRIMOIRE_FAMILIAR` overrides the backend of the settings file.
 
 ## Profiles (lore)
 
@@ -186,13 +183,17 @@ Anycubic Slicer Next is the slicer of Anycubic printers and of Makeronline. It h
 
 There is no Docker backend. Anycubic publishes the slicer only as a `.deb` for Ubuntu 24.04. The Flatpak is an unofficial package of that `.deb`.
 
-The installer installs the anycubic familiar only if you use this option:
+To install the Flatpak, first add its remote:
 
 ```bash
-./install.sh --anycubic flatpak
+flatpak remote-add --user --if-not-exists --from anycubic-slicer-next https://develonrails.github.io/anycubic-slicer-next/anycubic-slicer-next.flatpakrepo
 ```
 
-The installer writes the backend to a table of its own in `~/.config/part-grimoire/settings.toml`:
+```bash
+flatpak install --user anycubic-slicer-next com.anycubic.AnycubicSlicer
+```
+
+The anycubic familiar has its own table in `~/.config/part-grimoire/settings.toml`:
 
 ```toml
 [familiar.anycubic]

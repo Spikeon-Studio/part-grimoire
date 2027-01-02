@@ -1,0 +1,110 @@
+/// The figures of the incantation in the guide.
+namespace grimoire
+
+/// The names of the figures that the guide shows.
+priv fn used_figures(words: GuideWords) -> Vec<str> {
+    let out: Vec<str> = []
+    if !words.cover.is_empty() { out.push(words.cover.clone()) }
+    for p in words.pages { for b in p.blocks { if !b.figure.is_empty() && !out.contains(b.figure) { out.push(b.figure.clone()) } } }
+    out
+}
+
+/// Stop if the rubric names a figure that the incantation does not make.
+priv fn check_figures(words: GuideWords, figures: Vec<(str, Figure)>) fails { Error } {
+    for name in used_figures(words) {
+        if figures.any({ f => f.0 == name }) { continue }
+        let made = std.text.join([quoted(f.0) for f in figures], ", ")
+        fail Error { message: "the guide shows the figure ${quoted(name)}, but figures() of the incantation makes ${if made.is_empty() { "no figures" } else { made }}" }
+    }
+}
+
+/// Add the figures that the guide shows to an album.
+priv fn add_figures(mut album: Album, words: GuideWords, figures: Vec<(str, Figure)>) needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    for name in used_figures(words) {
+        for (key, f) in figures {
+            if key != name { continue }
+            let scene = Scene { key: name.clone(), items: [] }
+            for (label, solid, color) in f.objects {
+                if solid.is_empty()? { continue }
+                scene.items.push(Placed { figure: album.figures.len() })
+                album.figures.push(figure_of(label, solid, color)?)
+            }
+            if scene.items.is_empty() { fail Error { message: "the figure ${quoted(name)} has no objects" } }
+            let options = ViewOptions { size: f.size.to_f64(), margin: f.margin, zoom: f.zoom, center: f.center }
+            let view = view_of(scene_points(album.figures, [scene.clone()]), f.camera, options)
+            album.shots.push(Shot { path: figure_picture(name), note: "figure of the guide: $name", scene, view, marks: .Labels { marks: f.marks.clone(), size: f.text_size } })
+            break
+        }
+    }
+}
+
+/// The words of the guide with these tables. For the tests.
+priv fn figure_words(tables: str) -> GuideWords fails { Error } { test_rubric("[guide]\n$tables")?.guide ?? fail Error { message: "no guide" } }
+
+/// A guide with the figure `box` on its cover, and with the figures `top` and `box` in a page. For the tests.
+priv const FIGURE_TABLES: str = "cover = 'box'\n[[guide.pages]]\ntitle = 'a'\n[[guide.pages.blocks]]\nfigure = 'top'\n[[guide.pages.blocks]]\nfigure = 'box'\n[[guide.pages.blocks]]\ntext = 'x'\n"
+
+/// A figure of one red cube. For the tests.
+priv fn cube_figure() -> Figure needs { badbloodcad.Kernel } fails { badbloodcad.Error } { Figure { objects: [("cube", badbloodcad.cube(2.0, 2.0, 2.0)?, "#ff0000")], size: 60 } }
+
+test "a guide uses the figure of the cover, then the figures of its pages, each one time" { assert used_figures(figure_words(FIGURE_TABLES)?) == ["box", "top"] }
+
+test "a guide without figures uses no figures" { assert used_figures(figure_words("")?).is_empty() }
+
+/// The message for the words `FIGURE_TABLES` if the incantation makes figures with these names. For the tests.
+priv fn figures_message(names: Vec<str>) -> str needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let figures: Vec<(str, Figure)> = []
+    for n in names { figures.push((n.clone(), cube_figure()?)) }
+    error_message(try check_figures(figure_words(FIGURE_TABLES)?, figures))
+}
+
+test "a figure that the incantation does not make is an error with the names of the other figures" {
+    provide { badbloodcad.Kernel.Exact } { assert figures_message(["a", "box"])? == "the guide shows the figure 'top', but figures() of the incantation makes 'a', 'box'" }
+}
+
+test "an incantation without figures is an error if the guide shows one" {
+    provide { badbloodcad.Kernel.Exact } { assert figures_message([])? == "the guide shows the figure 'box', but figures() of the incantation makes no figures" }
+}
+
+test "a guide that has all its figures is correct" { provide { badbloodcad.Kernel.Exact } { assert figures_message(["top", "box"])? == "ok" } }
+
+/// The album of the guide `FIGURE_TABLES` with the figure `box` and a different figure `top`. For the tests.
+priv fn figures_album(top: Figure) -> Album needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let album = Album { figures: [], talismans: 0 }
+    add_figures(mut album, figure_words(FIGURE_TABLES)?, [("other", cube_figure()?), ("top", top.clone()), ("box", cube_figure()?)])?
+    album
+}
+
+test "each figure of a guide has a picture with its name" {
+    provide { badbloodcad.Kernel.Exact } {
+        let album = figures_album(cube_figure()?)?
+        assert [s.path.clone() for s in album.shots] == ["images/figures/box.png", "images/figures/top.png"]
+        assert [s.note.clone() for s in album.shots] == ["figure of the guide: box", "figure of the guide: top"]
+    }
+}
+
+test "a figure has the size, the marks, and the height of the text of the incantation" {
+    provide { badbloodcad.Kernel.Exact } {
+        let shot = figures_album(Figure { size: 90, text_size: 7.0, marks: [.Callout { point: ORIGIN, text: "a", at: (0.0, 0.0), anchor: .Start }], ..cube_figure()? })?.shots[1].clone()
+        assert std.num.max(shot.view.width, shot.view.height) == 90
+        assert shot.marks is .Labels { marks, size } && marks.len() == 1 && size == 7.0
+    }
+}
+
+test "an empty solid is not in the picture of a figure" {
+    provide { badbloodcad.Kernel.Exact } {
+        let solid = badbloodcad.cube(1.0, 1.0, 1.0)?
+        let f = cube_figure()?
+        f.objects.push(("nothing", solid.common(solid.translate(x: 5.0)?)?, "#000000"))
+        assert figures_album(f)?.shots[1].scene.items.len() == 1
+    }
+}
+
+test "a figure without objects is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        let message = try { let _ = figures_album(Figure { objects: [] })?
+            "ok" } catch { Error { message } => message
+            badbloodcad.Error { message, .. } => message }
+        assert message == "the figure 'top' has no objects"
+    }
+}

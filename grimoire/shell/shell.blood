@@ -1,0 +1,225 @@
+/// A hollow part: a closed front face, walls along the outline, and a pocket that opens at the back. A back cover closes
+/// the pocket. The back face is at z = 0, and the front face is at z = `height`. The parts print with the front face down.
+namespace grimoire
+
+pub struct ShellOptions {
+    /// The thickness of the part.
+    pub height: f64
+    /// The thickness of the walls along the outline.
+    pub wall: f64 = 3.0
+    /// The thickness of the front face.
+    pub skin: f64 = 2.0
+    /// Shapes that stay solid in the pocket, for example the material behind a screw in the edge.
+    pub keep: Vec<badbloodcad.Shape> = []
+    /// A shape where the pocket does not go, for example a flange along one edge.
+    pub trim: Option<badbloodcad.Shape> = .None
+    /// The radius of the inner corners of the pocket.
+    pub round: f64 = 0.0
+    pub cover: Option<Cover> = .None
+    /// The diameter of the bosses.
+    pub boss_d: f64 = 10.0
+}
+
+pub struct Shell {
+    pub plan: badbloodcad.Shape
+    pub height: f64
+    pub skin: f64
+    /// The flat shape of the pocket.
+    pub pocket: badbloodcad.Shape
+    pub cover: Option<Cover>
+    /// A boss goes from the cover to the front face at each point. See `boss_points`.
+    pub bosses: Vec<(f64, f64)>
+    pub boss_d: f64
+}
+
+pub fn shell(plan: badbloodcad.Shape, how: ShellOptions) -> Shell needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let pocket = plan.offset(-how.wall, join: .Round)?
+    if how.trim is .Some(t) { pocket = pocket.cut(t)? }
+    for k in how.keep { pocket = pocket.cut(k)? }
+    if how.round > 0.0 { pocket = pocket.offset(-how.round, join: .Round)?.offset(how.round, join: .Round)? }
+    Shell { plan, height: how.height, skin: how.skin, pocket, cover: how.cover.clone(), bosses: [], boss_d: how.boss_d }
+}
+
+/// The solid of a flat shape from `z0` to `z1`.
+pub fn slab(shape: badbloodcad.Shape, z0: f64, z1: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    shape.extrude(z1 - z0)?.translate(z: z0)?
+}
+
+/// The height of the inner side of the front face.
+pub fn Shell.floor(s: Shell) -> f64 { s.height - s.skin }
+
+/// The bosses, from the cover to the front face.
+priv fn Shell.boss_solid(s: Shell) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let z0 = if s.cover is .Some(c) { c.recess } else { 0.0 }
+    let list: Vec<badbloodcad.Solid> = []
+    for (x, y) in s.bosses { list.push(badbloodcad.cylinder(h: s.floor() - z0 + 0.5, d: s.boss_d)?.translate(x: x, y: y, z: z0)?) }
+    fused(list)?
+}
+
+/// The part: the plan to the full height, less the pocket and the recess of the cover, plus the bosses.
+pub fn Shell.solid(s: Shell) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let room = slab(s.pocket, -1.0, s.floor())?
+    if !s.bosses.is_empty() { room = room.cut(s.boss_solid()?)? }
+    let body = slab(s.plan, 0.0, s.height)?.cut(room)?
+    let .Some(c) = s.cover else { return body }
+    let recess = s.cover_outline()?.offset(c.gap, join: .Round)?
+    body = body.cut(slab(recess, -1.0, c.recess)?)?
+    let .Some(clip) = c.clip else { return body }
+    body.cut(badbloodcad.compose(clip_room(recess, clip, c.recess - c.thickness, c.recess)?)?)?
+}
+
+/// A plate of 110 × 70 mm with round corners. For the tests.
+priv fn test_plan() -> badbloodcad.Shape needs { badbloodcad.Kernel } fails { badbloodcad.Error } { badbloodcad.square(100.0, 60.0, center: true)?.offset(5.0, join: .Round)? }
+
+/// The shell of the test plan with these options. For the tests.
+priv fn shell_test(how: ShellOptions) -> Shell needs { badbloodcad.Kernel } fails { badbloodcad.Error } { shell(test_plan()?, how)? }
+
+test "a shell agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(shell_test(ShellOptions { height: 20.0 })?.solid()?, 33824.601655736, [-55.0, -35.0, 0.0, 55.0, 35.0, 20.0])?
+    }
+}
+
+test "the area of the pocket of a shell agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(shell_test(ShellOptions { height: 20.0 })?.pocket.area()?, 6652.566370614)
+    }
+}
+
+test "the floor of a shell is 2 mm below the front face if the caller gives no skin" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert shell_test(ShellOptions { height: 20.0 })?.floor() == 18.0
+    }
+}
+
+test "the floor of a shell is at the height less the skin" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert shell_test(ShellOptions { height: 10.0, skin: 4.0 })?.floor() == 6.0
+    }
+}
+
+test "a new shell has no bosses" { provide { badbloodcad.Kernel.Exact } { assert shell_test(ShellOptions { height: 20.0 })?.bosses.is_empty() } }
+
+/// A shell with inner corners with a radius of 6 mm, a solid square, and a flange along the lower edge. For the tests.
+priv fn shell_flange() -> Shell needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let trim = badbloodcad.square(200.0, 10.0, center: true)?.translate(y: -30.0)?
+    shell(test_plan()?, height: 20.0, round: 6.0, keep: [badbloodcad.square(20.0, 20.0)?.translate(x: 20.0, y: 10.0)?], trim: .Some(trim))?
+}
+
+test "a shell with round corners, a solid square, and a flange agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(shell_flange()?.solid()?, 59077.168267506, [-55.0, -35.0, 0.0, 55.0, 35.0, 20.0])?
+    }
+}
+
+test "the pocket of a shell with round corners, a solid square, and a flange agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(shell_flange()?.pocket.area()?, 5249.646003294)
+    }
+}
+
+test "the pocket of a shell of 30 x 20 mm is 24 x 14 mm" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(shell(badbloodcad.square(30.0, 20.0)?, height: 20.0)?.pocket.area()?, 24.0 * 14.0)
+    }
+}
+
+test "the pocket of a shell is the plan less the wall" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(shell_test(ShellOptions { height: 20.0, wall: 5.0 })?.pocket.area()?, 6000.0)
+    }
+}
+
+test "the pocket of a shell does not go into a shape to keep" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = shell_test(ShellOptions { height: 20.0, keep: [badbloodcad.square(20.0, 20.0)?] })?
+        assert is_near(s.pocket.area()?, 6652.566370614 - 400.0)
+    }
+}
+
+test "the pocket of a shell does not go into the trim" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = shell_test(ShellOptions { height: 20.0, trim: .Some(badbloodcad.square(200.0, 100.0, center: true)?.translate(y: -50.0)?) })?
+        assert is_near(s.pocket.area()?, 6652.566370614 / 2.0)
+    }
+}
+
+test "round gives the radius of the inner corners of the pocket" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(shell_test(ShellOptions { height: 20.0, round: 6.0 })?.pocket.area()?, 104.0 * 64.0 - (4.0 - std.f64.PI) * 36.0)
+    }
+}
+
+test "a slab goes from its first height to its second height" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(slab(badbloodcad.square(2.0, 3.0)?, 1.0, 5.0)?, 24.0, [0.0, 0.0, 1.0, 2.0, 3.0, 5.0])?
+    }
+}
+
+/// A shell with a cover and its bosses. For the tests.
+priv fn shell_covered() -> Shell needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let s = shell(test_plan()?, height: 20.0, cover: .Some(Cover {}))?
+    s.bosses = boss_points(s.pocket)?
+    s
+}
+
+test "a shell with a cover and bosses agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(shell_covered()?.solid()?, 36051.185001546, [-55.0, -35.0, 0.0, 55.0, 35.0, 20.0])?
+    }
+}
+
+test "the bosses of a shell with a cover agree with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(shell_covered()?.boss_solid()?, 4869.468613064, [-53.0, -33.0, 3.0, 53.0, 33.0, 18.5])?
+    }
+}
+
+test "a boss of a shell with no cover goes from the back face into the front face" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = shell_test(ShellOptions { height: 20.0, boss_d: 6.0 })?
+        s.bosses = [(10.0, 20.0)]
+        assert is_like(s.boss_solid()?, std.f64.PI * 9.0 * 18.5, [7.0, 17.0, 0.0, 13.0, 23.0, 18.5])?
+    }
+}
+
+/// A shell with a clip cover. For the tests.
+priv fn shell_clipped() -> Shell needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    shell(test_plan()?, height: 20.0, cover: .Some(Cover { clip: .Some(clip_test()) }))?
+}
+
+test "a shell with a clip cover agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(shell_clipped()?.solid()?, 31484.666757654, [-55.0, -35.0, 0.0, 55.0, 35.0, 20.0])?
+    }
+}
+
+test "the recess of a shell is wider than the cover by the gap" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = shell_test(ShellOptions { height: 20.0, cover: .Some(Cover { gap: 0.5 }) })?
+        assert is_near(slab(test_plan()?, 0.0, 1.0)?.cut(s.solid()?)?.bounds()?.x1, 54.5)
+    }
+}
+
+test "the recess of a shell has the depth that the cover gives" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = shell_test(ShellOptions { height: 20.0, cover: .Some(Cover { recess: 5.0 }) })?
+        // a post in the wall, between the pocket and the edge of the recess
+        let post = badbloodcad.cube(1.0, 1.0, 20.0)?.translate(x: 52.5)?
+        assert is_near(post.common(s.solid()?)?.bounds()?.z0, 5.0)
+    }
+}
+
+test "the usual walls of a shell are 3 mm thick" { assert ShellOptions { height: 1.0 }.wall == 3.0 }
+
+test "the usual skin of a shell is 2 mm thick" { assert ShellOptions { height: 1.0 }.skin == 2.0 }
+
+test "the pocket of a shell usually has sharp inner corners" { assert ShellOptions { height: 1.0 }.round == 0.0 }
+
+test "the usual bosses of a shell have a diameter of 10 mm" { assert ShellOptions { height: 1.0 }.boss_d == 10.0 }
+
+test "a shell usually has no shapes to keep" { assert ShellOptions { height: 1.0 }.keep.is_empty() }
+
+test "a shell usually has no trim" { assert ShellOptions { height: 1.0 }.trim is .None }
+
+test "a shell usually has no cover" { assert ShellOptions { height: 1.0 }.cover is .None }

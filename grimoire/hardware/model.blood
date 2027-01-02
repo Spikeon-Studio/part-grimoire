@@ -1,0 +1,188 @@
+/// The solid of a reagent that the rubric defines.
+namespace grimoire
+
+/// Make the solid from `kind` and the dimensions of the rubric.
+priv fn reagent_model(r: Reagent) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let (kind, m) = (kind_of(r)?.name, r.model.clone())
+    let system = read_system(text_or(m, "system", "metric"))?
+    let (d, length) = (number_or(m, "d", 0.0), number_or(m, "length", 0.0))
+    match kind {
+        "screw" => screw(d: d, length: length, head_d: number_or(m, "head_d", 0.0), head_h: number_or(m, "head_h", 0.0))?,
+        "bolt" => bolt(d, length, number_or(m, "s", 0.0), number_or(m, "head_h", 0.0))?,
+        "nut" => nut(d, number_or(m, "s", 0.0), number_or(m, "h", 0.0))?,
+        "insert" => insert(d, length, number_or(m, "bore", 0.0))?,
+        "washer" => washer(d, number_or(m, "od", 0.0), number_or(m, "t", 0.0))?,
+        "magnet" => rod(d, number_or(m, "h", 0.0))?,
+        "rod" => rod(d, length)?,
+        "pad" => pad(d, number_or(m, "t", 0.0))?,
+        "strap_button" => strap_button(
+            d: number_or(m, "d", 14.0), h: number_or(m, "h", 12.0), neck: number_or(m, "neck", 8.0), screw: number_or(m, "screw", 3.0),
+        )?,
+        "jack" => jack(d: number_or(m, "d", 9.5), length: number_or(m, "length", 30.0), thread: number_or(m, "thread", 10.0), nut: number_or(m, "nut", 14.0))?,
+        "extrusion" => rail(length, text_or(m, "series", "2020"))?,
+        "t_nut" => t_nut(read_nut_style(text_or(m, "style", "slide_in"))?, standard_size(m, system, "M5"), text_or(m, "series", "2020"))?,
+        "machine_screw" => machine_screw(standard_size(m, system, ""), machine_options(m, system)?)?,
+        "hex_nut" => machine_nut(system.size(standard_size(m, system, ""))?, .Hex)?,
+        "square_nut" => machine_nut(system.size(standard_size(m, system, ""))?, .Square)?,
+        "flat_washer" => flat_washer(system.size(standard_size(m, system, ""))?)?,
+        _ => heat_set_insert(system.size(standard_size(m, system, ""))?)?,
+    }
+}
+
+/// The volume of a reagent with this model. For the tests.
+priv fn reagent_volume(model: str) -> f64 needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error, toml.Error } {
+    reagent_model(test_reagent(model)?)?.volume()?
+}
+
+test "a screw reagent agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'screw'\nd = 3\nlength = 8")?, 113.954447002) }
+}
+
+test "a bolt reagent agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'bolt'\nd = 3\nlength = 8")?, 98.450440901) }
+}
+
+test "a nut reagent agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'nut'\nd = 3")?, 41.419368292) }
+}
+
+test "an insert reagent agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'insert'\nd = 4\nlength = 5")?, 36.285395149) }
+}
+
+test "a washer reagent agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'washer'\nd = 3")?, 13.016089603) }
+}
+
+test "a magnet reagent agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'magnet'\nd = 6\nh = 2")?, 56.548667765) }
+}
+
+test "a rod reagent agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'rod'\nd = 2\nlength = 30")?, 94.247779608) }
+}
+
+test "a pad reagent agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'pad'\nd = 8\nt = 1")?, 50.265482457) }
+}
+
+test "a strap button reagent agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'strap_button'")?, 1290.232467875) }
+}
+
+test "a jack reagent agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'jack'")?, 4342.010771165) }
+}
+
+test "an extrusion reagent agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(reagent_volume("kind = 'extrusion'\nlength = 50\nseries = '2020'")?, 8938.0)
+    }
+}
+
+test "a T-nut reagent with no size and no style is a slide-in nut M5" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 't_nut'")?, 329.379502324) }
+}
+
+test "a rock-in T-nut reagent M3 agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(reagent_volume("kind = 't_nut'\nsize = 'M3'\nstyle = 'rock_in'")?, 175.229002836)
+    }
+}
+
+test "a hexagon nut reagent can have a number as its size" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'hex_nut'\nsize = 3")?, 45.908843985) }
+}
+
+test "an imperial square nut reagent agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(reagent_volume("kind = 'square_nut'\nsize = '1/4'\nsystem = 'imperial'")?, 437.186489062)
+    }
+}
+
+test "a flat washer reagent can have a size with a small letter" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'flat_washer'\nsize = 'm3'")?, 15.221016407) }
+}
+
+test "a heat-set insert reagent agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'heat_set_insert'\nsize = 'M3'")?, 42.236720799) }
+}
+
+test "a machine screw reagent agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(reagent_volume("kind = 'machine_screw'\nsize = 3\nlength = 10")?, 118.521127840)
+    }
+}
+
+test "a machine screw reagent with a short thread agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(reagent_volume("kind = 'machine_screw'\nsize = 'M4'\nlength = 30\nthread_length = 12")?, 481.568328798)
+    }
+}
+
+test "an imperial machine screw reagent agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = "kind = 'machine_screw'\nsize = '#6'\nlength = '1/2'\nhead = 'countersunk'\nsystem = 'imperial'\nthread_length = 'full'"
+        assert is_near(reagent_volume(text)?, 122.338439193)
+    }
+}
+
+/// The box around a reagent with this model. For the tests.
+priv fn reagent_box(model: str) -> badbloodcad.Bounds needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error, toml.Error } {
+    reagent_model(test_reagent(model)?)?.bounds()?
+}
+
+test "a screw reagent with no head dimensions has the usual head" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = reagent_box("kind = 'screw'\nd = 4\nlength = 6.5")?
+        assert is_near(b.x1, 3.6) && is_near(b.z0, -6.5) && is_near(b.z1, 4.0)
+    }
+}
+
+test "a screw reagent can have its own head" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = reagent_box("kind = 'screw'\nd = 4\nlength = 6.5\nhead_d = 10\nhead_h = 2")?
+        assert is_near(b.x1, 5.0) && is_near(b.z0, -6.5) && is_near(b.z1, 2.0)
+    }
+}
+
+test "a bolt reagent can have its own head" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = reagent_box("kind = 'bolt'\nd = 3\nlength = 8\ns = 6\nhead_h = 1")?
+        assert is_near(b.x1, 3.0) && is_near(b.z0, -8.0) && is_near(b.z1, 1.0)
+    }
+}
+
+test "a nut reagent can have its own width and height" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = reagent_box("kind = 'nut'\nd = 3\ns = 6\nh = 1")?
+        assert is_near(b.x1, 3.0) && is_near(b.z0, -1.0)
+    }
+}
+
+test "an insert reagent can have its own hole" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(reagent_volume("kind = 'insert'\nd = 4\nlength = 5\nbore = 3")?, (4.0 - 2.25) * std.f64.PI * 5.0)
+    }
+}
+
+test "a washer reagent can have its own width and thickness" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = reagent_box("kind = 'washer'\nd = 3\nod = 10\nt = 1")?
+        assert is_near(b.x1, 5.0) && is_near(b.z0, -1.0) && is_near(b.z1, 0.0)
+    }
+}
+
+test "a strap button reagent can have its own dimensions" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = reagent_box("kind = 'strap_button'\nd = 20\nh = 10\nneck = 5\nscrew = 2")?
+        assert is_near(b.x1, 10.0) && is_near(b.z0, 0.0) && is_near(b.z1, 10.0)
+    }
+}
+
+test "a jack reagent can have its own dimensions" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = reagent_box("kind = 'jack'\nd = 5\nlength = 20\nthread = 8\nnut = 6")?
+        assert is_near(b.x1, 4.0) && is_near(b.z0, -12.0) && is_near(b.z1, 8.0)
+    }
+}

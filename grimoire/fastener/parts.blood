@@ -1,0 +1,214 @@
+/// The reagents of a fastener: the screw, the washer, and the nut or the insert.
+namespace grimoire
+
+/// The color of a brass insert.
+pub const BRASS: str = "#c9a54a"
+
+pub fn Fastener.parts(f: Fastener) -> Vec<FastenerPart> needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let (size, out) = (f.screw.size.clone(), outward(f.direction))
+    let screw = FastenerPart {
+        name: f.screw.name(), solid: f.screw.solid()?, at: f.point(f.head_seat()), axis: out, direction: out, color: STEEL.clone(), role: .Screw,
+    }
+    let list = [screw.clone()]
+    if f.has_washer {
+        list.push(FastenerPart { name: washer_name(size), solid: flat_washer(size)?, at: f.point(f.recess - size.washer.2), role: .Washer, ..screw.clone() })
+    }
+    match f.end {
+        .HeatSetInsert { mount, grip, .. } => {
+            let start = if mount == .Front { f.recess + grip } else { f.tip() - size.insert.1 }
+            list.push(FastenerPart {
+                name: insert_name(size, f.screw.thread), solid: heat_set_insert(size)?, at: f.point(start),
+                direction: if mount == .Front { out } else { f.direction }, color: BRASS.clone(), role: .End, ..screw
+            })
+        }
+        .RailNut { style, grip, series } => list.push(FastenerPart {
+            name: t_nut_name(style, size.name, series)?, solid: t_nut(style, size.name, series)?, at: f.point(f.recess + grip), direction: f.direction,
+            role: .End, spin: f.spin, ..screw
+        }),
+        .Nut { shape, entrapped, .. } => list.push(FastenerPart {
+            name: nut_name(size, shape, f.screw.thread), solid: machine_nut(size, shape)?, at: f.point(f.tip() - nut_size(size, shape).1), direction: f.direction,
+            role: .End, spin: f.spin, is_entrapped: entrapped, ..screw
+        }),
+        .Threaded { .. } | .Through { .. } => {}
+    }
+    list
+}
+
+/// The names, and the lowest and the highest point of each part. For the tests.
+priv fn part_heights(f: Fastener) -> Vec<(str, f64, f64)> needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let out: Vec<(str, f64, f64)> = []
+    for p in f.parts()? {
+        let b = p.placed()?.bounds()?
+        out.push((p.name.clone(), rounded(b.z0, 5), rounded(b.z1, 5)))
+    }
+    out
+}
+
+/// An M3 screw that goes down from the height 15. For the tests.
+priv fn down(length: f64, end: End) -> Install { Install { at: (0.0, 0.0, 15.0), direction: (0.0, 0.0, -1.0), length, end: end.clone() } }
+
+test "a threaded screw with a recess has its seat below the face" {
+    provide { badbloodcad.Kernel.Exact } {
+        let f = install("M3", Install { recess: 4.0, ..down(10.0, .Threaded { grip: 3.0 }) })?
+        assert part_heights(f)? == [("M3x10 socket head screw", 1.0, 14.0)]
+    }
+}
+
+test "a washer is between the head of the screw and the seat" {
+    provide { badbloodcad.Kernel.Exact } {
+        let f = install("M3", Install { recess: 2.0, washer: true, ..down(10.0, .Threaded { grip: 3.0 }) })?
+        assert part_heights(f)? == [("M3x10 socket head screw", 3.5, 16.5), ("M3 washer", 13.0, 13.5)]
+    }
+}
+
+test "a front insert starts at the grip" {
+    provide { badbloodcad.Kernel.Exact } {
+        let f = install("M3", down(10.0, .HeatSetInsert { grip: 3.0 }))?
+        assert part_heights(f)? == [("M3x10 socket head screw", 5.0, 18.0), ("M3 heat-set insert", 6.3, 12.0)]
+    }
+}
+
+test "a front insert starts at the grip below the recess" {
+    provide { badbloodcad.Kernel.Exact } {
+        let f = install("M3", Install { recess: 1.0, ..down(10.0, .HeatSetInsert { grip: 3.0 }) })?
+        assert part_heights(f)? == [("M3x10 socket head screw", 4.0, 17.0), ("M3 heat-set insert", 5.3, 11.0)]
+    }
+}
+
+test "a back insert ends at the tip of the screw" {
+    provide { badbloodcad.Kernel.Exact } {
+        let f = install("M3", down(10.0, .HeatSetInsert { mount: .Back, recess: 1.0 }))?
+        assert part_heights(f)? == [("M3x10 socket head screw", 5.0, 18.0), ("M3 heat-set insert", 5.0, 10.7)]
+    }
+}
+
+test "a hex nut ends at the tip of the screw" {
+    provide { badbloodcad.Kernel.Exact } {
+        let f = install("M3", down(10.0, .Nut { recess: 2.0 }))?
+        assert part_heights(f)? == [("M3x10 socket head screw", 5.0, 18.0), ("M3 hex nut", 5.0, 7.4)]
+    }
+}
+
+test "a square nut ends at the tip of the screw" {
+    provide { badbloodcad.Kernel.Exact } {
+        let f = install("M3", down(10.0, .Nut { shape: .Square, recess: 2.0 }))?
+        assert part_heights(f)? == [("M3x10 socket head screw", 5.0, 18.0), ("M3 square nut", 5.0, 6.8)]
+    }
+}
+
+test "a nut has the same fine thread as its screw" {
+    provide { badbloodcad.Kernel.Exact } {
+        let f = install("M3", Install { thread: .Fine, ..down(10.0, .Nut {}) })?
+        assert part_heights(f)? == [("M3x0.35x10 socket head screw", 5.0, 18.0), ("M3x0.35 hex nut", 5.0, 7.4)]
+    }
+}
+
+test "a through screw has only one part" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert part_heights(install("M3", down(10.0, .Through { grip: 5.0 }))?)? == [("M3x10 socket head screw", 5.0, 18.0)]
+    }
+}
+
+test "a countersunk screw has its top at the face" {
+    provide { badbloodcad.Kernel.Exact } {
+        let f = install("M3", Install { head: .Countersunk, ..down(10.0, .Threaded { grip: 2.0 }) })?
+        assert part_heights(f)? == [("M3x10 countersunk screw", 5.0, 15.0)]
+    }
+}
+
+test "a grub screw has its top at the recess" {
+    provide { badbloodcad.Kernel.Exact } {
+        let f = install("M3", Install { head: .Grub, recess: 1.0, ..down(6.0, .Threaded {}) })?
+        assert part_heights(f)? == [("M3x6 grub screw", 8.0, 14.0)]
+    }
+}
+
+/// The parts of an M3x10 screw that goes down, with a washer and a front insert. For the tests.
+priv fn fastener_parts_front() -> Vec<FastenerPart> needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    install("M3", Install { washer: true, ..down(10.0, .HeatSetInsert { grip: 3.0 }) })?.parts()?
+}
+
+test "the parts of a fastener have the roles of a screw, a washer, and an end" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert [p.role for p in fastener_parts_front()?] == [.Screw, .Washer, .End]
+    }
+}
+
+test "a screw goes out on the side of its head in the exploded view" { provide { badbloodcad.Kernel.Exact } { assert fastener_parts_front()?[0].direction == UP } }
+
+test "a front insert goes out on the side of the head in the exploded view" { provide { badbloodcad.Kernel.Exact } { assert fastener_parts_front()?[2].direction == UP } }
+
+test "an insert has the color of brass" { provide { badbloodcad.Kernel.Exact } { assert fastener_parts_front()?[2].color == BRASS } }
+
+/// The parts of an M3x10 screw that goes down into a back insert. For the tests.
+priv fn fastener_parts_back() -> Vec<FastenerPart> needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    install("M3", down(10.0, .HeatSetInsert { mount: .Back }))?.parts()?
+}
+
+test "a back insert goes out on the side of the tip in the exploded view" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert fastener_parts_back()?[1].direction == (0.0, 0.0, -1.0)
+    }
+}
+
+test "the axis of a back insert points to the head of the screw" { provide { badbloodcad.Kernel.Exact } { assert fastener_parts_back()?[1].axis == UP } }
+
+test "a screw has the color of steel" { provide { badbloodcad.Kernel.Exact } { assert fastener_parts_back()?[0].color == STEEL } }
+
+/// The parts of an M3x10 screw that goes down, with an entrapped nut that turns 15 degrees. For the tests.
+priv fn fastener_parts_nut() -> Vec<FastenerPart> needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    install("M3", Install { spin: 15.0, ..down(10.0, .Nut { entrapped: true }) })?.parts()?
+}
+
+test "the nut of a screw with an entrapped nut is entrapped" { provide { badbloodcad.Kernel.Exact } { assert fastener_parts_nut()?[1].is_entrapped } }
+
+test "the screw of an entrapped nut is not entrapped" { provide { badbloodcad.Kernel.Exact } { assert !fastener_parts_nut()?[0].is_entrapped } }
+
+test "the nut of a fastener gets the spin" { provide { badbloodcad.Kernel.Exact } { assert fastener_parts_nut()?[1].spin == 15.0 } }
+
+test "the screw of a fastener does not get the spin" { provide { badbloodcad.Kernel.Exact } { assert fastener_parts_nut()?[0].spin == 0.0 } }
+
+test "a nut goes out on the side of the tip in the exploded view" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert fastener_parts_nut()?[1].direction == (0.0, 0.0, -1.0)
+    }
+}
+
+/// The parts of a horizontal M5x10 button head screw with a rail nut. For the tests.
+priv fn fastener_parts_rail() -> Vec<FastenerPart> needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    install("M5", at: (67.0, 50.0, 10.0), direction: (-1.0, 0.0, 0.0), length: 10.0, end: .RailNut { grip: 7.0 }, head: .Button)?.parts()?
+}
+
+test "a screw with a rail nut has two parts" { provide { badbloodcad.Kernel.Exact } { assert fastener_parts_rail()?.len() == 2 } }
+
+test "the name of a rail nut has the size, the style, and the series" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert fastener_parts_rail()?[1].name == "M5 slide-in T-nut, 2020"
+    }
+}
+
+test "the seat of a rail nut is at the grip from the face" { provide { badbloodcad.Kernel.Exact } { assert fastener_parts_rail()?[1].at == (60.0, 50.0, 10.0) } }
+
+test "a rail nut goes out on the side of the tip in the exploded view" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert fastener_parts_rail()?[1].direction == (-1.0, 0.0, 0.0)
+    }
+}
+
+test "the screw for a rail agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(fastener_parts_rail()?[0].placed()?, 316.170495895, [57.0, 45.25, 5.25, 69.75, 54.75, 14.75])?
+    }
+}
+
+test "the nut in a rail agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(fastener_parts_rail()?[1].placed()?, 329.379502324, [54.9, 45.0, 4.7, 59.8, 55.0, 15.3])?
+    }
+}
+
+test "a rail nut gets the spin of the fastener" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert install("M3", Install { spin: 90.0, ..down(10.0, .RailNut { grip: 6.0 }) })?.parts()?[1].spin == 90.0
+    }
+}

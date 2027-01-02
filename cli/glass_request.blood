@@ -1,0 +1,32 @@
+/// The values in a request of the scrying glass.
+namespace grimoire_cli
+
+priv fn is_true(f: grimoire.Fields, key: str, usual: bool) -> bool { if f.get(key) is .Some(.Bool { value }) { value } else { usual } }
+
+/// The axes and the values of the request `aspect`.
+priv fn aspect_filters(f: grimoire.Fields) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if f.get("aspect") is .Some(.Object { keys, values }) {
+        for i in 0..keys.len() { out.push((keys[i].clone(), values[i].as_str() ?? values[i].encode())) }
+    }
+    out
+}
+
+/// The values of a request with this JSON text. For the tests.
+priv fn glass_fields(text: str) -> grimoire.Fields fails { grimoire.Error } { grimoire.Fields.parse(std.bytes.of_str(text)[..], "f")? }
+
+test "a flag that the request does not have gets the usual value" {
+    assert is_true(grimoire.Fields.new(), "force", true)
+    assert !is_true(grimoire.Fields.new(), "all", false)
+}
+
+test "a flag of the request replaces the usual value" {
+    assert is_true(glass_fields("{\"all\": true}")?, "all", false)
+    assert !is_true(glass_fields("{\"all\": false}")?, "all", true)
+}
+
+test "a flag of the request with a different name has no effect" { assert !is_true(glass_fields("{\"force\": true}")?, "all", false) }
+
+test "the aspect of a request gives a filter for each axis" { assert aspect_filters(glass_fields("{\"aspect\": {\"n\": 2, \"s\": \"x\"}}")?) == [("n", "2"), ("s", "x")] }
+
+test "a request without an aspect gives no filters" { assert aspect_filters(grimoire.Fields.new()).is_empty() }

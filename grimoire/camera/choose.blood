@@ -1,0 +1,123 @@
+/// The camera of one picture, and the text that tells Jev what the picture shows.
+namespace grimoire
+
+/// The best camera of the search. Only a rite can have a camera from below. `text` tells Jev what the picture shows.
+priv fn best_camera(figures: Vec<Body>, scene: Scene, view: ViewSpec, scrying: Scrying, key: str, text: str, search: Search) -> (f64, f64) needs { std.sys.Stdio } fails { Error } {
+    let ranked = fit(figures, scene, view, scrying.style.margin, key.starts_with("rite:"), search)?
+    say(fit_note(key, ranked[0]))
+    if scrying.auto != "jev" || !has_rules(key) { return ranked[0].camera }
+    try { ask_jev(figures, scene, ranked, scrying, text)? } catch {
+        Error { message } => fail Error { message }
+        badbloodcad.Error { message, .. } => fail Error { message }
+    }
+}
+
+/// What a picture of the assembly shows: the title and the text of the rite. The rubric is before the incantation.
+priv fn step_text(bound: Bound, rubric: Rubric, key: str) -> str {
+    if key == "unveiling" { return "All the rites." }
+    for r in bound.rites {
+        if key != "rite:${r.key}" { continue }
+        let words = rubric.rite(r.key) ?? RiteText { key: "", title: "", text: "" }
+        let title = first_text([words.title.clone(), r.title.clone(), r.key.clone()])
+        let text = first_text([words.text.clone(), r.text.clone()])
+        return std.text.trim("$title. $text").clone()
+    }
+    ""
+}
+
+/// The best camera for a block. The search starts at an elevation of -40 degrees, and it examines -40 and 30 degrees. For the tests.
+priv fn low_test_camera(key: str, auto: str, text: str) -> (f64, f64) needs { std.sys.Stdio } fails { Error } {
+    let low = Search { turns: [0.0], elevations: [-40.0, 30.0] }
+    let s = test_rubric("[scrying]\nsupersample = 1")?.scrying
+    s.auto = auto.clone()
+    best_camera(test_figures(), Scene { items: [Placed { figure: 0 }] }, ViewSpec { camera: .Some((0.0, -40.0)) }, s, key, text, low)?
+}
+
+test "the picture of the part can not have a camera from below" {
+    provide { std.sys.Stdio.Capture } { assert low_test_camera("sigil", "fit", "")? == (0.0, 30.0) }
+}
+
+test "the picture of a rite can have a camera from below" {
+    provide { std.sys.Stdio.Capture } { assert low_test_camera("rite:a", "fit", "")? == (0.0, -40.0) }
+}
+
+test "Jev can select the second camera for the picture of a rite" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.CaptureControl.feed_text("${good_answer("{\"picture\":1,\"note\":\"\"}")}\n")
+        assert low_test_camera("rite:a", "jev", "")? == (0.0, 30.0)
+    }
+}
+
+test "the search does not ask Jev for the picture of the part" {
+    provide { std.sys.Stdio.Capture } { assert low_test_camera("sigil", "jev", "")? == (0.0, 30.0) }
+}
+
+test "the search with Jev is an error if there is no answer" {
+    provide { std.sys.Stdio.Capture } { assert error_message(try low_test_camera("rite:a", "jev", "")) == "the answer: expected a JSON value, found Token.End at 1:1 (byte 0)" }
+}
+
+test "Jev gets the text of the step from the search" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.CaptureControl.feed_text("${good_answer("{\"picture\":0,\"note\":\"\"}")}\n")
+        let _ = low_test_camera("rite:a", "jev", "Put it down.")?
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.contains("\"text\":\"Put it down.\"")
+    }
+}
+
+test "the search shows the key of the picture" {
+    provide { std.sys.Stdio.Capture } {
+        let _ = low_test_camera("rite:a", "fit", "")?
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.starts_with("  rite:a: fit camera [0, -40], ")
+    }
+}
+
+test "the search uses the margin of the rubric" {
+    provide { std.sys.Stdio.Capture } {
+        let s = test_rubric("[scrying]\nmargin = 0.5")?.scrying
+        let view = ViewSpec { camera: .Some((0.0, 0.0)) }
+        let _ = best_camera(test_figures(), Scene { items: [Placed { figure: 0 }] }, view, s, "sigil", "", Search { turns: [0.0], elevations: [0.0] })?
+        // the picture is two times as wide and two times as high as the block
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.ends_with("25% of the picture filled\n")
+    }
+}
+
+test "the search measures each item of its scene" {
+    provide { std.sys.Stdio.Capture } {
+        // the small block is behind the large block
+        let items: Vec<Placed> = [Placed { figure: 0 }, Placed { figure: 1, shift: (-17.0, 20.0, 3.0) }]
+        let scrying = test_rubric("")?.scrying
+        let _ = best_camera(test_figures(), Scene { items }, ViewSpec { camera: .Some((0.0, 0.0)) }, scrying, "sigil", "", Search { turns: [0.0], elevations: [0.0] })?
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.contains("every focus item at least 0% visible")
+    }
+}
+
+test "the text of a step has the title and the text of the rubric" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (b, bound, _) = test_album("[rites.one]\ntitle = 'Base'\ntext = 'Put it down.'")?
+        assert step_text(bound, b.rubric, "rite:one") == "Base. Put it down."
+    }
+}
+
+test "the text of the unveiling tells that it shows all the rites" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (b, bound, _) = test_album("[rites.one]\ntitle = 'Base'\ntext = 'Put it down.'")?
+        assert step_text(bound, b.rubric, "unveiling") == "All the rites."
+    }
+}
+
+test "the picture of the part has no text for Jev" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (b, bound, _) = test_album("[rites.one]\ntitle = 'Base'\ntext = 'Put it down.'")?
+        assert step_text(bound, b.rubric, "sigil").is_empty()
+    }
+}
+
+/// The text of the rite `one` with this title and this text in the incantation, and with no text in the rubric. For the tests.
+priv fn incantation_test_text(title: str, text: str) -> str fails { Error } {
+    let rite = Rite { key: "one", title: title.clone(), text: text.clone() }
+    step_text(Bound { rites: [Rite { key: "two", title: "B", text: "" }, rite], items: [] }, test_rubric("")?, "rite:one")
+}
+
+test "the text of a step with no title and no text is its key" { assert incantation_test_text("", "")? == "one." }
+
+test "the text of a step comes from the incantation if the rubric has none" { assert incantation_test_text("A", "Do it.")? == "A. Do it." }

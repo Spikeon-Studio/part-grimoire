@@ -1,0 +1,136 @@
+/// A disc magnet at one place of the model. Its poles are on its two flat ends.
+namespace grimoire
+
+@derive(Copy, Eq)
+pub enum MagnetMount {
+    /// A hole that opens at the face. Its ribs hold the magnet.
+    PressFit
+    /// A closed pocket. The print stops before the layer that covers it, and a person puts in the magnet.
+    Entrapped
+}
+
+/// The distances are in mm from the face.
+pub struct Magnet {
+    pub size: MagnetSize
+    pub at: (f64, f64, f64)
+    /// The direction in which the magnet goes into the part.
+    pub direction: (f64, f64, f64)
+    pub mount: MagnetMount
+    pub recess: f64
+    pub is_flipped: bool
+    pub repels: bool
+    pub gaps: Gaps
+}
+
+pub struct InstallMagnet {
+    /// The point on the face of the part.
+    pub at: (f64, f64, f64)
+    /// The direction in which the magnet goes into the part. The positive pole points in this direction.
+    pub direction: (f64, f64, f64)
+    pub mount: MagnetMount = .PressFit
+    /// The depth of the magnet below the face. An entrapped magnet needs a recess, which is the cover over the pocket.
+    pub recess: f64 = 0.0
+    /// Turn the magnet, so that the negative pole points in the direction.
+    pub flip: bool = false
+    /// The magnet pushes a different magnet away on purpose, so there is no warning.
+    pub repel: bool = false
+    pub system: System = .Metric
+    /// The clearances of the hole.
+    pub gaps: Gaps = Gaps {}
+}
+
+/// Install a disc magnet at a point on the face of a part. The size is "6x3" in mm, or "1/4x1/8" in inches.
+pub fn install_magnet(size: str, how: InstallMagnet) -> Magnet fails { Error } {
+    let (found, direction) = (magnet_size(size, how.system)?, unit(how.direction)?)
+    if how.recess < 0.0 { fail Error { message: "${found.name}: the recess can not be less than 0" } }
+    how.gaps.check(found.name)?
+    if how.mount == .Entrapped {
+        if how.recess == 0.0 { fail Error { message: "${found.name}: an entrapped magnet needs a recess of more than 0: the cover over the pocket" } }
+        check_upright(direction, found.name)?
+    }
+    Magnet { size: found, at: how.at, direction, mount: how.mount, recess: how.recess, is_flipped: how.flip, repels: how.repel, gaps: how.gaps }
+}
+
+/// The distance from the face to the near end of the magnet.
+pub fn Magnet.top(m: Magnet) -> f64 { m.recess + if m.mount == .Entrapped { m.gaps.pocket / 2.0 } else { 0.0 } }
+
+/// The direction from the negative pole to the positive pole.
+pub fn Magnet.polarity(m: Magnet) -> (f64, f64, f64) { if m.is_flipped { outward(m.direction) } else { m.direction } }
+
+pub fn Magnet.center(m: Magnet) -> (f64, f64, f64) { moved(m.at, m.direction, m.top() + m.size.h / 2.0) }
+
+/// A 6x3 magnet that goes down from the height 10. For the tests.
+priv fn magnet_down() -> InstallMagnet { InstallMagnet { at: (0.0, 0.0, 10.0), direction: (0.0, 0.0, -1.0) } }
+
+/// The message of `install_magnet` with these options. For the tests.
+priv fn magnet_error(size: str, how: InstallMagnet) -> str {
+    message_of(match try install_magnet(size, how) { .Ok(_) => .Ok(()), .Err(e) => .Err(e) })
+}
+
+test "a magnet with a recess less than 0 is an error" {
+    assert magnet_error("6x3", InstallMagnet { recess: -1.0, ..magnet_down() }) == "6x3 mm magnet: the recess can not be less than 0"
+}
+
+test "an entrapped magnet with no recess is an error" {
+    let want = "6x3 mm magnet: an entrapped magnet needs a recess of more than 0: the cover over the pocket"
+    assert magnet_error("6x3", InstallMagnet { mount: .Entrapped, ..magnet_down() }) == want
+}
+
+test "a magnet with no direction is an error" {
+    assert magnet_error("6x3", InstallMagnet { direction: ORIGIN, ..magnet_down() }) == "a direction or axis can not be (0, 0, 0)"
+}
+
+test "an entrapped magnet that is not vertical or horizontal is an error" {
+    let e = magnet_error("6x3", InstallMagnet { direction: (1.0, 0.0, 1.0), mount: .Entrapped, recess: 1.0, ..magnet_down() })
+    assert e.starts_with("6x3 mm magnet: an entrapped item must be vertical or horizontal")
+}
+
+test "a press-fit magnet can have a slanted direction" { assert magnet_error("6x3", InstallMagnet { direction: (1.0, 0.0, 1.0), ..magnet_down() }) == "ok" }
+
+test "a magnet of an unknown size is an error" {
+    assert magnet_error("7x3", magnet_down()).starts_with("\"7x3\" is not a magnet size of the metric system.")
+}
+
+/// A magnet, and the same magnet with `flip`. For the tests.
+priv fn magnet_flips() -> Vec<Magnet> fails { Error } {
+    [install_magnet("6x3", magnet_down())?, install_magnet("6x3", InstallMagnet { flip: true, ..magnet_down() })?]
+}
+
+test "the positive pole of a magnet points in the direction" { assert magnet_flips()?[0].polarity() == (0.0, 0.0, -1.0) }
+
+test "the positive pole of a magnet with flip points out of the part" { assert magnet_flips()?[1].polarity() == (0.0, 0.0, 1.0) }
+
+test "the center of a magnet is at half of its height below the face, also with flip" {
+    for m in magnet_flips()? { assert m.center() == (0.0, 0.0, 8.5) }
+}
+
+test "the top of a press-fit magnet with no recess is at the face, also with flip" { for m in magnet_flips()? { assert m.top() == 0.0 } }
+
+test "the top of a press-fit magnet is at its recess" { assert install_magnet("6x3", InstallMagnet { recess: 0.5, ..magnet_down() })?.top() == 0.5 }
+
+test "the center of a magnet is in its direction from its point" {
+    assert install_magnet("6x3", at: (1.0, 2.0, 3.0), direction: (0.0, 5.0, 0.0), recess: 0.5)?.center() == (1.0, 4.0, 3.0)
+}
+
+test "install_magnet gives the direction the length 1" {
+    assert install_magnet("6x3", at: ORIGIN, direction: (0.0, 3.0, 4.0))?.direction == (0.0, 0.6, 0.8)
+}
+
+test "install_magnet makes a press-fit magnet if the caller gives no mount" { assert install_magnet("6x3", magnet_down())?.mount == .PressFit }
+
+test "install_magnet gives no recess if the caller gives none" { assert install_magnet("6x3", magnet_down())?.recess == 0.0 }
+
+test "install_magnet does not turn the magnet if the caller does not ask for it" { assert !install_magnet("6x3", magnet_down())?.is_flipped }
+
+test "install_magnet keeps the warnings if the caller does not ask for repel" { assert !install_magnet("6x3", magnet_down())?.repels }
+
+test "install_magnet keeps repel" { assert install_magnet("6x3", InstallMagnet { repel: true, ..magnet_down() })?.repels }
+
+test "install_magnet reads an imperial size in inches" { assert install_magnet("1/4x1/8", InstallMagnet { system: .Imperial, ..magnet_down() })?.size.d == 6.35 }
+
+/// An entrapped 6x3 magnet along y with a cover of 1 mm. For the tests.
+priv fn magnet_entrapped() -> Magnet fails { Error } {
+    install_magnet("6x3", at: (0.0, -10.0, 8.0), direction: (0.0, 1.0, 0.0), mount: .Entrapped, recess: 1.0)?
+}
+
+test "the top of an entrapped magnet is 0.2 mm below its cover" { assert magnet_entrapped()?.top() == 1.2 }

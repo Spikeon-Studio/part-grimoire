@@ -1,0 +1,43 @@
+/// The assembly guide as one HTML file.
+namespace grimoire
+
+/// The text of the HTML file.
+pub fn guide_html(g: GuideFacts) -> str fails { badbloodcad.Error } {
+    let paper = if g.words.paper == "a4" { "A4" } else { "letter" }
+    let out = "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>${escaped_html(g.build.rubric.chapter.title)}: assembly guide</title><style>"
+    out.push("@page { size: $paper; margin: 14mm 15mm 15mm; }\n@page wide { size: $paper landscape; margin: 12mm 14mm; }\n$GUIDE_STYLE</style></head><body>")
+    out.push("${guide_cover(g)}${guide_all_parts(g)?}${guide_before(g)}${guide_pages(g, true)}${guide_pauses(g)?}${guide_steps(g)?}${guide_pages(g, false)}")
+    out.push("</body></html>\n")
+    out
+}
+
+test "the guide is a full HTML file with its style" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = guide_html(guide_of("")?)?
+        assert text.starts_with("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>The &lt;box&gt;: assembly guide</title><style>@page { size: letter;")
+        assert text.contains(".badge.printed {") && text.ends_with("</section></body></html>\n")
+    }
+}
+
+test "the guide can have the paper size A4" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = guide_html(guide_of("[guide]\npaper = \"a4\"")?)?
+        assert text.contains("@page { size: A4; margin") && text.contains("@page wide { size: A4 landscape;")
+    }
+}
+
+test "the guide does not use a file of a different computer" { provide { badbloodcad.Kernel.Exact } { assert !guide_html(guide_of("")?)?.contains("http") } }
+
+test "the sections of the guide have a fixed sequence" {
+    provide { badbloodcad.Kernel.Exact } {
+        let g = guide_of("[guide]\ntools = [\"a\"]\n[[guide.pages]]\ntitle = \"First\"\nplace = \"start\"\nblocks = [{ text = \"b\" }]\n[[guide.pages]]\ntitle = \"Last\"\nblocks = [{ text = \"b\" }]")?
+        g.bound.pauses = [Pause { talisman: "shell", z: 4.6, top: 4.6, items: ["pin"], parts: [] }]
+        let text = guide_html(g)?
+        let places = [std.text.find(text, s)? for s in ["class=\"cover\"", "All the parts", "Before you start", "<h2>First", "During the print", "<span>1</span>Close", "<h2>Last"]]
+        assert places == {
+            let sorted = places.clone()
+            sorted.sort()
+            sorted
+        }
+    }
+}

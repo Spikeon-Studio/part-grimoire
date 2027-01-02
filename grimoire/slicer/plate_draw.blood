@@ -1,0 +1,90 @@
+/// Draw the pictures of a plate.
+namespace grimoire
+
+priv const PLATE_SIZE: u64 = 512
+priv const SMALL_PLATE: u64 = 128
+priv const PLATE_CAMERA: (f64, f64) = (25.0, 30.0)
+priv const PLATE_TOP: (f64, f64) = (0.0, 90.0)
+
+/// The five pictures of a plate: the path and the bytes of each file.
+priv fn plate_pictures(meshes: Vec<badbloodcad.Mesh>, color: str, number: str) -> Vec<(str, Vec<u8>)> fails { Error, badbloodcad.Error } {
+    let figures = [Body { name: "", mesh: m.clone(), color: color.clone() } for m in meshes]
+    let scene = Scene { items: [Placed { figure: i } for i in 0..figures.len()] }
+    let points = scene_points(figures, [scene.clone()])
+    let options = ViewOptions { size: PLATE_SIZE.to_f64(), square: true, margin: 0.08 }
+    let (front, above) = (view_of(points, PLATE_CAMERA, options), view_of(points, PLATE_TOP, options))
+    let style = Style { lines: false }
+    let plate = draw(figures, scene, front, style)?
+    let flat = draw(figures, scene, front, Style { edge_color: color.clone(), ..style.clone() })?
+    let top = draw(figures, scene, above, style)?
+    let pick = pick_picture(figures, scene, front)?
+    let out: Vec<(str, Vec<u8>)> = [(small_path(number), png_bytes(resize(plate, SMALL_PLATE, SMALL_PLATE)?)?)]
+    let pictures: Vec<Picture> = [plate, flat, top, pick]
+    for i in 0..4u64 { out.push((picture_path(PLATE_PICTURES[i].1, number), png_bytes(pictures[i])?)) }
+    out
+}
+
+/// Each object has one flat color, the number of the object: the window of the slicer finds the object at a point with it.
+priv fn pick_picture(figures: Vec<Body>, scene: Scene, view: View) -> Picture fails { Error } {
+    let all = triangles(figures, scene)?
+    let items = items_of(raster(all, view, 1), all)
+    let p = empty_picture(view.width, view.height)
+    for i in 0..items.len() {
+        if items[i] == NOTHING { continue }
+        let n = items[i] + 1
+        put_pixel(mut p, i, ((n & 255).to_u8(), ((n >> 8) & 255).to_u8(), 0))
+    }
+    p
+}
+
+/// The pictures of the plate 7 with a block of 10 mm. For the tests.
+priv fn plate_drawn(color: str) -> Vec<(str, Vec<u8>)> fails { Error, badbloodcad.Error } { plate_pictures([test_block(10.0, 0.0)], color, "7")? }
+
+test "the small picture of a plate has a width of 128 pixels" {
+    let p = plate_drawn("#ff0000")?
+    assert p[0].1[16..20] == [0, 0, 0, 128]
+}
+
+test "the large pictures of a plate have a width of 512 pixels" {
+    let p = plate_drawn("#ff0000")?
+    assert p[1].1[16..20] == [0, 0, 2, 0] && p[4].1[16..20] == [0, 0, 2, 0]
+}
+
+test "a plate with two objects has five pictures" {
+    let p = plate_pictures([test_block(10.0, 0.0), test_block(10.0, 30.0)], "#ff0000", "1")?
+    assert p.len() == 5
+}
+
+test "the names of the plate pictures have the number of the plate" {
+    let p = plate_drawn("#ff0000")?
+    assert [x.0.clone() for x in p] == ["Metadata/plate_7_small.png", "Metadata/plate_7.png", "Metadata/plate_no_light_7.png", "Metadata/top_7.png", "Metadata/pick_7.png"]
+}
+
+test "the top picture of a red plate is red and not blue" {
+    let top = read_picture(plate_drawn("#ff0000")?[3].1[..], "top")?
+    assert count_colors(top, [100, 0, 0], [255, 60, 60]) > 1000 && count_colors(top, [0, 0, 100], [60, 60, 255]) == 0
+}
+
+/// The pick picture of two blocks. For the tests.
+priv fn plate_pick() -> Picture fails { Error } {
+    let figures = [Body { name: "", mesh: test_block(10.0, x), color: "#ff0000" } for x in [0.0f64, 30.0]]
+    let scene = Scene { items: [Placed { figure: 0 }, Placed { figure: 1 }] }
+    pick_picture(figures, scene, view_of(scene_points(figures, [scene.clone()]), PLATE_CAMERA, size: 64.0, square: true))?
+}
+
+test "each object in the pick picture has the color of its number" {
+    let pick = plate_pick()?
+    let (one, two) = (count_colors(pick, [1, 0, 0], [1, 0, 0]), count_colors(pick, [2, 0, 0], [2, 0, 0]))
+    assert one > 50 && two > 50
+}
+
+test "the pick picture has no color that is not the number of an object" {
+    let pick = plate_pick()?
+    let (one, two) = (count_colors(pick, [1, 0, 0], [1, 0, 0]), count_colors(pick, [2, 0, 0], [2, 0, 0]))
+    assert one + two == count_colors(pick, [0, 0, 0], [255, 255, 255])
+}
+
+test "the pick picture has the width and the height of its view" {
+    let pick = plate_pick()?
+    assert pick.width == 64 && pick.height == 64
+}

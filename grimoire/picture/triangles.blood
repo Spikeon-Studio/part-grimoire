@@ -1,0 +1,103 @@
+/// The triangles of a scene.
+namespace grimoire
+
+@derive(Copy)
+priv struct Triangle {
+    priv a: (f64, f64, f64)
+    priv b: (f64, f64, f64)
+    priv c: (f64, f64, f64)
+    priv normal: (f64, f64, f64)
+    /// The position of the item in the scene.
+    priv item: u32
+}
+
+priv fn triangles(figures: Vec<Body>, scene: Scene) -> Vec<Triangle> fails { Error } {
+    let out: Vec<Triangle> = []
+    for k in 0..scene.items.len() {
+        let item = scene.items[k]
+        let p = figures[item.figure].mesh.points[..]
+        let t = figures[item.figure].mesh.triangles[..]
+        for i in 0..t.len() / 3 {
+            let corners = [(p[3 * t[3 * i + j]], p[3 * t[3 * i + j] + 1], p[3 * t[3 * i + j] + 2]) for j in 0..3]
+            if item.turn is .Some(m) {
+                // the outer side of a mirror image stays the outer side
+                let (second, third) = if is_mirror(m) { (corners[2], corners[1]) } else { (corners[1], corners[2]) }
+                corners = [matrix_point(m, corners[0]), matrix_point(m, second), matrix_point(m, third)]
+            }
+            let n = cross(moved(corners[1], corners[0], -1.0), moved(corners[2], corners[0], -1.0))
+            let size = length(n)
+            if size <= 1e-12 { continue }
+            out.push(Triangle {
+                a: moved(corners[0], item.shift, 1.0)
+                b: moved(corners[1], item.shift, 1.0)
+                c: moved(corners[2], item.shift, 1.0)
+                normal: (n.0 / size, n.1 / size, n.2 / size)
+                item: k.to_u32()
+            })
+        }
+    }
+    if out.is_empty() { fail Error { message: "the picture has no items" } }
+    out
+}
+
+test "each block of a scene has 12 triangles" {
+    let all = triangles(test_figures(), test_scene())?
+    assert all.len() == 24
+}
+
+test "the first triangle of a block has the direction of the bottom" {
+    let all = triangles(test_figures(), test_scene())?
+    assert all[0].normal == (0.0, 0.0, -1.0)
+}
+
+/// The first triangle of a block of 10 mm with this turn. For the tests.
+priv fn triangles_turned(m: [f64; 12]) -> Triangle fails { Error } { triangles(test_figures(), Scene { items: [Placed { figure: 0, turn: .Some(m) }] })?[0] }
+
+test "the direction of a triangle turns with its item" {
+    // 180 degrees around x: the bottom of the block goes to the top
+    assert triangles_turned([1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0])?.normal == (0.0, 0.0, 1.0)
+}
+
+test "the corners of a triangle turn with their item" { assert triangles_turned(TEN_X)?.a == (10.0, 0.0, 0.0) }
+
+test "the bottom of a mirror image keeps its direction" {
+    assert triangles_turned([-1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0])?.normal == (0.0, 0.0, -1.0)
+}
+
+test "a triangle has the number of its item in the scene" {
+    let all = triangles(test_figures(), test_scene())?
+    assert all[23].item == 1
+}
+
+test "a scene with no items has no picture" {
+    let .Err(e) = try triangles(test_figures(), Scene { items: [] }) else { assert false }
+    assert e.message == "the picture has no items"
+}
+
+test "the first corner of a small block moves with the shift of its item" {
+    // the first corner of the block is (20, 0, 0)
+    let all = triangles(test_figures(), raster_two_blocks())?
+    assert all[12].a == (0.0, -10.0, 0.0)
+}
+
+/// The test scene with the shift (1, 2, 3) for each item. For the tests.
+priv fn triangles_shifted_scene() -> Scene {
+    let scene = test_scene()
+    for k in 0..scene.items.len() { scene.items[k].shift = (1.0, 2.0, 3.0) }
+    scene
+}
+
+test "all the corners of a triangle move with the shift of its item" {
+    let still = triangles(test_figures(), test_scene())?
+    let moved_all = triangles(test_figures(), triangles_shifted_scene())?
+    for i in 0..still.len() {
+        let (s, m) = (still[i], moved_all[i])
+        for (p, q) in [(s.a, m.a), (s.b, m.b), (s.c, m.c)] { assert is_close(moved(p, (1.0, 2.0, 3.0), 1.0), q) }
+    }
+}
+
+test "the direction of a triangle does not change with the shift of its item" {
+    let still = triangles(test_figures(), test_scene())?
+    let moved_all = triangles(test_figures(), triangles_shifted_scene())?
+    for i in 0..still.len() { assert still[i].normal == moved_all[i].normal }
+}

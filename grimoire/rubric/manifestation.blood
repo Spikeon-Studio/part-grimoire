@@ -1,0 +1,163 @@
+/// The table `[manifestation]`: the print files, and the slicer that makes them.
+namespace grimoire
+
+pub struct Manifestation {
+    /// The key of the slicer.
+    pub familiar: str
+    /// The names of the profiles.
+    pub printer: str
+    pub process: str
+    pub filament: str
+    /// The color of the filament in the print project.
+    pub tincture: str
+    pub bed_type: str
+    pub arrange: bool
+    pub orient: bool
+    /// True: also make the sliced file.
+    pub slice: bool
+    /// The time limit for one run of the slicer in seconds.
+    pub timeout: u64
+    /// The settings that replace the values of the process profile.
+    pub settings: Fields
+    /// The position of each talisman, one list for each plate. An empty list: the slicer arranges the talismans.
+    pub plates: Vec<PlateSpots>
+    /// The smallest gap in mm between two talismans on a plate of `plates`.
+    pub gap: f64
+}
+
+/// Read the entries of the table. They agree with `manifestation_keys`.
+priv fn read_manifestation(entries: Vec<toml.Entry>) -> Manifestation {
+    let settings: Vec<toml.Entry> = if find_value(entries, "settings") is .Some(.Table(t)) { t.clone() } else { [] }
+    Manifestation {
+        familiar: text_or(entries, "familiar", "bambu"),
+        printer: text_or(entries, "printer", "Bambu Lab P1S 0.4 nozzle"),
+        process: text_or(entries, "process", "0.20mm Standard @BBL X1C"),
+        filament: text_or(entries, "filament", "Bambu PLA Basic @BBL X1C"),
+        tincture: text_or(entries, "tincture", DEFAULT_TINCTURE),
+        bed_type: text_or(entries, "bed_type", ""),
+        arrange: flag_or(entries, "arrange", true), orient: flag_or(entries, "orient", true), slice: flag_or(entries, "slice", true),
+        timeout: number_or(entries, "timeout", 900.0).to_u64(),
+        settings: setting_fields(settings), plates: read_plates(entries), gap: number_or(entries, "gap", 1.0),
+    }
+}
+
+/// The values of `[manifestation]` with these keys.
+priv fn manifestation_of(text: str) -> Manifestation fails { toml.Error } { read_manifestation(entries_of(text)?) }
+
+test "[manifestation] has no positions if it does not have the key `plates`" { assert manifestation_of("")?.plates.is_empty() }
+
+test "the usual gap of [manifestation] is 1 mm" { assert manifestation_of("")?.gap == 1.0 }
+
+test "[manifestation] has the positions of the key `plates`" { assert manifestation_of("plates = [{ a = [1, 2] }, { b = [3, 4] }]")?.plates.len() == 2 }
+
+test "[manifestation] has the gap of the key `gap`" { assert manifestation_of("gap = 2.5")?.gap == 2.5 }
+
+test "the usual slicer of [manifestation] is Bambu Studio" {
+    let m = manifestation_of("")?
+    assert m.familiar == "bambu"
+}
+
+test "the usual printer of [manifestation] is the P1S with a nozzle of 0.4 mm" {
+    let m = manifestation_of("")?
+    assert m.printer == "Bambu Lab P1S 0.4 nozzle"
+}
+
+test "the usual process of [manifestation] has layers of 0.20 mm" {
+    let m = manifestation_of("")?
+    assert m.process == "0.20mm Standard @BBL X1C"
+}
+
+test "the usual filament of [manifestation] is Bambu PLA Basic" {
+    let m = manifestation_of("")?
+    assert m.filament == "Bambu PLA Basic @BBL X1C"
+}
+
+test "the usual color of the filament in [manifestation] is the usual color of a talisman" {
+    let m = manifestation_of("")?
+    assert m.tincture == DEFAULT_TINCTURE
+}
+
+test "[manifestation] has no usual bed type" {
+    let m = manifestation_of("")?
+    assert m.bed_type.is_empty()
+}
+
+test "the slicer arranges the parts if [manifestation] does not have the key `arrange`" {
+    let m = manifestation_of("")?
+    assert m.arrange
+}
+
+test "the slicer turns the parts if [manifestation] does not have the key `orient`" {
+    let m = manifestation_of("")?
+    assert m.orient
+}
+
+test "the slicer makes the sliced file if [manifestation] does not have the key `slice`" {
+    let m = manifestation_of("")?
+    assert m.slice
+}
+
+test "the usual time limit of [manifestation] is 900 s" {
+    let m = manifestation_of("")?
+    assert m.timeout == 900
+}
+
+test "[manifestation] has no usual settings" {
+    let m = manifestation_of("")?
+    assert m.settings.text() == "{}"
+}
+
+test "the key `familiar` of [manifestation] selects the slicer" {
+    let m = manifestation_of("familiar = 'anycubic'")?
+    assert m.familiar == "anycubic"
+}
+
+test "the key `printer` of [manifestation] selects the printer" {
+    let m = manifestation_of("printer = 'P'")?
+    assert m.printer == "P"
+}
+
+test "the key `process` of [manifestation] selects the process" {
+    let m = manifestation_of("process = 'Q'")?
+    assert m.process == "Q"
+}
+
+test "the key `filament` of [manifestation] selects the filament" {
+    let m = manifestation_of("filament = 'F'")?
+    assert m.filament == "F"
+}
+
+test "the key `tincture` of [manifestation] selects the color of the filament" {
+    let m = manifestation_of("tincture = '#010203'")?
+    assert m.tincture == "#010203"
+}
+
+test "the key `bed_type` of [manifestation] selects the bed type" {
+    let m = manifestation_of("bed_type = 'B'")?
+    assert m.bed_type == "B"
+}
+
+test "the slicer does not arrange the parts if [manifestation] has `arrange = false`" {
+    let m = manifestation_of("arrange = false")?
+    assert !m.arrange
+}
+
+test "the slicer does not turn the parts if [manifestation] has `orient = false`" {
+    let m = manifestation_of("orient = false")?
+    assert !m.orient
+}
+
+test "the slicer does not make the sliced file if [manifestation] has `slice = false`" {
+    let m = manifestation_of("slice = false")?
+    assert !m.slice
+}
+
+test "the key `timeout` of [manifestation] sets the time limit in seconds" {
+    let m = manifestation_of("timeout = 5")?
+    assert m.timeout == 5
+}
+
+test "the table `settings` of [manifestation] gives the settings of the slicer" {
+    let m = manifestation_of("[settings]\nsparse_infill_density = '15%'")?
+    assert m.settings.text() == "{\"sparse_infill_density\":\"15%\"}"
+}

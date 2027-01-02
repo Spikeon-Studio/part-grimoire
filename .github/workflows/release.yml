@@ -27,7 +27,8 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The job waits for the Test workflow. That workflow is slow if it must compile the native libraries.
+    timeout-minutes: 300
     steps:
       # The deploy key can bypass the ruleset of main. A push with the
       # deploy key also starts other workflows, for example Publish on a tag.
@@ -125,6 +126,7 @@ jobs:
           echo "Test run: $run"
           gh run watch "$run" --exit-status --interval 15 > /dev/null
 
+      # The tag starts the Publish workflow, which makes the archive and the GitHub release.
       - name: Tag and push
         if: steps.decide.outputs.version != ''
         env:
@@ -134,10 +136,3 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "v$VERSION" -m "Release $VERSION"
           git push --atomic origin HEAD:main "v$VERSION"
-
-      - name: Make the GitHub release
-        if: steps.decide.outputs.version != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.decide.outputs.version }}
-        run: gh release create "v$VERSION" --title "$VERSION" --generate-notes --verify-tag

@@ -1,0 +1,325 @@
+/// The bound form: each item of the ritual has its solid, its position, and its color.
+namespace grimoire
+
+pub struct BoundItem {
+    pub name: str
+    pub is_printed: bool
+    pub solid: badbloodcad.Solid
+    pub color: str
+    pub rite: str
+    pub is_phantom: bool
+    /// The line of the exploded view, and the factor of the distance.
+    pub direction: (f64, f64, f64) = UP
+    pub explode: f64 = 1.0
+    /// The seat of a reagent. A talisman has none.
+    pub seat: Option<(f64, f64, f64)> = .None
+    pub is_entrapped: bool = false
+    pub absent: Vec<str> = []
+    pub place: Unveiled = .Automatic
+    pub line: DashLine = .Always
+}
+
+pub struct Bound {
+    pub rites: Vec<Rite>
+    pub items: Vec<BoundItem>
+    /// The items that go into closed pockets during the print, and the pauses for them.
+    pub trapped: Vec<Trapped> = []
+    pub pauses: Vec<Pause> = []
+    pub wirings: Vec<Wiring> = []
+    /// The names of the parts of the installed fasteners and magnets.
+    pub installed: Vec<str> = []
+}
+
+/// Find the solid and the color of each item, and put each reagent on its seat.
+pub fn Ritual.bind(r: Ritual, rubric: Rubric) -> Bound needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let out = Bound { rites: all_rites(r, rubric.rites), items: [], wirings: r.wirings.clone(), installed: r.installed.clone() }
+    let known = [x.key.clone() for x in out.rites]
+    let models: Vec<(str, badbloodcad.Solid)> = []
+    for item in r.items {
+        if !item.rite.is_empty() && !r.has_rite(item.rite) {
+            fail Error { message: "${item.name}: rite \"${item.rite}\" is not defined; call rite(\"${item.rite}\") first" }
+        }
+        if r.rites.any({ x => x.is_free && x.key == item.rite }) {
+            fail Error { message: "${item.name}: the rite \"${item.rite}\" is free, so it can not have items of its own" }
+        }
+        check_rites(item.name, "absent", item.absent, known)?
+        let solid = match item.solid {
+            .Some(s) => s,
+            .None => model_of(item.name, rubric, mut models)?,
+        }
+        out.items.push(BoundItem {
+            name: item.name.clone(), is_printed: item.is_printed, rite: item.rite.clone(), is_phantom: item.is_phantom,
+            solid: if item.is_printed { solid } else { seated(solid, item.spin, item.axis, item.seat)? }, color: color_of(item, rubric)?,
+            direction: item.direction, explode: item.explode, seat: if item.is_printed { .None } else { .Some(item.seat) }, is_entrapped: item.is_entrapped,
+            absent: item.absent.clone(), place: item.place, line: item.line,
+        })
+    }
+    let earlier = known.clone()
+    earlier.push(START.clone())
+    for x in out.rites {
+        check_rites("rite ${x.key}", "shows", x.shows ?? [], earlier)?
+        check_rites("rite ${x.key}", "carries", [c.0.clone() for c in x.carries], earlier)?
+    }
+    for w in out.wirings {
+        check_rites("wiring()", "rite", [w.rite.clone()], known)?
+        w.check(r.items)?
+    }
+    out
+}
+
+/// Stop if a key is not the key of a rite.
+priv fn check_rites(who: str, what: str, keys: Vec<str>, known: Vec<str>) fails { Error } {
+    for k in keys { if !known.contains(k) { fail Error { message: "$who: $what has the rite \"$k\", but the ritual has no such rite${hint(k, known)}" } } }
+}
+
+priv const PIN: str = "[tinctures]\ndefault = '#111111'\n[reagents.pin]\nkind = 'screw'\nd = 1\nlength = 4\n[reagents.nut]\nprice = 1\ntincture = '#222222'\n"
+
+/// A talisman, a pin along +x in the rite `two`, and a pin without a rite. For the tests.
+priv fn bind_pins() -> Bound needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let r = Ritual.new()
+    r.rite("two")?
+    r.talisman("base", badbloodcad.cube(10.0, 10.0, 2.0)?)?
+    r.reagent("pin", at: (5.0, 5.0, 4.0), axis: (1.0, 0.0, 0.0), rite: "two")?
+    r.reagent("pin", at: (0.0, 0.0, 9.0))?
+    r.bind(test_rubric(PIN)?)?
+}
+
+test "a bound ritual keeps its rites" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = bind_pins()?
+        assert b.rites.len() == 1 && b.rites[0].key == "two"
+    }
+}
+
+test "a bound ritual has each item of the ritual" {
+    provide { badbloodcad.Kernel.Exact } { assert bind_pins()?.items.len() == 3 }
+}
+
+test "a bound reagent goes along its axis from its seat" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = bind_pins()?
+        let p = b.items[1].solid.bounds()?
+        assert std.f64.abs(p.x0 - 1.0) < 1e-6 && std.f64.abs(p.x1 - 6.0) < 1e-6
+    }
+}
+
+test "the middle of a bound reagent is on the axis through its seat" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = bind_pins()?
+        let p = b.items[1].solid.bounds()?
+        assert std.f64.abs(p.y0 + p.y1 - 10.0) < 1e-6 && std.f64.abs(p.z0 + p.z1 - 8.0) < 1e-6
+    }
+}
+
+test "a bound reagent without an axis goes down from its seat" {
+    provide { badbloodcad.Kernel.Exact } { assert std.f64.abs(bind_pins()?.items[2].solid.bounds()?.z0 - 5.0) < 1e-6 }
+}
+
+test "a bound talisman has no seat" {
+    provide { badbloodcad.Kernel.Exact } { assert bind_pins()?.items[0].seat is .None }
+}
+
+test "a bound reagent keeps its seat" {
+    provide { badbloodcad.Kernel.Exact } { assert bind_pins()?.items[1].seat == .Some((5.0, 5.0, 4.0)) }
+}
+
+test "a bound reagent keeps its direction" {
+    provide { badbloodcad.Kernel.Exact } { assert bind_pins()?.items[1].direction == (1.0, 0.0, 0.0) }
+}
+
+test "a bound reagent has the factor 1 if the incantation gives none" {
+    provide { badbloodcad.Kernel.Exact } { assert bind_pins()?.items[1].explode == 1.0 }
+}
+
+test "a bound item is not entrapped and not a phantom if the incantation does not say it" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = bind_pins()?
+        assert !b.items[1].is_entrapped && !b.items[1].is_phantom
+    }
+}
+
+test "a bound talisman is a printed item, and a bound reagent is not" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = bind_pins()?
+        assert b.items[0].is_printed && !b.items[1].is_printed
+    }
+}
+
+test "a bound talisman has the default color of the rubric" {
+    provide { badbloodcad.Kernel.Exact } { assert bind_pins()?.items[0].color == "#111111" }
+}
+
+test "a bound screw has the color of steel" {
+    provide { badbloodcad.Kernel.Exact } { assert bind_pins()?.items[1].color == STEEL }
+}
+
+test "a bound item without a rite has an empty rite" {
+    provide { badbloodcad.Kernel.Exact } { assert bind_pins()?.items[0].rite == "" }
+}
+
+test "a bound item keeps its rite" {
+    provide { badbloodcad.Kernel.Exact } { assert bind_pins()?.items[1].rite == "two" }
+}
+
+/// A bar of 4 mm along x that turns 90 degrees around z. For the tests.
+priv fn bind_bar() -> BoundItem needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let r = Ritual.new()
+    r.reagent("bar", at: (0.0, 0.0, 0.0), solid: .Some(badbloodcad.cube(4.0, 1.0, 1.0, center: true)?), spin: 90.0, explode: 2.0, phantom: true)?
+    r.items[0].is_entrapped = true
+    r.bind(test_rubric("")?)?.items[0].clone()
+}
+
+test "the spin turns a bound reagent around its axis" {
+    provide { badbloodcad.Kernel.Exact } { assert std.f64.abs(bind_bar()?.solid.bounds()?.y1 - 2.0) < 1e-6 }
+}
+
+test "a bound phantom stays a phantom" {
+    provide { badbloodcad.Kernel.Exact } { assert bind_bar()?.is_phantom }
+}
+
+test "a bound entrapped item stays entrapped" {
+    provide { badbloodcad.Kernel.Exact } { assert bind_bar()?.is_entrapped }
+}
+
+test "a bound item keeps its factor of the distance" {
+    provide { badbloodcad.Kernel.Exact } { assert bind_bar()?.explode == 2.0 }
+}
+
+/// The message of the error of `bind`. For the tests.
+priv fn bind_error(r: Ritual, tables: str) -> str needs { badbloodcad.Kernel } {
+    try {
+        r.bind(test_rubric(tables)?)?
+        "no error"
+    } catch {
+        Error { message } => message
+        badbloodcad.Error { .. } => "an error of badbloodcad"
+    }
+}
+
+/// A ritual with the rites `rites` and a pin in the rite `b`. For the tests.
+priv fn bind_pin_in_b(rites: Vec<Rite>) -> Ritual fails { Error } {
+    let r = Ritual.new()
+    r.rites = rites.clone()
+    r.reagent("pin", at: (0.0, 0.0, 0.0), rite: "b")?
+    r
+}
+
+/// The message of the error of `bind` for a pin in a correct rite. For the tests.
+priv fn bind_pin_error(tables: str) -> str needs { badbloodcad.Kernel } fails { Error } {
+    bind_error(bind_pin_in_b([Rite { key: "b", title: "", text: "" }])?, tables)
+}
+
+test "a reagent in a rite that the ritual does not define is an error" {
+    provide { badbloodcad.Kernel.Exact } { assert bind_error(bind_pin_in_b([])?, PIN) == "pin: rite \"b\" is not defined; call rite(\"b\") first" }
+}
+
+test "a reagent in a free rite is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        let r = bind_pin_in_b([Rite { key: "b", title: "", text: "", is_free: true }])?
+        assert bind_error(r, PIN) == "pin: the rite \"b\" is free, so it can not have items of its own"
+    }
+}
+
+test "a reagent with a kind in a rite of the ritual is correct" {
+    provide { badbloodcad.Kernel.Exact } { assert bind_pin_error(PIN)? == "no error" }
+}
+
+test "a reagent that is not in the rubric and has no solid is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert bind_pin_error("")? == "reagent \"pin\" has no kind in [reagents.\"pin\"] of the rubric and no solid: in the incantation"
+    }
+}
+
+test "a reagent that has only a price and no solid is an error" {
+    provide { badbloodcad.Kernel.Exact } { assert bind_pin_error("[reagents.pin]\nprice = 1")? == no_model("pin").message }
+}
+
+test "a reagent with an unknown kind is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert bind_pin_error("[reagents.pin]\nkind = 'rivet'")?.starts_with("reagent \"pin\": there is no kind 'rivet'")
+    }
+}
+
+test "a free rite of the rubric is a rite of the bound ritual" {
+    provide { badbloodcad.Kernel.Exact } {
+        let r = Ritual.new()
+        r.rite("two")?
+        assert [x.key.clone() for x in r.bind(test_rubric("[rites.extra]\nafter = \"two\"\n")?)?.rites] == ["two", "extra"]
+    }
+}
+
+/// A ritual with the rite `a`. For the tests.
+priv fn bind_rite_a() -> Ritual fails { Error } {
+    let r = Ritual.new()
+    r.rite("a")?
+    r
+}
+
+test "an item can be absent only from a rite of the ritual" {
+    provide { badbloodcad.Kernel.Exact } {
+        let r = bind_rite_a()?
+        r.reagent("pin", at: ORIGIN, absent: ["b"])?
+        assert bind_error(r, PIN) == "pin: absent has the rite \"b\", but the ritual has no such rite"
+    }
+}
+
+test "a rite can show only a rite of the ritual" {
+    provide { badbloodcad.Kernel.Exact } {
+        let r = bind_rite_a()?
+        r.rite("b", shows: .Some(["c"]))?
+        assert bind_error(r, PIN) == "rite b: shows has the rite \"c\", but the ritual has no such rite"
+    }
+}
+
+test "a rite can carry only a rite of the ritual" {
+    provide { badbloodcad.Kernel.Exact } {
+        let r = bind_rite_a()?
+        r.rite("b", carries: [("c", .By(UP))])?
+        assert bind_error(r, PIN) == "rite b: carries has the rite \"c\", but the ritual has no such rite"
+    }
+}
+
+test "a rite can show and carry the items from the start" {
+    provide { badbloodcad.Kernel.Exact } {
+        let r = bind_rite_a()?
+        r.rite("b", shows: .Some(["start"]), carries: [("start", .By(UP))])?
+        assert bind_error(r, PIN) == "no error"
+    }
+}
+
+test "a wiring can be only in a rite of the ritual" {
+    provide { badbloodcad.Kernel.Exact } {
+        let r = bind_rite_a()?
+        r.wiring("b", [Wire { name: "w", pin: .Number(1) }], [(.Number(1), UP)])?
+        assert bind_error(r, PIN) == "wiring(): rite has the rite \"b\", but the ritual has no such rite"
+    }
+}
+
+test "a wrong wiring is an error of the bound form" {
+    provide { badbloodcad.Kernel.Exact } {
+        let r = bind_rite_a()?
+        r.wiring("a", [], [])?
+        assert bind_error(r, PIN) == "the wiring of the rite \"a\" has no wires"
+    }
+}
+
+test "a bound item keeps the pictures that show it" {
+    provide { badbloodcad.Kernel.Exact } {
+        let r = Ritual.new()
+        r.rite("a")?
+        r.reagent("pin", at: ORIGIN, absent: ["a"], place: .Hidden, line: .Never)?
+        let i = r.bind(test_rubric(PIN)?)?.items[0].clone()
+        assert i.absent == ["a"] && i.place is .Hidden && i.line == .Never
+    }
+}
+
+test "a bound ritual keeps its wirings" {
+    provide { badbloodcad.Kernel.Exact } {
+        let r = wiring_ritual()?
+        r.rite("a")?
+        r.reagent("x", at: ORIGIN, solid: .Some(badbloodcad.cube(1.0, 1.0, 1.0)?))?
+        let b = r.bind(test_rubric("")?)?
+        assert b.wiring("a") is .Some(w) && w.wires.len() == 1
+        assert b.wiring("c") is .None
+    }
+}

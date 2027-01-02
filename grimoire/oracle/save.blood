@@ -1,0 +1,278 @@
+/// Save a view.
+namespace grimoire
+
+/// The answer to `save`: write the camera, the explode distance, and the factors to `visions.toml`. The answer names the
+/// values that the rubric replaces.
+pub fn Oracle.save(mut o: Oracle, f: Fields) -> str needs { badbloodcad.Kernel, std.sys.Fs } fails { Error, badbloodcad.Error } {
+    let key = o.key_of(f)?
+    let camera = camera_of(f)?
+    let change = read_change(f, key)?
+    let explode = change.explode.map({ move e => rounded(e, 2) })
+    if (explode ?? 0.0) < 0.0 { fail Error { message: "the explode distance must be 0 mm or more" } }
+    let old = find_view(o.rubric.visions, key)
+    let factors = if has_value(f, "items") { o.changed_factors(key, change.factors) } else { old.factors.clone() }
+    let next = ViewSpec { factors, ..ViewSpec { camera: .Some(camera), explode }.over(old) }
+    let views = [(v.0.clone(), v.1.clone()) for v in o.rubric.visions if v.0 != key]
+    views.push((key.clone(), next))
+    if change.hide is .Some(names) { o.save_hidden(key, names)? }
+    o.write_visions(views)?
+    o.load()?
+    let row = o.row(key)
+    json_object([("visions", std.json.encode("${o.source}/$VISIONS")), ("view", row), ("overridden", std.json.encode(o.overridden(key)))])
+}
+
+/// The factors that are different from the factors of the incantation. A name that the rite does not move is not there.
+priv fn Oracle.changed_factors(o: Oracle, key: str, factors: Vec<(str, f64)>) -> Vec<(str, f64)> {
+    if !key.starts_with("rite:") { return [] }
+    let rows = o.item_rows(key)
+    let out: Vec<(str, f64)> = []
+    for (name, factor) in factors {
+        let value = rounded(factor, 3)
+        if rows.any({ r => r.name == name && std.f64.abs(value - r.default) > 1e-9 }) { out.push((name.clone(), value)) }
+    }
+    out
+}
+
+/// Write the names of the hidden items to the rubric, if they changed.
+priv fn Oracle.save_hidden(mut o: Oracle, key: str, names: Vec<str>) needs { badbloodcad.Kernel, std.sys.Fs } fails { Error, badbloodcad.Error } {
+    let (next, old) = (sorted_names(names), sorted_names(o.hidden(key)))
+    if next == old { return }
+    let value = if next.is_empty() { "null" } else { std.json.encode(next) }
+    o.change_rubric([RubricChange { tables: ["rites", key["rite:".len()..].clone()], key: "hide", value: parsed(value) }])?
+}
+
+/// The names in their order, each one time.
+priv fn sorted_names(names: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in names { if !out.contains(n) { out.push(n.clone()) } }
+    out.sort()
+    out
+}
+
+pub fn Oracle.write_visions(o: Oracle, views: Vec<(str, ViewSpec)>) needs { std.sys.Fs } fails { Error } {
+    write_work_file("${o.source}/$VISIONS", std.bytes.of_str(visions_text(views)))?
+}
+
+/// The values of a view that the rubric replaces.
+priv fn Oracle.overridden(o: Oracle, key: str) -> Vec<str> {
+    let rubric = find_view(o.rubric.views, key)
+    let out: Vec<str> = []
+    if rubric.camera is .Some(_) { out.push("camera") }
+    if rubric.explode is .Some(_) && moves_items(key) { out.push("explode") }
+    if key.starts_with("rite:") { for r in o.item_rows(key) { if r.r#from == "rubric" { out.push("factor of ${r.name}") } } }
+    out
+}
+
+/// Save a view with this request, and give the answer. For the tests.
+priv fn save_view(mut o: Oracle, request: str) -> str needs { badbloodcad.Kernel, std.sys.Fs } fails { Error, badbloodcad.Error } { o.save(test_fields(request)?)? }
+
+/// The request to save the rite `lid` with a camera, a distance, and factors. For the tests.
+priv const SAVE_ALL: str = "{\"key\": \"rite:lid\", \"camera\": [370, 120], \"explode\": 7.254, \"items\": {\"M2 screw\": 3.5, \"lid\": 1.0, \"nothing\": 4}}"
+
+/// The oracle after it saved the rite `lid` with all the values. For the tests.
+priv fn save_oracle() -> Oracle needs { badbloodcad.Kernel, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error, std.sys.IoError } {
+    let o = box_oracle("")?
+    save_view(mut o, SAVE_ALL)?
+    o
+}
+
+/// The view of the rite `lid` in `visions.toml`. For the tests.
+priv fn save_of_lid(o: Oracle) -> ViewSpec { find_view(o.rubric.visions, "rite:lid") }
+
+test "a save of a rite writes its camera, its distance, and its changed factors" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        save_oracle()?
+        assert read_text("/c/visions.toml")?.ends_with("\n[rites.\"lid\"]\ncamera = [10, 89]\nexplode = 7.25\nitems = { \"M2 screw\" = 3.5 }\n")
+    }
+}
+
+test "the answer of a save starts with the file and the row of the view" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert save_view(mut o, SAVE_ALL)?.starts_with("{\"visions\":\"/c/visions.toml\",\"view\":{\"key\":\"rite:lid\"")
+    }
+}
+
+test "the answer of a save has the new distance and its source" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert save_view(mut o, SAVE_ALL)?.contains("\"explode\":7.25,\"explode_from\":\"visions\"")
+    }
+}
+
+test "the answer of a save names no value if the rubric replaces none" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert save_view(mut o, SAVE_ALL)?.ends_with("\"overridden\":[]}")
+    }
+}
+
+test "a save without factors keeps the stored factors" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = save_oracle()?
+        save_view(mut o, "{\"key\": \"rite:lid\", \"camera\": [1, 2]}")?
+        assert save_of_lid(o).factors == [("M2 screw", 3.5)]
+    }
+}
+
+test "a save without a distance keeps the stored distance" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = save_oracle()?
+        save_view(mut o, "{\"key\": \"rite:lid\", \"camera\": [1, 2]}")?
+        assert save_of_lid(o).explode == .Some(7.25)
+    }
+}
+
+test "a save replaces the stored camera" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = save_oracle()?
+        save_view(mut o, "{\"key\": \"rite:lid\", \"camera\": [1, 2]}")?
+        assert save_of_lid(o).camera == .Some((1.0, 2.0))
+    }
+}
+
+test "a save with a factor of the incantation removes the stored factor" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = save_oracle()?
+        save_view(mut o, "{\"key\": \"rite:lid\", \"camera\": [1, 2], \"items\": {\"M2 screw\": 2.0}}")?
+        assert !read_text("/c/visions.toml")?.contains("items")
+    }
+}
+
+test "a save of a rite keeps the saved view of the sigil, and the sigil has no distance" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        save_view(mut o, "{\"key\": \"sigil\", \"camera\": [3, 4], \"explode\": 9}")?
+        save_view(mut o, "{\"key\": \"rite:lid\", \"camera\": [1, 2]}")?
+        assert read_text("/c/visions.toml")?.contains("[sigil]\ncamera = [3, 4]\n\n[rites")
+    }
+}
+
+test "a save with a distance below 0 mm is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert o.answer("{\"op\": \"save\", \"key\": \"rite:lid\", \"camera\": [1, 2], \"explode\": -1}").contains("the explode distance must be 0 mm or more")
+    }
+}
+
+test "a save with the distance 0 mm writes that distance" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        save_view(mut o, "{\"key\": \"rite:lid\", \"camera\": [1, 2], \"explode\": 0}")?
+        assert save_of_lid(o).explode == .Some(0.0)
+    }
+}
+
+test "the glass can save the views of a chapter to a file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        o.write_visions([("unveiling", ViewSpec { explode: .Some(4.0) })])?
+        assert read_text("/c/visions.toml")?.ends_with("[unveiling]\nexplode = 4\n")
+    }
+}
+
+test "the rubric replaces the camera, the distance, and the factors of a rite" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("[rites.lid]\ncamera = [5, 6]\nexplode = 3\nitems = { lid = 2 }\n[scrying.sigil]\ncamera = [7, 8]\n")?
+        assert o.overridden("rite:lid") == ["camera", "explode", "factor of lid"]
+    }
+}
+
+test "the rubric replaces the camera of the sigil" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("[rites.lid]\ncamera = [5, 6]\nexplode = 3\nitems = { lid = 2 }\n[scrying.sigil]\ncamera = [7, 8]\n")?
+        assert o.overridden("sigil") == ["camera"]
+    }
+}
+
+test "the rubric replaces the distance of the unveiling" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("[rites.lid]\ncamera = [5, 6]\nexplode = 3\nitems = { lid = 2 }\n[scrying.sigil]\ncamera = [7, 8]\n[scrying.unveiling]\nexplode = 7\n")?
+        assert o.overridden("unveiling") == ["explode"]
+    }
+}
+
+test "the rubric replaces no value of a view that it does not have" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("[rites.lid]\ncamera = [5, 6]\nexplode = 3\nitems = { lid = 2 }\n[scrying.sigil]\ncamera = [7, 8]\n")?
+        assert o.overridden("unveiling").is_empty()
+    }
+}
+
+test "the answer of a save names the values that the rubric replaces" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("[rites.lid]\ncamera = [5, 6]\nexplode = 3\nitems = { lid = 2 }\n[scrying.sigil]\ncamera = [7, 8]\n")?
+        assert save_view(mut o, "{\"key\": \"sigil\", \"camera\": [1, 2]}")?.ends_with("\"overridden\":[\"camera\"]}")
+    }
+}
+
+test "only a factor that is different from the factor of the incantation is a changed factor" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("[rites.lid]\ncamera = [5, 6]\nexplode = 3\nitems = { lid = 2 }\n[scrying.sigil]\ncamera = [7, 8]\n")?
+        assert o.changed_factors("rite:lid", [("lid", 1.0), ("M2 screw", 2.0004), ("washer A", 0.5)]) == [("washer A", 0.5)]
+    }
+}
+
+test "the unveiling has no changed factors" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("[rites.lid]\ncamera = [5, 6]\nexplode = 3\nitems = { lid = 2 }\n[scrying.sigil]\ncamera = [7, 8]\n")?
+        assert o.changed_factors("unveiling", [("lid", 3.0)]).is_empty()
+    }
+}
+
+/// The oracle after it saved two hidden items of the rite `lid`. For the tests.
+priv fn save_hidden_oracle() -> Oracle needs { badbloodcad.Kernel, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error, std.sys.IoError } {
+    let o = box_oracle("[rites.lid]\ntitle = \"T\"\n")?
+    save_view(mut o, SAVE_HIDDEN)?
+    o
+}
+
+/// The request to hide two items of the rite `lid`. One of them is there two times. For the tests.
+priv const SAVE_HIDDEN: str = "{\"key\": \"rite:lid\", \"camera\": [1, 2], \"hide\": [\"washer A\", \"shell\", \"shell\"]}"
+
+test "a save writes the hidden items in their order to the rubric" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        save_hidden_oracle()?
+        assert read_text("/c/rubric.toml")?.contains("hide = [\"shell\", \"washer A\"]")
+    }
+}
+
+test "the answer of a save shows a new hidden item" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert save_view(mut o, SAVE_HIDDEN)?.contains("{\"name\":\"shell\",\"hidden\":true}")
+    }
+}
+
+test "the oracle has the hidden items after a save" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert save_hidden_oracle()?.hidden("rite:lid") == ["shell", "washer A"]
+    }
+}
+
+test "the same hidden items in a different order do not change the rubric" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = save_hidden_oracle()?
+        let before = read_text("/c/rubric.toml")?
+        o.save_hidden("rite:lid", ["washer A", "shell"])?
+        assert read_text("/c/rubric.toml")? == before
+    }
+}
+
+test "an empty list of hidden items removes the list from the rubric" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = save_hidden_oracle()?
+        o.save_hidden("rite:lid", [])?
+        assert !read_text("/c/rubric.toml")?.contains("hide")
+    }
+}
+
+test "the oracle has no hidden items after a save of an empty list" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = save_hidden_oracle()?
+        o.save_hidden("rite:lid", [])?
+        assert o.hidden("rite:lid").is_empty()
+    }
+}
+
+test "the sorted names have each name one time" { assert sorted_names(["b", "a", "b"]) == ["a", "b"] }

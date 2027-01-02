@@ -3,7 +3,7 @@ name = "roll-holder"
 title = "Multiboard Roll Holder"
 version = "1.0"
 description = "Two end brackets hold two 3/4 in wooden dowels on a Multiboard tile. A row of 5 in toilet paper rolls lies on the dowels, away from the wall. Print the bracket two times."
-incantation = "holder.py"
+incantation = "holder.blood"
 author = "part-grimoire examples"
 license = "Remix of Multiboard (MultiBuild) parts. Personal use only, under the MultiBuild licence."
 

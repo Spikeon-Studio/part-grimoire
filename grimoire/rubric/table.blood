@@ -1,0 +1,63 @@
+/// One table of the rubric.
+namespace grimoire
+
+/// The entries of a table. A table that is not in the rubric has no entries.
+priv fn table(raw: Vec<toml.Entry>, name: str, file: str) -> Vec<toml.Entry> fails { Error } {
+    rows(find_value(raw, name), Place { file: file.clone(), table: "[$name]" })?
+}
+
+/// The entries of a value that must be a table.
+priv fn rows(value: Option<toml.Value>, at: Place) -> Vec<toml.Entry> fails { Error } {
+    match value {
+        .None => [],
+        .Some(.Table(entries)) => entries.clone(),
+        .Some(_) => fail at.error("must be a table"),
+    }
+}
+
+/// The entries of a table with a fixed list of keys.
+priv fn fixed_table(raw: Vec<toml.Entry>, name: str, keys: Vec<Key>, file: str) -> Vec<toml.Entry> fails { Error } {
+    let entries = table(raw, name, file)?
+    check_table(entries, keys, Place { file: file.clone(), table: "[$name]" })?
+    entries
+}
+
+test "a table of the rubric gives its entries" {
+    let raw = entries_of("a = 1\n[page]\nfolder = 'x'")?
+    assert [e.key.clone() for e in table(raw, "page", "r.toml")?] == ["folder"]
+}
+
+test "a table that is not in the rubric has no entries" {
+    let raw = entries_of("a = 1\n[page]\nfolder = 'x'")?
+    assert table(raw, "glyphs", "r.toml")?.is_empty()
+}
+
+test "a number with the name of a table is an error" {
+    let raw = entries_of("a = 1\n[page]\nfolder = 'x'")?
+    assert error_message(try table(raw, "a", "r.toml")) == "r.toml: [a] must be a table"
+}
+
+test "no value gives no rows" {
+    let at = Place { file: "r.toml", table: "[rites.a]" }
+    assert rows(.None, at)?.is_empty()
+}
+
+test "the rows of a table are its entries" {
+    let at = Place { file: "r.toml", table: "[rites.a]" }
+    assert rows(.Some(.Table(entries_of("b = 1\nc = 2")?)), at)?.len() == 2
+}
+
+test "the rows of a number are an error" {
+    let at = Place { file: "r.toml", table: "[rites.a]" }
+    assert error_message(try rows(.Some(.Int(3)), at)) == "r.toml: [rites.a] must be a table"
+}
+
+test "a table with a fixed list of keys gives its entries" {
+    assert fixed_table(entries_of("[page]\nfolder = 'x'")?, "page", page_keys(), "r.toml")?.len() == 1
+}
+
+test "a table with a fixed list of keys refuses an unknown key" {
+    let raw = entries_of("[page]\nfoldr = 'x'")?
+    let message = error_message(try fixed_table(raw, "page", page_keys(), "r.toml"))
+    assert message == "r.toml: [page] has an unknown key \"foldr\" (did you mean \"folder\"?)"
+}

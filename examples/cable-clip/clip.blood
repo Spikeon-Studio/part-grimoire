@@ -1,0 +1,118 @@
+/// A clip that holds one cable: a base with a magnet, and a latch with a screw.
+namespace cable_clip
+
+priv const LENGTH: f64 = 14.0
+priv const SCREW_X: f64 = -9.0
+/// The diameter and the depth of the pocket for the magnet.
+priv const MAGNET: (f64, f64) = (6.3, 3.2)
+priv const WIDTH: f64 = 26.0
+
+pub struct Aspect {
+    /// The diameter of the cable.
+    pub cable: i64
+}
+
+priv fn base() -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let body = rounded_block(WIDTH, LENGTH, BASE_H, 3.0)?.translate(z: BASE_H / 2.0)?
+    body = body.cut(badbloodcad.cylinder(h: BASE_H, d: 2.5)?.translate(x: SCREW_X, z: 1.5)?)?
+    body.cut(badbloodcad.cylinder(h: MAGNET.1, d: MAGNET.0)?.translate(z: -0.01)?)?
+}
+
+priv fn latch(cable: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let h = cable + 2.0 * WALL
+    let body = rounded_block(WIDTH, LENGTH, h, 2.0)?.translate(z: BASE_H + h / 2.0)?
+    body = body.cut(channel(cable, LENGTH + 2.0)?.translate(z: BASE_H + cable / 2.0 + 0.2)?)?
+    body.cut(badbloodcad.cylinder(h: h + 2.0, d: 3.4)?.translate(x: SCREW_X, z: BASE_H - 1.0)?)?
+}
+
+pub fn talismans(aspect: Aspect) -> grimoire.Talismans needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    grimoire.Talismans.of([("base", base()?), ("latch", latch(aspect.cable.to_f64())?)])
+}
+
+pub fn ritual(parts: grimoire.Talismans, aspect: Aspect) -> grimoire.Ritual fails { grimoire.Error } {
+    let top = BASE_H + aspect.cable.to_f64() + 2.0 * WALL
+    let r = grimoire.Ritual.new()
+    r.rite("magnet", camera: .Some((-35.0, -30.0)))?
+    r.rite("latch")?
+    r.talisman("base", parts.solid("base")?)?
+    r.reagent("6x3 magnet", at: (0.0, 0.0, 0.0), axis: (0.0, 0.0, -1.0), rite: "magnet", explode: 2.5)?
+    r.talisman("latch", parts.solid("latch")?, rite: "latch", explode: 0.8)?
+    r.reagent("M3x12 screw", at: (SCREW_X, 0.0, top), rite: "latch", explode: 2.0)?
+    r
+}
+
+/// The volume of a round hole.
+priv fn hole(d: f64, h: f64) -> f64 { std.f64.PI * d * d / 4.0 * h }
+
+test "the base has a hole for the screw and a pocket for the magnet" {
+    provide { badbloodcad.Kernel.Exact } {
+        let block = rounded_block(WIDTH, LENGTH, BASE_H, 3.0)?.volume()?
+        assert std.f64.abs(base()?.volume()? - (block - hole(2.5, 4.5) - hole(6.3, 3.19))) < 1e-3
+    }
+}
+
+test "the bottom of the clip is at zero" {
+    provide { badbloodcad.Kernel.Exact } { assert base()?.bounds()?.z0 == 0.0 }
+}
+
+test "the screw is 4 mm from the edge of the clip" { assert WIDTH == 2.0 * (4.0 - SCREW_X) }
+
+test "a hole with a diameter of 2 mm and a depth of 1 mm has the volume pi" { assert hole(2.0, 1.0) == std.f64.PI }
+
+test "the latch goes from the base to one wall above the cable" {
+    provide { badbloodcad.Kernel.Exact } {
+        for cable in [4.0f64, 8.0] {
+            let b = latch(cable)?.bounds()?
+            assert std.f64.abs(b.z0 - BASE_H) < 1e-6 && std.f64.abs(b.z1 - (BASE_H + cable + 2.0 * WALL)) < 1e-6
+        }
+    }
+}
+
+test "the latch has a channel for the cable" {
+    provide { badbloodcad.Kernel.Exact } {
+        for cable in [4.0f64, 8.0] {
+            assert latch(cable)?.common(channel(cable - 0.5, LENGTH)?.translate(z: BASE_H + cable / 2.0 + 0.2)?)?.is_empty()?
+        }
+    }
+}
+
+test "the clip has two printed parts without errors for each cable" {
+    provide { badbloodcad.Kernel.Exact } {
+        for cable in [4i64, 6, 8] {
+            let parts = talismans(cable: cable)?
+            parts.check()?
+            assert parts.list.len() == 2
+        }
+    }
+}
+
+/// The assembly of the clip for a cable. For the tests.
+priv fn clip_assembly(cable: i64) -> grimoire.Ritual needs { badbloodcad.Kernel } fails { grimoire.Error, badbloodcad.Error } { ritual(talismans(cable: cable)?, cable: cable)? }
+
+test "the assembly has two parts, a magnet, and a screw for each cable" {
+    provide { badbloodcad.Kernel.Exact } {
+        for cable in [4i64, 6, 8] {
+            let r = clip_assembly(cable)?
+            assert r.items.len() == 4
+        }
+    }
+}
+
+test "the assembly has a rite for the magnet and a rite for the latch" {
+    provide { badbloodcad.Kernel.Exact } {
+        for cable in [4i64, 6, 8] {
+            let r = clip_assembly(cable)?
+            assert r.has_rite("magnet") && r.has_rite("latch")
+        }
+    }
+}
+
+test "the head of the screw is at the top of the latch for each cable" {
+    provide { badbloodcad.Kernel.Exact } {
+        for cable in [4i64, 6, 8] {
+            let parts = talismans(cable: cable)?
+            let r = ritual(parts, cable: cable)?
+            assert std.f64.abs(r.items[3].seat.2 - parts.solid("latch")?.bounds()?.z1) < 1e-6
+        }
+    }
+}

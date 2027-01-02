@@ -1,0 +1,135 @@
+/// The numbers of the items: in the bill of materials, and in the numbered exploded view.
+namespace grimoire
+
+/// The kinds of reagents that are fasteners.
+priv const FASTENERS: [str; 11] = [
+    "bolt", "flat_washer", "heat_set_insert", "hex_nut", "insert", "machine_screw", "nut", "screw", "square_nut", "t_nut", "washer",
+]
+
+/// Give each line a number, in the sequence of the rites. A fastener gets a letter. An item with `same_as` gets the number of the
+/// other item.
+priv fn add_numbers(mut lines: Vec<BomLine>, bound: Bound, rubric: Rubric) fails { Error } {
+    let given: Map<str, str> = Map.new()
+    let (numbers, letters): (u64, u64) = (0, 0)
+    for n in -1..bound.rites.len().to_i64() {
+        for item in bound.items {
+            if order(bound, item.rite) != n || !lines.any({ l => l.name == item.name }) { continue }
+            let name = twin(item.name, lines, rubric)?
+            if given.contains(name) { continue }
+            if !line_of(lines, name).is_printed && is_fastener(name, bound, rubric) {
+                given.insert(name, letters_of(letters))
+                letters += 1
+            } else {
+                numbers += 1
+                given.insert(name, "$numbers")
+            }
+        }
+    }
+    for i in 0..lines.len() { lines[i].number = given.lookup(twin(lines[i].name, lines, rubric)?) ?? "" }
+}
+
+/// The name of the item that has the number: the item itself, or the item of its key `same_as`.
+priv fn twin(name: str, lines: Vec<BomLine>, rubric: Rubric) -> str fails { Error } {
+    let other = rubric.words(name).same_as
+    if other.is_empty() { return name.clone() }
+    let is_there = lines.any({ l => l.name == other && l.is_printed == line_of(lines, name).is_printed })
+    if !is_there || !rubric.words(other).same_as.is_empty() {
+        fail Error { message: "[reagents.\"$name\"] same_as = \"$other\": the bill of materials has no such item of its own and of the same type" }
+    }
+    other
+}
+
+priv fn line_of(lines: Vec<BomLine>, name: str) -> BomLine {
+    for l in lines { if l.name == name { return l.clone() } }
+    lines[0].clone()
+}
+
+/// The rubric can say it. Else the parts of an installed fastener, and some kinds of reagents, are fasteners.
+priv fn is_fastener(name: str, bound: Bound, rubric: Rubric) -> bool {
+    if rubric.words(name).fastener is .Some(v) { return v }
+    if bound.installed.contains(name) { return true }
+    let .Some(r) = rubric.reagent(name) else { return false }
+    let kind = text_or(r.model, "kind", "")
+    FASTENERS.any({ f => f == kind })
+}
+
+/// A, B, … Z, AA, AB, …
+priv fn letters_of(n: u64) -> str {
+    let last = std.text.ascii_upper_str("abcdefghijklmnopqrstuvwxyz"[n % 26..n % 26 + 1])
+    if n < 26 { last } else { letters_of(n / 26 - 1).concat(last) }
+}
+
+test "the letters after Z have two characters, and the letters after ZZ have three" {
+    let list: Vec<u64> = [0, 25, 26, 27, 701, 702]
+    assert [letters_of(n) for n in list] == ["A", "Z", "AA", "AB", "ZZ", "AAA"]
+}
+
+/// The ritual of `numbered` in `test_reagents.py`: a block, a lid and three screws in the rite `s`, a spacer, and a jig that is a phantom.
+/// The result has the name and the number of each line. For the tests.
+priv fn numbers_of(tables: str, change: Vec<str> = []) -> Vec<(str, str)> needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let one = badbloodcad.cube(1.0, 1.0, 1.0)?
+    let r = Ritual.new()
+    r.rite("s")?
+    r.talisman("block", one)?
+    r.talisman("lid", one, rite: "s")?
+    for x in 0..3 { r.reagent("M2 screw", at: (x.to_f64(), 0.0, 0.0), solid: .Some(one), rite: "s")? }
+    r.reagent("spacer", at: ORIGIN, solid: .Some(one))?
+    r.reagent("jig", at: ORIGIN, solid: .Some(one), phantom: true)?
+    r.installed = change.clone()
+    let rubric = test_rubric("[page]\nnumbers = true\n[reagents.\"M2 screw\"]\nkind = \"screw\"\nd = 2\nlength = 4\n$tables")?
+    [(l.name.clone(), l.number.clone()) for l in gather_bom(r.bind(rubric)?, rubric)?.lines]
+}
+
+test "the numbers follow the rites, and a fastener gets a letter" {
+    provide { badbloodcad.Kernel.Exact } { assert numbers_of("")? == [("block", "1"), ("lid", "3"), ("M2 screw", "A"), ("spacer", "2")] }
+}
+
+test "the parts of an installed fastener get a letter" {
+    provide { badbloodcad.Kernel.Exact } { assert numbers_of("", ["spacer"])? == [("block", "1"), ("lid", "2"), ("M2 screw", "B"), ("spacer", "A")] }
+}
+
+test "items that are the same have one number" {
+    provide { badbloodcad.Kernel.Exact } { assert numbers_of("[reagents.block]\nsame_as = \"lid\"")?[..2] == [("block", "1"), ("lid", "1")] }
+}
+
+test "the rubric can make a reagent a fastener" {
+    provide { badbloodcad.Kernel.Exact } { assert numbers_of("[reagents.spacer]\nfastener = true")?[3] == ("spacer", "A") }
+}
+
+test "a printed part does not get a letter" {
+    provide { badbloodcad.Kernel.Exact } { assert numbers_of("[reagents.block]\nfastener = true")?[0] == ("block", "1") }
+}
+
+/// The rubric with a screw that is no fastener. For the tests.
+priv fn numbers_rubric() -> Rubric fails { Error } { test_rubric("[reagents.a]\nkind = \"screw\"\nd = 2\nlength = 4\nfastener = false\n[reagents.b]\nkind = \"t_nut\"")? }
+
+test "the rubric can make a screw a part that is no fastener" { assert !is_fastener("a", Bound { rites: [], items: [] }, numbers_rubric()?) }
+
+test "the kind of a reagent makes it a fastener" { assert is_fastener("b", Bound { rites: [], items: [] }, numbers_rubric()?) }
+
+test "a reagent that is not in the rubric is no fastener" { assert !is_fastener("c", Bound { rites: [], items: [] }, numbers_rubric()?) }
+
+/// The error of the key `same_as` of the block. For the tests.
+priv fn numbers_error(other: str) -> str needs { badbloodcad.Kernel } {
+    try {
+        numbers_of("[reagents.block]\nsame_as = \"$other\"")?
+        "ok"
+    } catch {
+        Error { message } => message
+        badbloodcad.Error { .. } => "an error of badbloodcad"
+    }
+}
+
+test "the key `same_as` with an unknown item is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert numbers_error("nope") == "[reagents.\"block\"] same_as = \"nope\": the bill of materials has no such item of its own and of the same type"
+    }
+}
+
+test "a printed part can not be the same as a reagent" {
+    provide { badbloodcad.Kernel.Exact } { assert numbers_error("spacer").ends_with("no such item of its own and of the same type") }
+}
+
+test "an item can not be the same as itself" {
+    provide { badbloodcad.Kernel.Exact } { assert numbers_error("block").ends_with("no such item of its own and of the same type") }
+}

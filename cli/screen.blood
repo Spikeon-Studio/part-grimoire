@@ -1,0 +1,176 @@
+/// Two places for the text that a cast shows. The standard output of the commands `oracle` and `mcp` has only answers.
+namespace grimoire_cli
+
+/// The text for the standard output goes to the error output.
+pub layer ToErrors: std.sys.Stdio needs { std.sys.Stdio } {
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } { std.sys.Stdio.write_err_bytes(bytes)? }
+    fn write_out_no_sigpipe(bytes: [u8]) fails { std.sys.IoError } { std.sys.Stdio.write_err_bytes_no_sigpipe(bytes)? }
+    ..
+}
+
+/// Each line for the standard output becomes a progress line of the request `id`: `{"id": 1, "event": "log", "text": "..."}`.
+/// The start of a line also becomes a progress line, so that a person sees the stage that runs.
+pub layer ToEvents(move id: str): std.sys.Stdio needs { std.sys.Stdio } {
+    let rest: std.sync.Shared<std.sync.Mutex<str>> = std.sync.Shared.new_mutex("")
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } { send_events(id, rest.with_mutex({ mut r => take_lines(mut r, bytes) }))? }
+    fn write_out_no_sigpipe(bytes: [u8]) fails { std.sys.IoError } { send_events(id, rest.with_mutex({ mut r => take_lines(mut r, bytes) }))? }
+    ..
+}
+
+/// The text goes into a list of texts for the answer of a tool.
+pub service Notes {
+    fn text() -> str;
+}
+
+/// Keep the text for the standard output. `Notes.text` gives all of it.
+pub layer ToNotes: std.sys.Stdio, Notes needs { std.sys.Stdio } {
+    let all: std.sync.Shared<std.sync.Mutex<str>> = std.sync.Shared.new_mutex("")
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } { all.with_mutex({ mut a => a = "$a${std.text.from_utf8_lossy(bytes)}" }) }
+    fn write_out_no_sigpipe(bytes: [u8]) fails { std.sys.IoError } { all.with_mutex({ mut a => a = "$a${std.text.from_utf8_lossy(bytes)}" }) }
+    fn text() -> str { all.with_mutex({ mut a => a.clone() }) }
+    fn read_in(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } { std.sys.Stdio.read_in(mut into)? }
+    fn write_err_bytes(bytes: [u8]) fails { std.sys.IoError } { std.sys.Stdio.write_err_bytes(bytes)? }
+    fn eprintln(s: str) { std.sys.Stdio.eprintln(s) }
+    fn is_tty(fd: i32) -> bool { false }
+}
+
+/// Add the bytes to the rest of the last line. The function gives the complete lines, and the start of the next line.
+priv fn take_lines(mut rest: str, bytes: [u8]) -> Vec<str> {
+    let text = "$rest${std.text.from_utf8_lossy(bytes)}"
+    let lines = [l.clone() for l in text.split("\n")]
+    rest = lines[lines.len() - 1].clone()
+    if rest.is_empty() { lines.truncate(lines.len() - 1) }
+    lines
+}
+
+priv fn send_events(id: str, lines: Vec<str>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for l in lines { std.sys.Stdio.write_out_no_sigpipe(std.bytes.of_str("${event_line(id, l)}\n"))? }
+}
+
+priv fn event_line(id: str, text: str) -> str {
+    grimoire.json_object([("id", id.clone()), ("event", "\"log\""), ("text", std.json.encode(text))])
+}
+
+test "the start of a line is a progress line" {
+    let rest = ""
+    assert take_lines(mut rest, std.bytes.of_str("[1/2] a — ")) == ["[1/2] a — "]
+}
+
+test "a progress text continues the line that has no end" {
+    let rest = "[1/2] a — "
+    assert take_lines(mut rest, std.bytes.of_str("0.1 s\nnext\nx")) == ["[1/2] a — 0.1 s", "next", "x"]
+}
+
+test "the end of a line gives the complete line and leaves no rest" {
+    let rest = "x"
+    assert take_lines(mut rest, std.bytes.of_str("\n")) == ["x"]
+    assert rest.is_empty()
+}
+
+test "a cast from the scrying glass gives its text as progress lines" {
+    provide { std.sys.Stdio.Capture } {
+        provide { ToEvents("7") } {
+            grimoire.say("[1/2] a — ")
+            grimoire.say("0.1 s\n")
+        }
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == "{\"id\":7,\"event\":\"log\",\"text\":\"[1/2] a — \"}\n{\"id\":7,\"event\":\"log\",\"text\":\"[1/2] a — 0.1 s\"}\n"
+    }
+}
+
+test "the errors of a cast from the scrying glass are not progress lines" {
+    provide { std.sys.Stdio.Capture } {
+        provide { ToEvents("7") } { std.sys.Stdio.eprintln("e") }
+        assert std.sys.Stdio.CaptureControl.stderr_text()? == "e\n"
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.is_empty()
+    }
+}
+
+test "the text of a cast can go to the error output" {
+    provide { std.sys.Stdio.Capture } {
+        provide { ToErrors } { grimoire.say("a\n") }
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.is_empty()
+        assert std.sys.Stdio.CaptureControl.stderr_text()? == "a\n"
+    }
+}
+
+test "the text of a cast can go into the answer of a tool" {
+    provide { std.sys.Stdio.Capture } {
+        provide { ToNotes } {
+            grimoire.say("b — ")
+            grimoire.say("c\n")
+            assert Notes.text() == "b — c\n"
+        }
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.is_empty()
+    }
+}
+
+test "a text from write_out goes to the error output with the layer ToErrors" {
+    provide { std.sys.Stdio.Capture } {
+        provide { ToErrors } { std.sys.Stdio.write_out(std.bytes.of_str("a\n"))? }
+        assert std.sys.Stdio.CaptureControl.stderr_text()? == "a\n"
+    }
+}
+
+test "a text from write_out becomes a progress line with the layer ToEvents" {
+    provide { std.sys.Stdio.Capture } {
+        provide { ToEvents("7") } { std.sys.Stdio.write_out(std.bytes.of_str("b\n"))? }
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == "{\"id\":7,\"event\":\"log\",\"text\":\"b\"}\n"
+    }
+}
+
+test "a text from write_out goes into the answer of a tool with the layer ToNotes" {
+    provide { std.sys.Stdio.Capture } {
+        provide { ToNotes } {
+            std.sys.Stdio.write_out(std.bytes.of_str("c\n"))?
+            assert Notes.text() == "c\n"
+        }
+    }
+}
+
+test "a text from write_out_no_sigpipe goes to the error output with the layer ToErrors" {
+    provide { std.sys.Stdio.Capture } {
+        provide { ToErrors } { std.sys.Stdio.write_out_no_sigpipe(std.bytes.of_str("a\n"))? }
+        assert std.sys.Stdio.CaptureControl.stderr_text()? == "a\n"
+    }
+}
+
+test "a text from write_out_no_sigpipe becomes a progress line with the layer ToEvents" {
+    provide { std.sys.Stdio.Capture } {
+        provide { ToEvents("7") } { std.sys.Stdio.write_out_no_sigpipe(std.bytes.of_str("b\n"))? }
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == "{\"id\":7,\"event\":\"log\",\"text\":\"b\"}\n"
+    }
+}
+
+test "a text from write_out_no_sigpipe goes into the answer of a tool with the layer ToNotes" {
+    provide { std.sys.Stdio.Capture } {
+        provide { ToNotes } {
+            std.sys.Stdio.write_out_no_sigpipe(std.bytes.of_str("c\n"))?
+            assert Notes.text() == "c\n"
+        }
+    }
+}
+
+test "the output is not a terminal while the text goes into the answer of a tool" {
+    provide { std.sys.Stdio.Capture } {
+        provide { ToNotes } { assert !std.sys.Stdio.is_tty(1) }
+    }
+}
+
+test "the errors go to the error output while the text goes into the answer of a tool" {
+    provide { std.sys.Stdio.Capture } {
+        provide { ToNotes } {
+            std.sys.Stdio.eprintln("a")
+            std.sys.Stdio.write_err_bytes(std.bytes.of_str("b"))?
+        }
+        assert std.sys.Stdio.CaptureControl.stderr_text()? == "a\nb"
+    }
+}
+
+test "a tool can read the input while the text goes into its answer" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.CaptureControl.feed_text("abc")
+        let input = std.bytes.Bytes.new()
+        provide { ToNotes } { let _ = std.sys.Stdio.read_in(mut input)? }
+        assert input.to_str()? == "abc"
+    }
+}

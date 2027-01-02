@@ -1,0 +1,79 @@
+/// The settings that the slicer used: the most important ones as text, and the ones of the rubric that it ignored.
+namespace grimoire
+
+/// The most important print settings as text, from the process settings for the slicer. The wall generator is always Arachne.
+pub fn settings_text(process: Fields) -> str {
+    let out: Vec<str> = []
+    let height: Option<f64> = try std.num.parse_f64(process.text_of("layer_height") ?? "")
+    if height is .Some(h) { out.push("${general(h)} mm layers") }
+    if process.text_of("wall_loops") is .Some(n) { out.push("$n walls") }
+    if process.text_of("sparse_infill_density") is .Some(d) { out.push("$d infill (${process.text_of("sparse_infill_pattern") ?? ""})") }
+    out.push("wall generator Arachne")
+    if process.text_of("enable_support") is .Some(v) { out.push(if v == "1" { "supports" } else { "no supports" }) }
+    std.text.join(out, ", ")
+}
+
+/// The settings of the rubric that a print file does not have.
+pub fn ignored_settings(f: PrintFile, wanted: Fields) -> Vec<IgnoredSetting> fails { Error } {
+    let out: Vec<IgnoredSetting> = []
+    if wanted.keys().is_empty() { return out }
+    let written = print_settings(f)?
+    for key in wanted.keys() {
+        let (value, want) = (written.get(key), wanted.get(key))
+        if value is .Some(a) && want is .Some(b) && do_agree(setting_words(a), setting_words(b)) { continue }
+        out.push(IgnoredSetting { key: key.clone(), value: shown_json(value) })
+    }
+    out
+}
+
+/// A setting as a list of texts. Thus the number 3, the text `3`, and the text `3.0` are the same.
+priv fn setting_words(value: std.json.Value) -> Vec<str> {
+    let items: Vec<std.json.Value> = []
+    if value.is_array() { for i in 0..value.len() { if value.at_view(i) is .Some(v) { items.push(v.to_owned()) } } } else { items.push(value.clone()) }
+    let out: Vec<str> = []
+    for v in items {
+        let text = std.text.trim(v.as_str() ?? v.encode()).clone()
+        let number: Option<f64> = try std.num.parse_f64(text)
+        out.push(if number is .Some(n) { general(n) } else { text })
+    }
+    out
+}
+
+/// True if two settings are the same. A list with one value for each extruder is the same as one value.
+priv fn do_agree(a: Vec<str>, b: Vec<str>) -> bool {
+    if a == b { return true }
+    if a.is_empty() || b.is_empty() { return false }
+    a.all({ x => x == a[0] }) && b.all({ x => x == a[0] })
+}
+
+test "the text of the settings has the most important settings" {
+    let process = test_fields("{\"layer_height\": \"0.20\", \"wall_loops\": \"3\", \"sparse_infill_density\": \"15%\", \"sparse_infill_pattern\": \"gyroid\", \"enable_support\": \"0\"}")?
+    assert settings_text(process) == "0.2 mm layers, 3 walls, 15% infill (gyroid), wall generator Arachne, no supports"
+}
+
+test "the text of the settings tells that a print has supports" { assert settings_text(test_fields("{\"enable_support\": [\"1\"]}")?) == "wall generator Arachne, supports" }
+
+test "the text of the settings has no unknown settings" { assert settings_text(Fields.new()) == "wall generator Arachne" }
+
+/// The settings of the rubric that a print file with these settings ignores. For the tests.
+priv fn used_ignored(written: str, wanted: str) -> Vec<str> fails { Error } {
+    [ "${s.key} ${s.value}" for s in ignored_settings(test_print_file([(PROJECT_SETTINGS, written.clone())])?, test_fields(wanted)?)?]
+}
+
+test "a setting with a different value in the print file is an ignored setting" { assert used_ignored("{\"wall_loops\": \"2\"}", "{\"wall_loops\": \"3\"}")? == ["wall_loops '2'"] }
+
+test "a setting that is not in the print file is an ignored setting" { assert used_ignored("{}", "{\"wall_loop\": \"3\"}")? == ["wall_loop None"] }
+
+test "a setting that the print file has is not an ignored setting" { assert used_ignored("{\"a\": \"x\"}", "{\"a\": \"x\"}")?.is_empty() }
+
+test "two forms of the same number are the same setting" { assert used_ignored("{\"a\": \"0.20\", \"b\": \"3\"}", "{\"a\": \"0.2\", \"b\": 3}")?.is_empty() }
+
+test "one value for each extruder is the same as one value" { assert used_ignored("{\"a\": [\"50\", \"50\"]}", "{\"a\": \"50\"}")?.is_empty() }
+
+test "different values for the extruders are not the same as one value" { assert used_ignored("{\"a\": [\"50\", \"60\"]}", "{\"a\": \"50\"}")? == ["a [\"50\",\"60\"]"] }
+
+test "a rubric without settings has no ignored settings, also if the print file has no settings" {
+    assert ignored_settings(PrintFile.new(), Fields.new())?.is_empty()
+}
+
+test "an empty list is not the same as a value" { assert used_ignored("{\"a\": []}", "{\"a\": \"50\"}")? == ["a []"] }

@@ -1,0 +1,41 @@
+/// The values of the rubric in the form of the profile files.
+namespace grimoire
+
+/// A setting of the rubric in the form of the profile files: text, with `1` and `0` for a boolean. The slicer reads the
+/// text `True` as `0`. In a list, this changes only the booleans and the numbers.
+priv fn setting_value(value: toml.Value) -> std.json.Value {
+    match value {
+        .Array(items) => {
+            let list = std.text.join([setting_value(i).encode() for i in items], ",")
+            std.json.Value.parse("[$list]") ?? .Null
+        }
+        .Bool(v) => .Str { value: if v { "1" } else { "0" } },
+        _ => .Str { value: plain(value) },
+    }
+}
+
+/// The settings of the table `[manifestation.settings]` in the form of the profile files.
+pub fn setting_fields(entries: Vec<toml.Entry>) -> Fields {
+    let out = Fields.new()
+    for e in entries { out.set(e.key, setting_value(e.value)) }
+    out
+}
+
+/// The value of a rubric in the form of the profile files, as JSON text. For the tests.
+priv fn setting_text(value: str) -> str fails { toml.Error } { setting_value(entries_of("k = $value")?[0].value).encode() }
+
+test "the slicer gets true as the text 1" { assert setting_text("true")? == "\"1\"" }
+
+test "the slicer gets false as the text 0" { assert setting_text("false")? == "\"0\"" }
+
+test "the slicer gets an integer as text" { assert setting_text("3")? == "\"3\"" }
+
+test "the slicer gets a number with a point as text" { assert setting_text("0.2")? == "\"0.2\"" }
+
+test "the slicer gets a text without a change" { assert setting_text("'15%'")? == "\"15%\"" }
+
+test "the slicer gets each value of a list as text" { assert setting_text("[true, false, 2, 0.5, '15%']")? == "[\"1\",\"0\",\"2\",\"0.5\",\"15%\"]" }
+
+test "the settings of the rubric keep their names and their order" {
+    assert setting_fields(entries_of("wall_loops = 3\nbrim_width = '5'")?).text() == "{\"wall_loops\":\"3\",\"brim_width\":\"5\"}"
+}

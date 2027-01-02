@@ -1,0 +1,73 @@
+/// The commands that build no program, and the server for Claude.
+namespace grimoire_cli
+
+/// Write a new chapter with an example part.
+@derive(cli.Command)
+pub struct Inscribe {
+    @cli.Command(positional: true, help: "The folder of the new chapter")
+    pub folder: str
+    @cli.Command(help: "The name of the part (default: the name of the folder)", default: "")
+    pub name: str
+}
+
+/// Read the signs: make sure that this computer has all the dependencies.
+@derive(cli.Command)
+pub struct Augur {}
+
+/// List the slicer profiles that the familiar knows.
+@derive(cli.Command)
+pub struct Lore {
+    @cli.Command(positional: true, help: "machine, process, or filament")
+    pub kind: str
+    @cli.Command(help: "Show only the profiles that fit this printer", default: "")
+    pub printer: str
+    @cli.Command(help: "The slicer: bambu (Bambu Studio) or anycubic (Anycubic Slicer Next, for Makeronline)", default: "bambu")
+    pub familiar: str
+}
+
+/// List the interfaces, and the remix files that you must download.
+@derive(cli.Command)
+pub struct Interfaces {}
+
+/// Serve the tools of part-grimoire to Claude (an MCP server on the standard input and output).
+@derive(cli.Command)
+pub struct Mcp {}
+
+/// The values of the command `inscribe` with these words after it.
+priv fn command_inscribe(words: Vec<str>) -> Inscribe fails { cli.Usage } {
+    let .Inscribe(i) = cli.parse<Command>(all_words([["inscribe"], words.clone()]))? else { assert false }
+    i
+}
+
+test "the command inscribe reads the folder" { assert command_inscribe(["box"])?.folder == "box" }
+
+test "the option --name of inscribe gives the name of the chapter" { assert command_inscribe(["box", "--name", "my-box"])?.name == "my-box" }
+
+test "inscribe without --name gives an empty name" { assert command_inscribe(["box"])?.name.is_empty() }
+
+test "inscribe without a folder is an error" {
+    let .Err(e) = try command_inscribe([]) else { assert false }
+    assert e.message.starts_with("error: the following required arguments were not provided:\n  <FOLDER>\n")
+}
+
+/// The values of the command `lore` with these words after it.
+priv fn command_lore(words: Vec<str>) -> Lore fails { cli.Usage } {
+    let .Lore(l) = cli.parse<Command>(all_words([["lore"], words.clone()]))? else { assert false }
+    l
+}
+
+test "the command lore reads the kind of the profiles" { assert command_lore(["machine"])?.kind == "machine" }
+
+test "the option --printer of lore gives the printer" { assert command_lore(["machine", "--printer", "P"])?.printer == "P" }
+
+test "lore without --printer selects all the printers" { assert command_lore(["machine"])?.printer.is_empty() }
+
+test "the option --familiar of lore gives the slicer" { assert command_lore(["machine", "--familiar", "anycubic"])?.familiar == "anycubic" }
+
+test "the default slicer of lore is Bambu Studio" { assert command_lore(["machine"])?.familiar == "bambu" }
+
+test "the command augur has no options" { assert cli.parse<Command>(["augur"])? is .Augur(_) }
+
+test "the command interfaces has no options" { assert cli.parse<Command>(["interfaces"])? is .Interfaces(_) }
+
+test "the command mcp has no options" { assert cli.parse<Command>(["mcp"])? is .Mcp(_) }

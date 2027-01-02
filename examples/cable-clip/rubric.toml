@@ -3,7 +3,7 @@ name = "cable-clip"
 title = "Cable Clip"
 version = "2.1"
 description = "A clip that holds one cable under a desk. It attaches with one screw and has a magnet in the base."
-incantation = "clip.py"
+incantation = "clip.blood"
 author = "part-grimoire examples"
 license = "CC0-1.0"
 

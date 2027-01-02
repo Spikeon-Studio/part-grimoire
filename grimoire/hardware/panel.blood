@@ -1,0 +1,127 @@
+/// Items that a person installs in a wall: a strap button and a jack.
+namespace grimoire
+
+@derive(Copy)
+pub struct StrapButton {
+    pub d: f64 = 14.0
+    pub h: f64 = 12.0
+    /// The diameter of the thin part between the base and the head.
+    pub neck: f64 = 8.0
+    /// The diameter of its screw.
+    pub screw: f64 = 3.0
+}
+
+/// A strap button of a guitar. The base is on the seat, and the head is at the top.
+pub fn strap_button(size: StrapButton = StrapButton {}) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let h = size.h
+    let base = badbloodcad.cylinder(h: 0.3 * h, d: size.d)?
+    let stem = badbloodcad.cylinder(h: 0.4 * h, d: size.neck)?.translate(z: 0.3 * h)?
+    let head = badbloodcad.cylinder(h: 0.3 * h, d: size.d)?.translate(z: 0.7 * h)?
+    base.add(stem)?.add(head)?.cut(badbloodcad.cylinder(h: h + 2.0, d: size.screw + 2.5)?.translate(z: h - 2.5)?)?
+}
+
+@derive(Copy)
+pub struct Jack {
+    /// The diameter of the thread.
+    pub d: f64 = 9.5
+    pub length: f64 = 30.0
+    /// The length of the thread.
+    pub thread: f64 = 10.0
+    /// The distance between two flat sides of the nut.
+    pub nut: f64 = 14.0
+}
+
+/// A jack for a wall. The thread and the nut are above the seat, which is the outer face. The body is below the seat.
+pub fn jack(size: Jack = Jack {}) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let below = size.length - size.thread
+    let body = badbloodcad.cylinder(h: below, d: 1.6 * size.d)?.translate(z: -below)?
+    let hole = badbloodcad.cylinder(h: size.thread + 1.0, d: 0.7 * size.d)?.translate(z: 0.5)?
+    let sleeve = badbloodcad.cylinder(h: size.thread, d: size.d)?.cut(hole)?
+    body.add(sleeve)?.add(hexagon(size.nut, 2.5)?.translate(z: 0.5)?)?
+}
+
+test "a strap button agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(strap_button()?, 1290.232467875, [-7.0, -7.0, 0.0, 7.0, 7.0, 12.0])?
+    }
+}
+
+test "a jack agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(jack()?, 4342.010771165, [-7.6, -8.082904, -20.0, 7.6, 8.082904, 10.0])?
+    }
+}
+
+test "a strap button has the diameter that the caller gives" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = strap_button(d: 10.0, h: 8.0)?.bounds()?
+        assert is_near(b.x1, 5.0)
+    }
+}
+
+test "a strap button has the height that the caller gives" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = strap_button(d: 10.0, h: 8.0)?.bounds()?
+        assert is_near(b.z1, 8.0)
+    }
+}
+
+test "a thinner neck makes only the middle part of a strap button smaller" {
+    provide { badbloodcad.Kernel.Exact } {
+        let less = strap_button()?.volume()? - strap_button(neck: 6.0)?.volume()?
+        assert is_near(less, (16.0 - 9.0) * std.f64.PI * 4.8)
+    }
+}
+
+test "a larger screw makes the hole in the head of a strap button larger" {
+    provide { badbloodcad.Kernel.Exact } {
+        let less = strap_button()?.volume()? - strap_button(screw: 4.0)?.volume()?
+        assert is_near(less, (3.25 * 3.25 - 2.75 * 2.75) * std.f64.PI * 2.5)
+    }
+}
+
+/// The box around a jack that has no usual dimension. For the tests.
+priv fn jack_test_box() -> badbloodcad.Bounds needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    jack(d: 10.0, length: 20.0, thread: 5.0, nut: 18.0)?.bounds()?
+}
+
+test "the nut of a jack has the width that the caller gives" {
+    provide { badbloodcad.Kernel.Exact } {
+        let j = jack_test_box()?
+        assert is_near(j.x1, 9.0)
+    }
+}
+
+test "the body of a jack is its length without the thread" {
+    provide { badbloodcad.Kernel.Exact } {
+        let j = jack_test_box()?
+        assert is_near(j.z0, -15.0)
+    }
+}
+
+test "the thread of a jack has the length that the caller gives" {
+    provide { badbloodcad.Kernel.Exact } {
+        let j = jack_test_box()?
+        assert is_near(j.z1, 5.0)
+    }
+}
+
+test "the body of a jack is 1.6 times as wide as its thread" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(jack(d: 10.0)?.bounds()?.x1, 8.0) }
+}
+
+test "the usual strap button has a diameter of 14 mm" { assert StrapButton {}.d == 14.0 }
+
+test "the usual strap button has a height of 12 mm" { assert StrapButton {}.h == 12.0 }
+
+test "the usual strap button has a neck of 8 mm" { assert StrapButton {}.neck == 8.0 }
+
+test "the usual strap button has a screw of 3 mm" { assert StrapButton {}.screw == 3.0 }
+
+test "the usual jack has a thread with a diameter of 9.5 mm" { assert Jack {}.d == 9.5 }
+
+test "the usual jack has a length of 30 mm" { assert Jack {}.length == 30.0 }
+
+test "the usual jack has a thread with a length of 10 mm" { assert Jack {}.thread == 10.0 }
+
+test "the usual jack has a nut with a width of 14 mm" { assert Jack {}.nut == 14.0 }

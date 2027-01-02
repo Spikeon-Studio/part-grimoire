@@ -1,0 +1,41 @@
+/// Compare a solid with the solid of the Python version. For the tests.
+namespace grimoire
+
+/// True if the volume and the box agree. The box is x0, y0, z0, x1, y1, z1.
+priv fn is_like(s: badbloodcad.Solid, volume: f64, box: [f64; 6]) -> bool needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let b = s.bounds()?
+    let found: [f64; 6] = [b.x0, b.y0, b.z0, b.x1, b.y1, b.z1]
+    for i in 0..6u64 { if !is_near(found[i], box[i]) { return false } }
+    std.f64.abs(s.volume()? - volume) <= 1e-6 * volume
+}
+
+priv fn is_near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 2e-6 }
+
+test "two solids agree if the volume and the box agree" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = badbloodcad.cube(1.0, 2.0, 3.0)?
+        assert is_like(s, 6.0, [0.0, 0.0, 0.0, 1.0, 2.0, 3.0])?
+    }
+}
+
+test "two solids with different volumes do not agree" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = badbloodcad.cube(1.0, 2.0, 3.0)?
+        assert !is_like(s, 6.1, [0.0, 0.0, 0.0, 1.0, 2.0, 3.0])?
+    }
+}
+
+test "two solids do not agree if one number of the box is different" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = badbloodcad.cube(1.0, 2.0, 3.0)?
+        for i in 0..6u64 {
+            let box: [f64; 6] = [0.0, 0.0, 0.0, 1.0, 2.0, 3.0]
+            box[i] += 0.01
+            assert !is_like(s, 6.0, box)?
+        }
+    }
+}
+
+test "two lengths with a difference of 0.000001 mm are near" { assert is_near(1.0, 1.000001) }
+
+test "two lengths with a difference of 0.0001 mm are not near" { assert !is_near(1.0, 1.0001) }

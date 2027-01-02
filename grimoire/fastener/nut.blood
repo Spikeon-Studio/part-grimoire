@@ -1,0 +1,137 @@
+/// The nuts, the washers, and the heat-set inserts of a standard size. The top of each one is at the origin.
+namespace grimoire
+
+@derive(Copy, Eq)
+pub enum NutShape { Hex, Square }
+
+/// The distance between two flat sides of the nut, and its height.
+priv fn nut_size(size: Size, shape: NutShape) -> (f64, f64) { if shape == .Hex { size.hex_nut } else { size.square_nut } }
+
+/// The corners of a nut with the distance `across` between two flat sides.
+priv fn nut_corners(shape: NutShape, across: f64) -> Vec<(f64, f64)> {
+    if shape == .Hex { corners(6, across / std.f64.sqrt(3.0), 30.0) } else { rectangle(across, across) }
+}
+
+pub fn machine_nut(size: Size, shape: NutShape) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let (across, h) = nut_size(size, shape)
+    let hole = badbloodcad.cylinder(h: h + 2.0, d: size.d, segments: ROUND)?.translate(z: -1.0)?
+    prism(nut_corners(shape, across), h, 0.0)?.cut(hole)?.translate(z: -h)?
+}
+
+pub fn flat_washer(size: Size) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let (inner, outer, t) = size.washer
+    turned([(inner / 2.0, -t), (outer / 2.0, -t), (outer / 2.0, 0.0), (inner / 2.0, 0.0)])?
+}
+
+priv const TEETH: u64 = 24
+
+/// A heat-set insert: a round body with two rings of teeth.
+pub fn heat_set_insert(size: Size) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let (d, h, _) = size.insert
+    let depth = std.f64.min(0.25, 0.05 * d)
+    let teeth: Vec<(f64, f64)> = []
+    for i in 0..2 * TEETH {
+        let r = d / 2.0 - if i % 2 == 1 { depth } else { 0.0 }
+        let angle = std.f64.PI * i.to_f64() / TEETH.to_f64()
+        teeth.push((r * std.f64.cos(angle), r * std.f64.sin(angle)))
+    }
+    let body = badbloodcad.cylinder(h: h, d: d - 2.0 * depth, segments: ROUND)?.translate(z: -h)?
+    for z0 in [-0.45 * h, -0.9 * h] { body = body.add(prism(teeth, 0.35 * h, z0)?)? }
+    body.cut(badbloodcad.cylinder(h: h + 2.0, d: size.d, segments: ROUND)?.translate(z: -h - 1.0)?)?
+}
+
+pub fn nut_name(size: Size, shape: NutShape, thread: Thread) -> str {
+    "${thread_label(size, thread)} ${if shape == .Hex { "hex" } else { "square" }} nut"
+}
+pub fn washer_name(size: Size) -> str { "${size.name} washer" }
+pub fn insert_name(size: Size, thread: Thread) -> str { "${thread_label(size, thread)} heat-set insert" }
+
+test "an M3 hex nut agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(machine_nut(System.Metric.size("M3")?, .Hex)?, 45.908843985, [-2.75, -3.175426, -2.4, 2.75, 3.175426, 0.0])?
+    }
+}
+
+test "an imperial 1/4 hex nut agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(machine_nut(System.Imperial.size("1/4")?, .Hex)?, 418.170153336, [-5.556, -6.415516, -5.556, 5.556, 6.415516, 0.0])?
+    }
+}
+
+test "an M3 square nut agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(machine_nut(System.Metric.size("M3")?, .Square)?, 41.726549753, [-2.75, -2.75, -1.8, 2.75, 2.75, 0.0])?
+    }
+}
+
+test "an imperial 1/4 square nut agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(machine_nut(System.Imperial.size("1/4")?, .Square)?, 437.186489062, [-5.556, -5.556, -4.762, 5.556, 5.556, 0.0])?
+    }
+}
+
+test "an M3 washer agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(flat_washer(System.Metric.size("M3")?)?, 15.221016407, [-3.5, -3.5, -0.5, 3.5, 3.5, 0.0])?
+    }
+}
+
+test "an imperial 1/4 washer agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(flat_washer(System.Imperial.size("1/4")?)?, 260.737417895, [-7.9375, -7.9375, -1.651, 7.9375, 7.9375, 0.0])?
+    }
+}
+
+test "an M3 insert agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(heat_set_insert(System.Metric.size("M3")?)?, 42.236720799, [-2.3, -2.3, -5.7, 2.3, 2.3, 0.0])?
+    }
+}
+
+test "an imperial 1/4 insert agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(heat_set_insert(System.Imperial.size("1/4")?)?, 209.731099458, [-4.5085, -4.5085, -7.62, 4.5085, 4.5085, 0.0])?
+    }
+}
+
+test "each size of the two systems has a hex nut" {
+    provide { badbloodcad.Kernel.Exact } {
+        for system in [System.Metric, .Imperial] { for size in system.sizes() { assert !machine_nut(size, .Hex)?.is_empty()? } }
+    }
+}
+
+test "each size of the two systems has a square nut" {
+    provide { badbloodcad.Kernel.Exact } {
+        for system in [System.Metric, .Imperial] { for size in system.sizes() { assert !machine_nut(size, .Square)?.is_empty()? } }
+    }
+}
+
+test "each size of the two systems has a washer" {
+    provide { badbloodcad.Kernel.Exact } {
+        for system in [System.Metric, .Imperial] { for size in system.sizes() { assert !flat_washer(size)?.is_empty()? } }
+    }
+}
+
+test "nut_size gives the width and the height of a hex nut" { assert nut_size(System.Metric.size("M3")?, .Hex) == (5.5, 2.4) }
+
+test "nut_size gives the width and the height of a square nut" { assert nut_size(System.Metric.size("M3")?, .Square) == (5.5, 1.8) }
+
+test "a hex nut has 6 corners" { assert nut_corners(.Hex, 5.5).len() == 6 }
+
+test "a square nut has its corners at half of its width" { assert nut_corners(.Square, 5.0)[2] == (2.5, 2.5) }
+
+test "a ring of an insert has 24 teeth" { assert TEETH == 24 }
+
+test "the name of a metric nut has the pitch of a fine thread and the shape" { assert nut_name(System.Metric.size("M3")?, .Hex, .Fine) == "M3x0.35 hex nut" }
+
+test "the name of an imperial nut has the threads per inch and the shape" {
+    assert nut_name(System.Imperial.size("#6")?, .Square, .Coarse) == "#6-32 square nut"
+}
+
+test "the name of a washer has the size of the screw" { assert washer_name(System.Metric.size("M3")?) == "M3 washer" }
+
+test "the name of a metric insert has the size of the screw" { assert insert_name(System.Metric.size("M3")?, .Coarse) == "M3 heat-set insert" }
+
+test "the name of an imperial insert has the threads per inch of a fine thread" {
+    assert insert_name(System.Imperial.size("#6")?, .Fine) == "#6-40 heat-set insert"
+}

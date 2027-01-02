@@ -1,0 +1,73 @@
+/// One reagent of a fastener.
+namespace grimoire
+
+@derive(Copy, Eq)
+pub enum Role { Screw, Washer, End, Magnet }
+
+pub struct FastenerPart {
+    pub name: str
+    pub solid: badbloodcad.Solid
+    /// The seat, and the direction from the seat to the head.
+    pub at: (f64, f64, f64)
+    pub axis: (f64, f64, f64)
+    /// The line of the exploded view.
+    pub direction: (f64, f64, f64)
+    pub color: str
+    pub role: Role
+    pub spin: f64 = 0.0
+    pub is_phantom: bool = false
+    /// The item goes into its pocket during the print.
+    pub is_entrapped: bool = false
+}
+
+/// The solid at its place in the model.
+pub fn FastenerPart.placed(p: FastenerPart) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } { seated(p.solid, p.spin, p.axis, p.at)? }
+
+/// Turn a solid around its axis, then put it on its seat.
+priv fn seated(s: badbloodcad.Solid, spin: f64, axis: (f64, f64, f64), at: (f64, f64, f64)) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let turned = if spin == 0.0 { s } else { s.rotate(z: spin)? }
+    turned.orient(axis, origin: at)?
+}
+
+/// A bar along x that turns 90 degrees. For the tests.
+priv fn fastener_part_bar() -> FastenerPart needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let bar = badbloodcad.cube(4.0, 1.0, 1.0, center: true)?
+    FastenerPart { name: "bar", solid: bar, at: (0.0, 0.0, 7.0), axis: UP, direction: UP, color: STEEL.clone(), role: .Screw, spin: 90.0 }
+}
+
+test "a part turns by its spin and goes to its place" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(fastener_part_bar()?.placed()?, 4.0, [-0.5, -2.0, 6.5, 0.5, 2.0, 7.5])?
+    }
+}
+
+test "a part is not a phantom if the caller does not ask for it" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert !fastener_part_bar()?.is_phantom
+    }
+}
+
+test "a part is not entrapped if the caller does not ask for it" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert !fastener_part_bar()?.is_entrapped
+    }
+}
+
+test "a part with no spin does not turn" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(seated(fastener_part_bar()?.solid, 0.0, UP, ORIGIN)?, 4.0, [-2.0, -0.5, -0.5, 2.0, 0.5, 0.5])?
+    }
+}
+
+test "a part goes to the x, the y, and the z of its seat" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(seated(fastener_part_bar()?.solid, 0.0, UP, (10.0, 20.0, 30.0))?, 4.0, [8.0, 19.5, 29.5, 12.0, 20.5, 30.5])?
+    }
+}
+
+test "the z axis of a part points along its axis" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = seated(badbloodcad.cube(1.0, 1.0, 5.0)?, 0.0, (0.0, 1.0, 0.0), ORIGIN)?.bounds()?
+        assert is_near(b.y0, 0.0) && is_near(b.y1, 5.0)
+    }
+}

@@ -1,0 +1,139 @@
+/// The labels and the dimensions on a picture.
+namespace grimoire
+
+priv const SOFT_COLOR: str = "#5a6672"
+
+/// Draw a label or a dimension. `size` is the height of the text in pixels.
+priv fn add_mark(mut d: Drawing, fonts: Fonts, view: View, mark: Mark, size: f64) {
+    let (w, h) = (view.width.to_f64(), view.height.to_f64())
+    match mark {
+        .Callout { point, text, at, anchor } => add_callout(mut d, fonts, project(view, point), text, (at.0 * w, at.1 * h), anchor, size),
+        .Dimension { start, end, text, offset } => add_dimension(mut d, fonts, (project(view, start), project(view, end)), text, (offset.0 * w, offset.1 * h), size),
+    }
+}
+
+/// A label with a line to the point `tip`.
+priv fn add_callout(mut d: Drawing, fonts: Fonts, tip: (f64, f64), words: str, at: (f64, f64), anchor: Anchor, size: f64) {
+    let from = (at.0 + if anchor == .Start { -0.3 * size } else { 0.3 * size }, at.1)
+    // the edge makes the line visible on a dark part
+    d.line(from, tip, PAPER_COLOR, 6.0)
+    d.line(from, tip)
+    d.circle(tip, 0.18 * size, INK_COLOR, 2.0)
+    let lines = words.split("\n")
+    for k in 0..lines.len() {
+        let style = TextStyle { size, before: if anchor == .Start { 0.0 } else { 1.0 }, is_bold: k == 0, has_halo: true }
+        d.text(fonts, (at.0, at.1 + 1.2 * k.to_f64() * size), lines[k], style)
+    }
+}
+
+/// A dimension line between two points. The line is at the distance `offset` from them.
+priv fn add_dimension(mut d: Drawing, fonts: Fonts, ends: ((f64, f64), (f64, f64)), words: str, offset: (f64, f64), size: f64) {
+    let (a, b) = ends
+    let (p, q) = ((a.0 + offset.0, a.1 + offset.1), (b.0 + offset.0, b.1 + offset.1))
+    d.line(a, p, SOFT_COLOR, 1.5)
+    d.line(b, q, SOFT_COLOR, 1.5)
+    d.line(p, q, INK_COLOR, 3.0)
+    let part = 0.25 * size / std.f64.max(distance(p, q), 1e-9)
+    let across = (-(q.1 - p.1) * part, (q.0 - p.0) * part)
+    for e in [p, q] { d.line((e.0 - across.0, e.1 - across.1), (e.0 + across.0, e.1 + across.1), INK_COLOR, 3.0) }
+    let middle = ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0)
+    let half = fonts.width(words, size, true) / 2.0 + 0.3 * size
+    d.rect((middle.0 - half, middle.1 - 0.65 * size), (middle.0 + half, middle.1 + 0.65 * size), PAPER_COLOR)
+    d.text(fonts, middle, words, TextStyle { size, before: 0.5, is_bold: true })
+}
+
+/// The marks of a label or a dimension on a white picture of 400 x 200 pixels. The view shows a rectangle of 40 x 20 mm from above.
+/// The text has the size 10. For the tests.
+priv fn labels_drawing(mark: Mark) -> Drawing fails { Error } {
+    let v = view_of([(0.0, 0.0, 0.0), (40.0, 20.0, 0.0)], (0.0, 90.0), size: 400.0, margin: 0.0)
+    let d = drawing_blank()
+    add_mark(mut d, font_for_tests()?, v, mark, 10.0)
+    d
+}
+
+/// The two ends of a line. For the tests.
+priv fn labels_ends(ink: Ink) -> ((f64, f64), (f64, f64)) {
+    let .Line { from, to, .. } = ink else { return ((0.0, 0.0), (0.0, 0.0)) }
+    (from, to)
+}
+
+/// The place and the style of a text. For the tests.
+priv fn labels_text(ink: Ink) -> ((f64, f64), str, TextStyle) {
+    let .Text { at, line, style, .. } = ink else { return ((0.0, 0.0), "", TextStyle { size: 0.0 }) }
+    (at, line.clone(), style.clone())
+}
+
+test "the line of a label goes from the text to the point" {
+    let (from, to) = labels_ends(labels_drawing(callout((10.0, 5.0, 0.0), "Hole", (0.5, 0.5)))?.inks[1])
+    assert is_at(from, (197.0, 100.0)) && is_at(to, (100.0, 150.0))
+}
+
+test "the line of a label with its text on the left starts on the right side of the text" {
+    let (from, _) = labels_ends(labels_drawing(callout((10.0, 5.0, 0.0), "Hole", (0.5, 0.5), .End))?.inks[1])
+    assert is_at(from, (203.0, 100.0))
+}
+
+test "a wide white line makes the line of a label visible" {
+    let d = labels_drawing(callout((10.0, 5.0, 0.0), "Hole", (0.5, 0.5)))?
+    assert d.inks[0] is .Line { color, width, .. } && color == PAPER_COLOR && width == 6.0
+}
+
+test "a label has a dot at its point" {
+    let d = labels_drawing(callout((10.0, 5.0, 0.0), "Hole", (0.5, 0.5)))?
+    assert d.inks[2] is .Circle { center, radius, .. } && is_at(center, (100.0, 150.0)) && radius == 0.18 * 10.0
+}
+
+test "the text of a label starts at its position" {
+    let (at, line, style) = labels_text(labels_drawing(callout(ORIGIN, "Hole", (0.5, 0.25)))?.inks[3])
+    assert at == (200.0, 50.0) && line == "Hole" && style.before == 0.0 && style.size == 10.0
+}
+
+test "the text of a label with the anchor End ends at its position" { assert labels_text(labels_drawing(callout(ORIGIN, "Hole", (0.5, 0.25), .End))?.inks[3]).2.before == 1.0 }
+
+test "the text of a label has a halo" { assert labels_text(labels_drawing(callout(ORIGIN, "Hole", (0.5, 0.25)))?.inks[3]).2.has_halo }
+
+test "the second line of a label is below the first line" {
+    let d = labels_drawing(callout(ORIGIN, "Hole\nfor M3", (0.5, 0.25)))?
+    let (at, line, _) = labels_text(d.inks[4])
+    assert d.inks.len() == 5 && at == (200.0, 62.0) && line == "for M3"
+}
+
+test "only the first line of a label is bold" {
+    let d = labels_drawing(callout(ORIGIN, "Hole\nfor M3", (0.5, 0.25)))?
+    assert labels_text(d.inks[3]).2.is_bold && !labels_text(d.inks[4]).2.is_bold
+}
+
+test "a label outside the picture makes the paper larger" { assert labels_drawing(callout(ORIGIN, "Hole", (1.25, 0.5)))?.high.0 == 532.0 }
+
+/// The marks of a dimension of 40 mm, 20 pixels above its points. For the tests.
+priv fn labels_dimension() -> Drawing fails { Error } { labels_drawing(dimension((0.0, 10.0, 0.0), (40.0, 10.0, 0.0), "40 mm", (0.0, -0.1)))? }
+
+test "two lines join a dimension to its points" {
+    let d = labels_dimension()?
+    let ((a, b), (c, e)) = (labels_ends(d.inks[0]), labels_ends(d.inks[1]))
+    assert is_at(a, (0.0, 100.0)) && is_at(b, (0.0, 80.0)) && is_at(c, (400.0, 100.0)) && is_at(e, (400.0, 80.0))
+}
+
+test "the line of a dimension is at its offset" {
+    let (from, to) = labels_ends(labels_dimension()?.inks[2])
+    assert is_at(from, (0.0, 80.0)) && is_at(to, (400.0, 80.0))
+}
+
+test "a dimension has a short line across each of its ends" {
+    let d = labels_dimension()?
+    let ((a, b), (c, _)) = (labels_ends(d.inks[3]), labels_ends(d.inks[4]))
+    assert is_at(a, (0.0, 77.5)) && is_at(b, (0.0, 82.5)) && is_at(c, (400.0, 77.5))
+}
+
+test "the text of a dimension is in the middle of its line" {
+    let (at, line, style) = labels_text(labels_dimension()?.inks[6])
+    assert is_at(at, (200.0, 80.0)) && line == "40 mm" && style.before == 0.5 && style.is_bold
+}
+
+test "the text of a dimension has white paper behind it" {
+    // 4 bold letters of 7 pixels, a space of 3 pixels, and 3 pixels on each side
+    let .Rect { low, high, fill, .. } = labels_dimension()?.inks[5].clone() else { assert false }
+    assert is_at(low, (181.5, 73.5)) && is_at(high, (218.5, 86.5)) && fill == PAPER_COLOR
+}
+
+test "a dimension between two equal points has no error" { assert labels_drawing(dimension(ORIGIN, ORIGIN, "0 mm"))?.inks.len() == 7 }

@@ -1,0 +1,152 @@
+/// What a chapter makes, without files: the answer of `part-grimoire scry` for one aspect.
+namespace grimoire
+
+@derive(std.Json)
+pub struct SeenTalisman {
+    pub name: str
+    pub exact: bool
+    pub volume_cm3: f64
+}
+
+/// A rite, and the number of its items.
+@derive(std.Json)
+pub struct SeenRite {
+    pub key: str
+    pub items: u64
+}
+
+@derive(std.Json)
+pub struct Seen {
+    /// The value of each axis.
+    pub aspect: std.json.Value
+    pub tag: str
+    pub talismans: Vec<SeenTalisman>
+    pub rites: Vec<SeenRite>
+    pub reagent_cost: f64
+    /// The reagents that have no price in the rubric.
+    pub unpriced: Vec<str>
+}
+
+/// The start of the line that has the answer. The page program writes the line after the byte `ASK`.
+pub const SEEN: str = "{\"seen\":"
+
+priv fn look_at(aspect: Aspect, talismans: Talismans, bound: Bound, rubric: Rubric) -> Seen needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let bom = gather_bom(bound, rubric)?
+    let text = json_object([(e.key.clone(), json_value(e.value)) for e in aspect.values])
+    let .Ok(values) = try std.json.Value.parse(text) else { fail Error { message: "can not write the aspect as JSON" } }
+    let list: Vec<SeenTalisman> = []
+    for t in talismans.list { list.push(SeenTalisman { name: t.name.clone(), exact: t.solid.is_exact()?, volume_cm3: rounded(t.solid.volume()? / 1000.0, 2) }) }
+    let rites: Vec<SeenRite> = []
+    for r in bound.rites {
+        let n: u64 = 0
+        for i in bound.items { if i.rite == r.key { n += 1 } }
+        rites.push(SeenRite { key: r.key.clone(), items: n })
+    }
+    Seen { aspect: values, tag: aspect.tag(), talismans: list, rites, reagent_cost: rounded(bom.total(), 2), unpriced: bom.unpriced() }
+}
+
+/// Send the answer to the program that started this program.
+priv fn send_seen(seen: Seen) needs { std.sys.Stdio } { send("$SEEN${std.json.encode(seen)}}") }
+
+/// The answer in a line of the page program.
+pub fn read_seen(line: str) -> Seen fails { Error } {
+    let .Ok(seen) = try std.json.decode<Seen>(line[SEEN.len()..line.len() - 1]) else { fail Error { message: "wrong answer $line" } }
+    seen
+}
+
+/// What scry sees in a chapter with two axes, a talisman, two pins with a price, and a nut without a price.
+priv fn scry_chapter() -> Seen needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let rubric = read_rubric("$HEAD[aspects]\nsize = [1.5, 2]\nend = ['a']\n[reagents.pin]\nprice = 3\npack = 2\n", "r.toml")?
+    let parts = Talismans.of([("base", badbloodcad.cube(10.0, 10.0, 25.0)?)])
+    let one = badbloodcad.cube(1.0, 1.0, 1.0)?
+    let r = Ritual.new()
+    r.rite("one")?
+    r.rite("two")?
+    r.talisman("base", parts.list[0].solid)?
+    for i in 0..2u64 { r.reagent("pin", at: (i.to_f64(), 0.0, 0.0), solid: .Some(one), rite: "one")? }
+    r.reagent("nut", at: (0.0, 0.0, 0.0), solid: .Some(one), rite: "one")?
+    look_at(each_aspect(rubric.aspects)[0], parts, r.bind(rubric)?, rubric)?
+}
+
+test "scry gives the value of each axis" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = scry_chapter()?
+        assert s.aspect.encode() == "{\"size\":1.5,\"end\":\"a\"}"
+    }
+}
+
+test "scry gives the tag of the aspect" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = scry_chapter()?
+        assert s.tag == "--size-1.5--end-a"
+    }
+}
+
+test "scry gives the name of each talisman" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = scry_chapter()?
+        assert [t.name.clone() for t in s.talismans] == ["base"]
+    }
+}
+
+test "scry tells that a talisman is exact" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = scry_chapter()?
+        assert s.talismans[0].exact
+    }
+}
+
+test "scry tells that a talisman is only a mesh" {
+    provide { badbloodcad.Kernel.Mesh } {
+        let s = scry_chapter()?
+        assert !s.talismans[0].exact
+    }
+}
+
+test "scry gives the volume of a talisman in cm³" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = scry_chapter()?
+        assert s.talismans[0].volume_cm3 == 2.5
+    }
+}
+
+test "scry gives each rite with the number of its items" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = scry_chapter()?
+        assert [(r.key.clone(), r.items) for r in s.rites] == [("one", 3), ("two", 0)]
+    }
+}
+
+test "scry gives the reagents without a price" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = scry_chapter()?
+        assert s.unpriced == ["nut"]
+    }
+}
+
+test "scry gives the cost of the pins and of the filament in dollars" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = scry_chapter()?
+        // two pins cost 3 dollars, and 3.1 g of filament cost 0.062 dollars
+        assert s.reagent_cost == 3.06
+    }
+}
+
+test "the answer of scry is a line that starts with the byte of a question" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        send_seen(scry_chapter()?)
+        let line = std.sys.Stdio.CaptureControl.stdout_text()?
+        assert line.starts_with("\u{1}$SEEN")
+    }
+}
+
+test "the answer of scry keeps all its values in its line" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let seen = scry_chapter()?
+        send_seen(seen)
+        let line = std.sys.Stdio.CaptureControl.stdout_text()?
+        assert std.json.encode(read_seen(std.text.trim(line[1..]).clone())?) == std.json.encode(seen)
+    }
+}
+
+test "a line that is not JSON is a wrong answer of scry" { assert error_message(try read_seen("{\"seen\":x}")) == "wrong answer {\"seen\":x}" }

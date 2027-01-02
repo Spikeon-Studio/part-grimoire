@@ -1,0 +1,144 @@
+/// The command `augur`: examine the programs and the files that the other commands use.
+namespace grimoire_cli
+
+pub fn read_signs() -> Signs needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let rows: Vec<Sign> = [compiler_sign(), packages_sign(), viewer_sign(), browser_sign(), font_sign(), glass_sign()]
+    let is_xvfb_known = false
+    for s in grimoire.slicers() {
+        let is_required = s.key == "bambu"
+        let (row, program) = slicer_sign(s, is_required)
+        rows.push(row)
+        let .Some(p) = program else { continue }
+        if p.backend != .Docker && !is_xvfb_known {
+            is_xvfb_known = true
+            let is_there = has_program("xvfb-run")
+            rows.push(Sign { ok: is_there, what: "xvfb-run (a headless slicer)", detail: if is_there { "" } else { "install the xvfb package" }, required: true })
+        }
+        let what = "the lore of the familiar ${s.key} (${s.label} profiles)"
+        rows.push(match try p.presets() {
+            .Ok(all) => Sign { ok: true, what, detail: "${all.names("machine").len()} printers", required: is_required },
+            .Err(e) => Sign { ok: false, what, detail: e.message, required: is_required },
+        })
+    }
+    let failed: u64 = 0
+    for r in rows { if !r.ok && r.required { failed += 1 } }
+    Signs { version: grimoire.VERSION.clone(), rows, failed }
+}
+
+/// The slicer. `.None` for the program: this computer does not have it.
+priv fn slicer_sign(s: grimoire.Slicer, is_required: bool) -> (Sign, Option<SlicerProgram>) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let what = "the familiar ${s.key} (${s.label})"
+    match try find_slicer(s.key, 600) {
+        .Ok(p) => (Sign { ok: true, what, detail: p.backend.text(), required: is_required }, .Some(p)),
+        .Err(e) => (Sign { ok: false, what, detail: if is_required { e.message } else { "optional: ${e.message}" }, required: is_required }, .None),
+    }
+}
+
+/// The signs of a computer that has only the compiler. For the tests.
+priv fn signs_of_empty_computer() -> Signs needs { std.sys.Process } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("GRIMOIRE_HOME", "/g")
+        std.sys.Env.TestControl.set("PART_GRIMOIRE_FAMILIAR", "x")
+        read_signs()
+    }
+}
+
+test "the signs of a computer without a slicer have eight rows" {
+    provide { std.sys.SystemProcess } {
+        assert signs_of_empty_computer().rows.len() == 8
+    }
+}
+
+test "the signs have the version of part-grimoire" {
+    provide { std.sys.SystemProcess } {
+        assert signs_of_empty_computer().version == grimoire.VERSION
+    }
+}
+
+test "a missing Bambu Studio is a missing required dependency" {
+    provide { std.sys.SystemProcess } {
+        let bambu = signs_of_empty_computer().rows[6]
+        assert bambu.what == "the familiar bambu (Bambu Studio)"
+        assert !bambu.ok
+        assert bambu.required
+    }
+}
+
+test "the signs count the missing required dependencies" {
+    provide { std.sys.SystemProcess } {
+        assert signs_of_empty_computer().failed >= 2
+    }
+}
+
+test "a missing Anycubic Slicer Next is only a warning" {
+    provide { std.sys.SystemProcess } {
+        let anycubic = signs_of_empty_computer().rows[7]
+        assert !anycubic.ok
+        assert !anycubic.required
+    }
+}
+
+test "the sign of a missing Anycubic Slicer Next says that it is optional" {
+    provide { std.sys.SystemProcess } {
+        assert signs_of_empty_computer().rows[7].detail.starts_with("optional: the familiar (Anycubic Slicer Next) is not installed")
+    }
+}
+
+/// The signs of a computer that has Bambu Studio, and an Anycubic Slicer Next without profiles. For the tests.
+priv fn signs_with_slicers() -> Signs needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { grimoire.Error, std.sys.IoError } {
+    provide { std.sys.Env.Test } {
+        let folder = work_folder("/tmp")
+        answer_use_slicer(folder, "[familiar.anycubic]\nbackend = 'native'\ncommand = 'x'\nprofiles = '/none'\n")?
+        let s = read_signs()
+        remove_folder(folder)?
+        s
+    }
+}
+
+test "the sign of a slicer shows how the program starts it" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = signs_with_slicers()?
+        assert s.rows[6].ok
+        assert s.rows[6].detail == "native"
+    }
+}
+
+test "a slicer without a container needs xvfb-run" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = signs_with_slicers()?
+        assert s.rows[7].what == "xvfb-run (a headless slicer)"
+        assert !s.rows[7].ok
+    }
+}
+
+test "the sign of the profiles shows the number of the printers" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = signs_with_slicers()?
+        assert s.rows[8].what == "the lore of the familiar bambu (Bambu Studio profiles)"
+        assert s.rows[8].ok
+        assert s.rows[8].detail.ends_with(" printers")
+    }
+}
+
+test "two slicers that need xvfb-run have only one sign for it" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = signs_with_slicers()?
+        assert s.rows.len() == 11
+        assert s.rows[9].ok
+    }
+}
+
+test "an Anycubic Slicer Next without profiles is only a warning" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = signs_with_slicers()?
+        assert !s.rows[10].ok
+        assert !s.rows[10].required
+    }
+}
+
+test "the sign of a slicer without profiles gives the cause" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = signs_with_slicers()?
+        assert s.rows[10].detail == "/none: no Anycubic profiles"
+    }
+}

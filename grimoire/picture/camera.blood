@@ -1,0 +1,69 @@
+/// The directions of a camera.
+namespace grimoire
+
+/// The directions of a camera in space. `right` and `up` are the directions of the picture.
+@derive(Copy)
+priv struct Axes {
+    priv forward: (f64, f64, f64)
+    priv right: (f64, f64, f64)
+    priv up: (f64, f64, f64)
+}
+
+/// A camera is (azimuth, elevation) in degrees. With the azimuth 0 it looks along +y.
+priv fn camera_axes(camera: (f64, f64)) -> Axes {
+    let (az, el) = (camera.0 * std.f64.PI / 180.0, camera.1 * std.f64.PI / 180.0)
+    let forward = (-std.f64.sin(az) * std.f64.cos(el), std.f64.cos(az) * std.f64.cos(el), -std.f64.sin(el))
+    let across = cross(forward, UP)
+    let n = length(across)
+    // a camera that looks straight down has no `across`
+    let right: (f64, f64, f64) = if n < 1e-6 { (std.f64.cos(az), std.f64.sin(az), 0.0) } else { (across.0 / n, across.1 / n, across.2 / n) }
+    Axes { forward, right, up: cross(right, forward) }
+}
+
+priv fn is_close(a: (f64, f64, f64), b: (f64, f64, f64)) -> bool { length(moved(a, b, -1.0)) < 1e-6 }
+
+test "a camera with the azimuth 0 and the elevation 0 looks along +y" {
+    let front = camera_axes((0.0, 0.0))
+    assert is_close(front.forward, (0.0, 1.0, 0.0))
+}
+
+test "the right side of a camera with the azimuth 0 is +x" {
+    let front = camera_axes((0.0, 0.0))
+    assert is_close(front.right, (1.0, 0.0, 0.0))
+}
+
+test "the top of a camera with the elevation 0 is +z" {
+    let front = camera_axes((0.0, 0.0))
+    assert is_close(front.up, UP)
+}
+
+test "a camera at the left and above looks to the right and down" {
+    // the Python version gives the numbers of the camera (-50, 30)
+    let a = camera_axes((-50.0, 30.0))
+    assert is_close(a.forward, (0.66341395, 0.5566704, -0.5))
+}
+
+test "the right side of a camera at the left and above is horizontal" {
+    let a = camera_axes((-50.0, 30.0))
+    assert is_close(a.right, (0.64278761, -0.76604444, 0.0))
+}
+
+test "the top of a camera at the left and above points up and away from it" {
+    let a = camera_axes((-50.0, 30.0))
+    assert is_close(a.up, (0.38302222, 0.3213938, 0.8660254))
+}
+
+test "a camera with the elevation 90 looks straight down" {
+    let a = camera_axes((90.0, 90.0))
+    assert is_close(a.forward, (0.0, 0.0, -1.0))
+}
+
+test "the right side of a camera that looks straight down turns with the azimuth" {
+    let a = camera_axes((90.0, 90.0))
+    assert is_close(a.right, (0.0, 1.0, 0.0))
+}
+
+test "the top of a camera that looks straight down turns with the azimuth" {
+    let a = camera_axes((90.0, 90.0))
+    assert is_close(a.up, (-1.0, 0.0, 0.0))
+}

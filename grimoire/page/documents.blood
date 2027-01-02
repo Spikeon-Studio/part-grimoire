@@ -1,0 +1,187 @@
+/// The bill of materials, the page text, and the build record.
+namespace grimoire
+
+pub fn Page.add_bom(mut p: Page, bom: Bom) fails { std.json.Bad } {
+    p.files.push(file("bom.csv", std.bytes.of_str(bom.csv()), "bill of materials as CSV"))
+    p.files.push(file("bom.json", std.bytes.of_str(bom.json()?), "bill of materials as JSON"))
+    let text = "# Bill of materials: ${p.build.rubric.chapter.title}\n\n${bom.markdown()}"
+    p.files.push(file("bom.md", std.bytes.of_str(text), "bill of materials as Markdown"))
+}
+
+/// The page text and the build record. The text has a list of all the files, and the record has their checksums.
+pub fn Page.add_text(mut p: Page, talismans: Talismans, bound: Bound, bom: Bom) needs { badbloodcad.Kernel } fails { badbloodcad.Error, std.json.Bad } {
+    let has_text = p.build.rubric.wants("text")
+    if has_text { p.files.push(file("README.md", [], "the page text (documentation)")) }
+    let record = file("build.json", [], "the build record: build hash, cameras, warnings, and file checksums")
+    if has_text {
+        let list = p.files.clone()
+        list.push(record.clone())
+        let facts = PageFacts {
+            build: p.build.clone(), bound: bound.clone(), bom: bom.clone(), parts: part_rows(talismans, bom, p.files)?, files: list,
+            size: size_text(box_of([i.solid for i in bound.items])?),
+        }
+        let last = p.files.len() - 1
+        p.files[last].bytes = std.bytes.of_str(page_text(facts))
+    }
+    let text = record_text(p.build, p.files)?
+    p.files.push(PageFile { bytes: std.bytes.of_str(text), ..record })
+}
+
+/// The rows of the table of the printed parts.
+priv fn part_rows(talismans: Talismans, bom: Bom, files: Vec<PageFile>) -> Vec<PartFiles> needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let out: Vec<PartFiles> = []
+    for t in talismans.list {
+        let links: Vec<(str, str)> = []
+        for (kind, folder) in [("stl", "parts"), ("step", "parts"), ("dxf", "outlines")] {
+            let path = "$folder/${slug(t.name)}.$kind"
+            if files.any({ f => f.path == path }) { links.push((kind.clone(), path)) }
+        }
+        let grams: Option<f64> = .None
+        for l in bom.lines { if l.name == t.name { grams = l.grams } }
+        out.push(PartFiles { name: t.name.clone(), size: size_text(t.solid.bounds()?), grams, links })
+    }
+    out
+}
+
+/// A page with the title `T` and the bill of materials of one pin.
+priv fn documents_bom() -> Page fails { Error, std.json.Bad } {
+    let p = test_page("title = \"T\"")?
+    p.add_bom(Bom { lines: [test_line("a", false, 1, .Some(1.0))] })?
+    p
+}
+
+test "the bill of materials has three files" {
+    let p = documents_bom()?
+    assert paths(p) == ["bom.csv", "bom.json", "bom.md"]
+}
+
+test "the CSV file of a page has the lines of the bill of materials" {
+    let p = documents_bom()?
+    assert p.files[0].bytes == std.bytes.of_str(Bom { lines: [test_line("a", false, 1, .Some(1.0))] }.csv())
+}
+
+test "the JSON file of a page has the lines of the bill of materials" {
+    let p = documents_bom()?
+    assert p.files[1].bytes == std.bytes.of_str(Bom { lines: [test_line("a", false, 1, .Some(1.0))] }.json()?)
+}
+
+test "the Markdown file of a page has the lines of the bill of materials" {
+    let p = documents_bom()?
+    assert p.files[2].bytes.to_str()?.contains("\n| a |")
+}
+
+test "the Markdown file of the bill of materials starts with the title of the chapter" {
+    let p = documents_bom()?
+    assert p.files[2].bytes.to_str()?.starts_with("# Bill of materials: T\n\n| Item |")
+}
+
+/// The page of `test_chapter` with the file `a.txt`, the page text, and the build record.
+priv fn documents_page() -> Page needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error, std.json.Bad } {
+    let p = test_page("")?
+    let (t, b) = test_chapter(p.build.rubric)?
+    p.files.push(file("a.txt", std.bytes.of_str("abc"), "a file"))
+    p.add_text(t, b, gather_bom(b, p.build.rubric)?)?
+    p
+}
+
+test "the page text and the build record are the last files of a page" {
+    provide { badbloodcad.Kernel.Exact } {
+        let p = documents_page()?
+        assert paths(p) == ["a.txt", "README.md", "build.json"]
+    }
+}
+
+test "the page text does not change the note of a different file" {
+    provide { badbloodcad.Kernel.Exact } {
+        let p = documents_page()?
+        assert p.files[0].note == "a file"
+    }
+}
+
+test "the page text has a list of all the files, also of the page text and the build record" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = documents_page()?.files[1].bytes.to_str()?
+        assert text.contains("| [a.txt](a.txt) | a file |\n| [README.md](README.md) | the page text (documentation) |\n| [build.json](build.json) |")
+    }
+}
+
+test "the page text has the size of the assembled part" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = documents_page()?.files[1].bytes.to_str()?
+        assert text.contains("| Overall size | 10.0 × 10.0 × 5.0 mm |")
+    }
+}
+
+test "the page text has a row for each printed part" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = documents_page()?.files[1].bytes.to_str()?
+        assert text.contains("\n| Big Lid |") && text.contains("\n| base |")
+    }
+}
+
+test "the page text has the bill of materials" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = documents_page()?.files[1].bytes.to_str()?
+        assert text.contains("\n| pin |")
+    }
+}
+
+test "a page without the output `text` has only the build record" {
+    provide { badbloodcad.Kernel.Exact } {
+        let p = test_page("[page]\noutputs = [\"stl\"]")?
+        let (t, b) = test_chapter(p.build.rubric)?
+        p.add_text(t, b, gather_bom(b, p.build.rubric)?)?
+        assert paths(p) == ["build.json"]
+    }
+}
+
+test "the build record has the checksums of the files and of the page text" {
+    provide { badbloodcad.Kernel.Exact } {
+        let p = documents_page()?
+        let record = p.files[2].bytes.to_str()?
+        assert record.contains("\"a.txt\": \"900150983cd24fb0d6963f7d28e17f72\",\n    \"README.md\": \"${md5_text(p.files[1].bytes)}\"\n")
+    }
+}
+
+/// The rows of the printed parts of `test_chapter`. The page has only the STL files.
+priv fn documents_rows() -> Vec<PartFiles> needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let p = test_page("[page]\noutputs = [\"stl\"]")?
+    let (t, b) = test_chapter(p.build.rubric)?
+    p.add_parts(t)?
+    part_rows(t, gather_bom(b, p.build.rubric)?, p.files)?
+}
+
+test "the row of a printed part has the name of its talisman" {
+    provide { badbloodcad.Kernel.Exact } {
+        let rows = documents_rows()?
+        assert rows[0].name == "Big Lid"
+    }
+}
+
+test "the row of a printed part has its size" {
+    provide { badbloodcad.Kernel.Exact } {
+        let rows = documents_rows()?
+        assert rows[0].size == "10.0 × 10.0 × 1.0 mm"
+    }
+}
+
+test "the row of a printed part has a link to each of its files" {
+    provide { badbloodcad.Kernel.Exact } {
+        let rows = documents_rows()?
+        assert rows[0].links == [("stl", "parts/big-lid.stl")]
+    }
+}
+
+test "the row of a printed part has its mass in g" {
+    provide { badbloodcad.Kernel.Exact } {
+        let rows = documents_rows()?
+        assert std.f64.abs((rows[1].grams ?? 0.0) - 0.248) < 1e-9
+    }
+}
+
+test "the row of a printed part that is not in the bill of materials has no mass" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (t, _) = test_chapter(test_rubric("")?)?
+        assert part_rows(t, Bom { lines: [] }, [])?[1].grams is .None
+    }
+}

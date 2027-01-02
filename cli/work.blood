@@ -1,0 +1,91 @@
+/// The temporary folder in which a command builds the program of a chapter.
+namespace grimoire_cli
+
+/// Remove the workspace, and show the error. The result is the exit code.
+priv fn clean_up(work: str, result: Result<(), grimoire.Error>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    try { remove_folder(work)? } catch { e => std.sys.Stdio.eprintln("WARNING: can not remove $work: $e") }
+    if result is .Err(e) {
+        std.sys.Stdio.eprintln("\nERROR: ${e.message}")
+        return 1
+    }
+    0
+}
+
+/// A new name for each cast, and for each folder of a test. Two casts in two containers can have the same process
+/// number and the same compiler cache, and the compiler stops the first of two builds that have the same path.
+priv fn work_folder(parent: str) -> str needs { std.sys.Process, std.sys.Clock } { "$parent/grimoire-${std.sys.Process.pid()}-${std.sys.Clock.now()}" }
+
+/// Remove the folders of programs that stopped without a cleanup. The glass stops `oracle` with a signal, so `oracle`
+/// can not remove its own folder. The name of a folder has the process number.
+priv fn remove_old_work(temporary: str) needs { std.sys.Fs } {
+    let list: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(temporary)
+    if list is .Some(entries) {
+        for e in entries {
+            if e.kind != .Dir || !is_old_work(e.name) { continue }
+            let _: Option<()> = try remove_folder("$temporary/${e.name}")
+        }
+    }
+}
+
+/// True for the name `grimoire-<process>-<time>` if the process does not run.
+priv fn is_old_work(name: str) -> bool needs { std.sys.Fs } {
+    let parts = name.split("-")
+    if parts.len() != 3 || parts[0] != "grimoire" { return false }
+    let process: Option<u64> = try std.num.parse_u64(parts[1])
+    let time: Option<u64> = try std.num.parse_u64(parts[2])
+    process is .Some(n) && time is .Some(_) && grimoire.is_file("/proc/self/stat") && !grimoire.is_file("/proc/$n/stat")
+}
+
+/// The exit code and the errors after a command with this result. The command must remove its folder. For the tests.
+priv fn work_after(result: Result<(), grimoire.Error>) -> (u8, str) fails { std.sys.IoError, std.Malformed } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.Process.Test, std.sim.SimClockStore(), std.sim.SimClock, std.sys.Stdio.Capture } {
+        write_test_file("/w/a", "")?
+        let code = clean_up("/w", result)
+        assert !std.sys.Fs.exists("/w")?
+        (code, std.sys.Stdio.CaptureControl.stderr_text()?)
+    }
+}
+
+test "a command without an error removes its folder and gives the exit code 0" { assert work_after(.Ok(()))? == (0, "") }
+
+test "a command with an error removes its folder, shows the error, and gives the exit code 1" {
+    assert work_after(.Err(grimoire.Error { message: "bad" }))? == (1, "\nERROR: bad\n")
+}
+
+test "each cast has its own folder" {
+    provide { std.sys.SystemProcess, std.sim.SimClockStore(), std.sim.SimClock } {
+        let first = work_folder("/tmp")
+        std.sys.Clock.sleep(std.time.nanos(1))
+        assert first.starts_with("/tmp/grimoire-")
+        assert first != work_folder("/tmp")
+    }
+}
+
+/// The folders in `/t` after the removal of the old folders in `folder`. Only the process 7 runs.
+priv fn work_that_stays(folder: str) -> Vec<str> fails { std.sys.IoError } {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        for path in ["/proc/self/stat", "/proc/7/stat", "/t/grimoire-7-100/a", "/t/grimoire-8-100/a", "/t/grimoire-8-x/a", "/t/other-8-100/a", "/t/grimoire-8-100-2/a"] { write_test_file(path, "")? }
+        remove_old_work(folder)
+        let names = [e.name.clone() for e in std.sys.Fs.list("/t")?]
+        names.sort()
+        names
+    }
+}
+
+test "the program removes only the folders of programs that stopped" {
+    assert work_that_stays("/t")? == ["grimoire-7-100", "grimoire-8-100-2", "grimoire-8-x", "other-8-100"]
+}
+
+test "the program removes nothing if the temporary folder does not exist" { assert work_that_stays("/none")?.len() == 5 }
+
+test "a folder is old if its process does not run" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        for path in ["/proc/self/stat", "/proc/7/stat"] { write_test_file(path, "")? }
+        assert is_old_work("grimoire-8-100")
+        assert !is_old_work("grimoire-7-100")
+    }
+}
+
+test "a computer without /proc gives no answer, so the folders stay" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } { assert !is_old_work("grimoire-9-100") }
+}

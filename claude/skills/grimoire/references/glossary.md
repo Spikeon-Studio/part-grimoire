@@ -14,7 +14,7 @@ part-grimoire names its parts with grimoire terms. This table gives the plain me
 | Grimoire | A book of magic | This tool, and your collection of chapters |
 | Chapter | A section of a book | The folder of one part: the rubric and the incantation |
 | Rubric | The instructions in a manuscript, written in red ink | `rubric.toml`: the config file of the chapter |
-| Incantation | The words of a spell | The Python source that makes the solids |
+| Incantation | The words of a spell | The Blood code that makes the solids |
 | Aspect | One of the forms of a thing | A variant: one value for each axis in `[aspects]` |
 | Talisman | An object that a ritual makes | A printed piece |
 | Reagent | A material that a spell uses | A hardware item, or a line of the bill of materials |

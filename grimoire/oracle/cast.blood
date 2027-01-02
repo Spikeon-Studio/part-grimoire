@@ -1,0 +1,107 @@
+/// The build record and the files of the last cast.
+namespace grimoire
+
+/// What the build record of the last cast says.
+priv struct LastCast {
+    priv seal: str
+    priv auto: str
+    priv warnings: Vec<str>
+    priv times: Option<SliceTimes>
+}
+
+/// Read the build record of a page. A folder without a page has no record.
+priv fn last_cast(folder: str) -> Option<LastCast> needs { std.sys.Fs } fails { Error } {
+    let path = "$folder/build.json"
+    if !is_file(path) { return .None }
+    let f = Fields.parse(std.bytes.of_str(read_text(path)?)[..], path)?
+    let slice = if f.get("slice") is .Some(v) { v.encode() } else { "null" }
+    let times: Option<SliceTimes> = try std.json.decode<SliceTimes>(slice)
+    .Some(LastCast { seal: f.text_of("build_hash") ?? "", auto: f.text_of("auto") ?? "", warnings: f.texts_of("warnings"), times })
+}
+
+/// The files in the table "Contents of this page" of a page text.
+priv fn listed_files(text: str) -> Vec<PageFile> {
+    let out: Vec<PageFile> = []
+    let is_table = false
+    for line in text.split("\n") {
+        is_table = is_table || line == "## Contents of this page"
+        if !is_table || !line.starts_with("| [") || !line.ends_with(" |") { continue }
+        let row = line[3..line.len() - 2].clone()
+        let cells = row.split(") | ")
+        if cells.len() < 2 { continue }
+        let link = cells[0].split("](")
+        out.push(PageFile { path: link[0].clone(), bytes: [], note: std.text.join([c.clone() for c in cells[1..]], ") | ") })
+    }
+    out
+}
+
+test "the table of contents of a page gives the path and the note of each file" {
+    let text = "# T\n| [a.stl](a.stl) | no |\n## Contents of this page\n\n| File | Contents |\n| --- | --- |\n| [a.stl](a.stl) | a (big) | part |\n| [b/c.png](b/c.png) | (x) | y |\nMade by\n"
+    assert [(f.path.clone(), f.note.clone()) for f in listed_files(text)] == [("a.stl", "a (big) | part"), ("b/c.png", "(x) | y")]
+}
+
+test "a page without a table of contents has no files" { assert listed_files("# T\n| [a.stl](a.stl) | no |\n").is_empty() }
+
+/// Read a build record with this text. For the tests.
+priv fn cast_record(text: str) -> Option<LastCast> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/p")?
+    std.sys.Fs.write("/p/build.json", std.bytes.of_str(text))?
+    last_cast("/p")?
+}
+
+/// A build record with all the values. For the tests.
+priv const CAST_RECORD: str = "{\"build_hash\": \"abc\", \"auto\": \"fit\", \"warnings\": [\"w\"], \"slice\": {\"seconds\": 60, \"time\": \"0 h 1 min\", \"grams\": 2.5, \"plates\": 1}}"
+
+test "a folder without a page has no record of a cast" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } { assert last_cast("/p")? is .None }
+}
+
+test "the record of a cast has the build hash of the page" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        let .Some(c) = cast_record(CAST_RECORD)? else { assert false }
+        assert c.seal == "abc"
+    }
+}
+
+test "the record of a cast has the camera search" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        let .Some(c) = cast_record(CAST_RECORD)? else { assert false }
+        assert c.auto == "fit"
+    }
+}
+
+test "the record of a cast has the warnings" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        let .Some(c) = cast_record(CAST_RECORD)? else { assert false }
+        assert c.warnings == ["w"]
+    }
+}
+
+test "the record of a cast has the print times" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        let .Some(c) = cast_record(CAST_RECORD)? else { assert false }
+        assert c.times is .Some(t) && t.grams == 2.5
+    }
+}
+
+test "the record of a cast without a slicer has no print times" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        let .Some(c) = cast_record("{\"slice\": null}")? else { assert false }
+        assert c.times is .None
+    }
+}
+
+test "the record of a cast without a build hash has an empty one" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        let .Some(c) = cast_record("{\"slice\": null}")? else { assert false }
+        assert c.seal.is_empty()
+    }
+}
+
+test "a record of a cast that is not JSON is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.Fs.write("/p/build.json", std.bytes.of_str("x"))?
+        assert error_message(try last_cast("/p")) == "/p/build.json: expected a JSON value, found Token.Other at 1:1 (byte 0)"
+    }
+}

@@ -1,0 +1,108 @@
+/// The profiles that fit a printer.
+namespace grimoire
+
+/// The G-code that stops the print, if the profile of the printer has none.
+priv const PAUSE_GCODE: str = "M400 U1"
+
+/// True if the profile is for the printer. A profile without a list is for all the printers.
+priv fn Presets.fits(p: Presets, kind: str, name: str, printer: str) -> bool fails { Error } {
+    let printers = p.flat(kind, name)?.texts_of("compatible_printers")
+    printers.is_empty() || printers.contains(printer)
+}
+
+/// The names of the profiles of one kind that fit the printer. An empty printer accepts all of them.
+pub fn Presets.names_for(p: Presets, kind: str, printer: str) -> Vec<str> fails { Error } {
+    let out: Vec<str> = []
+    for name in p.names(kind) { if printer.is_empty() || kind == "machine" || p.fits(kind, name, printer)? { out.push(name.clone()) } }
+    out
+}
+
+/// The wanted profile, or the profile with the same name for this printer: `0.20mm Standard @B` becomes
+/// `0.20mm Standard @A`.
+pub fn Presets.pick(p: Presets, kind: str, wanted: str, printer: str) -> str fails { Error } {
+    if p.fits(kind, wanted, printer)? { return wanted.clone() }
+    let base = before_at(wanted)
+    for name in p.names(kind) { if before_at(name) == base && p.fits(kind, name, printer)? { return name.clone() } }
+    fail Error { message: "no $kind profile like ${quoted(wanted)} fits the printer ${quoted(printer)}" }
+}
+
+priv fn before_at(name: str) -> str { if (try std.text.find(name, " @")) is .Ok(i) { name[..i].clone() } else { name.clone() } }
+
+/// The G-code that stops the print on this printer.
+pub fn Presets.pause_gcode(p: Presets, printer: str) -> str fails { Error } {
+    let code = std.text.trim(p.flat("machine", printer)?.text_of("machine_pause_gcode") ?? "")
+    if code.is_empty() { PAUSE_GCODE.clone() } else { code }
+}
+
+test "a request without a printer gives all the filaments" {
+    let p = test_presets("")
+    assert p.names_for("filament", "")?.len() == 2
+}
+
+test "a request with a printer gives only the filaments that fit it" {
+    let p = test_presets("")
+    assert p.names_for("filament", "Printer B")? == ["Brand PLA @B"]
+}
+
+test "a request with a printer gives all the printers" {
+    let p = test_presets("")
+    assert p.names_for("machine", "Printer B")? == ["Printer A"]
+}
+
+test "a process for a different printer becomes the process with the same name for this printer" {
+    let p = test_presets("")
+    assert p.pick("process", "0.20mm Standard @B", "Printer A")? == "0.20mm Standard @A"
+}
+
+test "a filament for a different printer becomes the filament with the same name for this printer" {
+    let p = test_presets("")
+    assert p.pick("filament", "Brand PLA @B", "Printer A")? == "Brand PLA @A"
+}
+
+test "a filament that fits the printer stays" {
+    let p = test_presets("")
+    assert p.pick("filament", "Brand PLA @B", "Printer B")? == "Brand PLA @B"
+}
+
+test "a profile without a list of printers fits all the printers" {
+    let p = test_presets("")
+    assert p.fits("filament", "PLA base", "Printer Z")?
+}
+
+test "a profile does not fit a printer that is not in its list" {
+    let p = test_presets("")
+    assert !p.fits("process", "0.20mm Standard @A", "Printer B")?
+}
+
+test "a process that has no equivalent for the printer is an error" {
+    let p = test_presets("")
+    let .Err(e) = try p.pick("process", "0.20mm Standard @B", "Printer C") else { assert false }
+    assert e.message == "no process profile like '0.20mm Standard @B' fits the printer 'Printer C'"
+}
+
+test "a printer that the slicer does not have is an error" {
+    let p = test_presets("")
+    let .Err(e) = try p.pick("machine", "Nope", "Printer A") else { assert false }
+    assert e.message == "Fake Slicer has no machine profile 'Nope'; `part-grimoire lore machine` lists them"
+}
+
+test "the name of a profile before the printer stops at the first mark" { assert before_at("a @b @c") == "a" }
+
+test "the name of a profile without a printer stays" { assert before_at("a") == "a" }
+
+test "a printer without G-code for a pause gets M400 U1" {
+    let p = test_presets("")
+    assert p.pause_gcode("Printer A")? == "M400 U1"
+}
+
+test "the G-code of a pause comes from the profile of the printer, without the spaces around it" {
+    let p = test_presets("")
+    p.add("machine", "s", std.bytes.of_str("{\"name\": \"S\", \"machine_pause_gcode\": [\" M601 \"]}")[..])
+    assert p.pause_gcode("S")? == "M601"
+}
+
+test "a printer with only a space as the G-code for a pause gets M400 U1" {
+    let p = test_presets("")
+    p.add("machine", "t", std.bytes.of_str("{\"name\": \"T\", \"machine_pause_gcode\": \" \"}")[..])
+    assert p.pause_gcode("T")? == "M400 U1"
+}

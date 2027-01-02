@@ -1,0 +1,43 @@
+/// The answer of an MCP tool: its texts and its pictures.
+namespace grimoire_cli
+
+/// The answer of a tool.
+pub struct ToolReply {
+    /// The texts and the pictures.
+    pub content: Vec<mcp.Content>
+    /// The JSON text of the data for the viewer. Empty: the tool has no such data.
+    pub data: str = ""
+}
+
+priv fn text_item(text: str) -> mcp.Content { .Text { text: text.clone() } }
+
+priv fn picture_item(png: Vec<u8>) -> mcp.Content { .Image { data_base64: std.enc.base64_str(png[..], .Standard), mime_type: "image/png" } }
+
+/// A small copy of a picture file.
+priv fn small_copy(path: str, size: u64) -> Vec<u8> needs { std.sys.Fs } fails { grimoire.Error } {
+    match try std.sys.Fs.read(path) {
+        .Ok(bytes) => grimoire.small_picture(bytes[..], path, std.num.max(size, 1))?,
+        .Err(e) => fail grimoire.Error { message: "can not read $path: $e" },
+    }
+}
+
+test "a text of an answer is a text for MCP" { assert text_item("a") == mcp.Content.Text { text: "a" } }
+
+test "a picture of an answer is a PNG in base64 for MCP" { assert picture_item([1, 2, 3]) == mcp.Content.Image { data_base64: "AQID", mime_type: "image/png" } }
+
+/// The width and the height of a small copy of the test picture, which has 8 pixels by 4 pixels.
+priv fn small_copy_size(size: u64) -> (u32, u32) fails { grimoire.Error, std.sys.IoError, std.Malformed } {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_test_pages()?
+        let png = small_copy("/c/pages/x/images/thumbnail.png", size)?
+        (std.bytes.load_u32_be(png[..], 16), std.bytes.load_u32_be(png[..], 20))
+    }
+}
+
+test "a small copy has its long side at the size" { assert small_copy_size(4)? == (4, 2) }
+
+test "a small copy with the size of the picture has the size of the picture" { assert small_copy_size(8)? == (8, 4) }
+
+test "a small copy of a file that does not exist is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } { assert failure_text(try small_copy("/none", 4)) == "can not read /none: /none: No such file or directory" }
+}

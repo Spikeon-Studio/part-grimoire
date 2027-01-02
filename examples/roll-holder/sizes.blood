@@ -1,0 +1,59 @@
+/// The sizes of the holder in mm.
+namespace roll_holder
+
+priv const INCH: f64 = 25.4
+/// The rolls.
+priv const ROLL_D: f64 = 5.0 * INCH
+priv const ROLL_W: f64 = 4.25 * INCH
+priv const ROLL_CORE: f64 = 1.65 * INCH
+/// The dowels, and a hole with a sliding fit for a wooden dowel.
+priv const DOWEL_D: f64 = 0.75 * INCH
+priv const HOLE_D: f64 = DOWEL_D + 0.5
+/// The gap from the back of the bracket to the rolls.
+priv const CLEAR: f64 = 15.0
+/// The distance between the centers of the dowels.
+priv const SPREAD: f64 = 60.0
+/// The slots of the rail.
+priv const SLOTS: u64 = 3
+/// The Multiboard grid, and the grid units from one bracket to the other.
+priv const GRID: f64 = 25.0
+priv const PITCH: u64 = 22
+/// The length of a dowel out of each bracket.
+priv const OVERHANG: f64 = 5.0
+
+/// The thickness of the bracket along the dowels, and the height of its back.
+priv const T: f64 = 26.0
+priv const H: f64 = 90.0
+/// The radius of the material around a dowel hole.
+priv const BOSS: f64 = HOLE_D / 2.0 + 5.0
+/// The axis of a roll, from the back of the bracket.
+priv const ROLL_X: f64 = ROLL_D / 2.0 + CLEAR
+priv const DOWEL_Z: f64 = H - BOSS
+/// The top slot of the rail.
+priv const SLOT0: f64 = H - 12.0
+/// From the center of one bracket to the center of the other.
+priv const SPAN: f64 = 550.0
+
+/// The x positions of the two dowels.
+priv fn dowels() -> Vec<f64> { [ROLL_X - SPREAD / 2.0, ROLL_X + SPREAD / 2.0] }
+
+/// The height of the axis of a roll that lies on the two dowels.
+priv fn roll_z() -> f64 {
+    let reach = (ROLL_D + DOWEL_D) / 2.0
+    DOWEL_Z + std.f64.sqrt(reach * reach - SPREAD * SPREAD / 4.0)
+}
+
+test "the brackets are 22 grid units apart" { assert SPAN == PITCH.to_f64() * GRID }
+
+test "a roll touches the two dowels" {
+    for x in dowels() {
+        let (dx, dz) = (x - ROLL_X, roll_z() - DOWEL_Z)
+        assert std.f64.abs(std.f64.sqrt(dx * dx + dz * dz) - (ROLL_D + DOWEL_D) / 2.0) < 1e-9
+    }
+}
+
+test "a roll does not touch the wall" { assert ROLL_X - ROLL_D / 2.0 == CLEAR }
+
+test "the core of a roll is smaller than the roll" { assert ROLL_CORE < ROLL_D }
+
+test "the holder has two dowels" { assert dowels().len() == 2 }

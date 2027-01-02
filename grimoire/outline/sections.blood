@@ -1,0 +1,43 @@
+/// The entities and the numbers in the text of a DXF drawing.
+namespace grimoire
+
+/// The entities of the section ENTITIES. A file with no sections has only entities.
+priv fn entities(text: str) -> Vec<Entity> {
+    let lines = [std.text.trim(l).clone() for l in text.split("\n")]
+    let out: Vec<Entity> = []
+    let section = "ENTITIES"
+    let i: u64 = 0
+    while i + 1 < lines.len() {
+        let (code, value) = (lines[i].clone(), lines[i + 1].clone())
+        if code == "0" {
+            if value == "SECTION" { section = "" }
+            out.push(Entity { kind: if section == "ENTITIES" { value } else { "" }, groups: [] })
+        } else if !out.is_empty() {
+            if code == "2" && section.is_empty() { section = value.clone() }
+            let last = out.len() - 1
+            out[last].groups.push((code, value))
+        }
+        i += 2
+    }
+    out
+}
+
+priv fn coordinate(text: str) -> f64 fails { Error } {
+    let value: Option<f64> = try std.num.parse_f64(text)
+    value ?? fail Error { message: "the drawing has a wrong number \"$text\"" }
+}
+
+test "the group 0 is the name of an entity of a drawing" {
+    let e = entities("0\nLINE\n8\nq\n10\n2\n")[0].clone()
+    assert e.kind == "LINE"
+}
+
+test "an entity of a drawing keeps its groups in the order of the text" {
+    assert entities("0\nLINE\n8\nq\n10\n2\n")[0].groups == [("8", "q"), ("10", "2")]
+}
+
+test "an entity that is not in the section ENTITIES has no name" {
+    assert [e.kind.clone() for e in entities("0\nSECTION\n2\nTABLES\n0\nLINE\n0\nENDSEC\n")] == ["", "", ""]
+}
+
+test "a number in a drawing can be negative" { assert coordinate("-0.5")? == -0.5 }

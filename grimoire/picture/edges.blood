@@ -1,0 +1,138 @@
+/// The pixels on the edges of the items.
+namespace grimoire
+
+/// A pixel is on an edge if a pixel next to it shows a different item, is much nearer, or has a different direction.
+/// `step` is the difference in depth. `crease` is the angle in degrees between the directions of two surfaces.
+priv fn edges(r: Raster, all: Vec<Triangle>, step: f64, crease: f64) -> Vec<bool> {
+    let out = Vec.filled(r.shows.len(), false)
+    let limit = std.f64.cos(crease * std.f64.PI / 180.0)
+    for y in 0..r.height {
+        for x in 0..r.width {
+            let at = y * r.width + x
+            if x > 0 && is_edge(r, all, at, at - 1, step, limit) {
+                out[at] = true
+                out[at - 1] = true
+            }
+            if y > 0 && is_edge(r, all, at, at - r.width, step, limit) {
+                out[at] = true
+                out[at - r.width] = true
+            }
+        }
+    }
+    out
+}
+
+priv fn is_edge(r: Raster, all: Vec<Triangle>, a: u64, b: u64, step: f64, limit: f64) -> bool {
+    let (s, t) = (r.shows[a], r.shows[b])
+    if s == t { return false }
+    if s == NOTHING || t == NOTHING { return true }
+    let (p, q) = (all[s.to_u64()], all[t.to_u64()])
+    p.item != q.item || dot(p.normal, q.normal) < limit || std.f64.abs(r.depth[a] - r.depth[b]) > step && !is_same_plane(p, q)
+}
+
+/// True for two triangles of one flat face. If the camera sees a face almost from the side, the depth changes much from
+/// one pixel to the next, but there is no edge. The Python version makes such a face black.
+priv fn is_same_plane(p: Triangle, q: Triangle) -> bool {
+    dot(p.normal, q.normal) > 1.0 - 1e-9 && std.f64.abs(dot(p.normal, moved(q.a, p.a, -1.0))) < 1e-6
+}
+
+test "the edges of the test scene have the number of pixels of the Python version" {
+    let all = triangles(test_figures(), test_scene())?
+    let hit = edges(raster(all, test_view(), 2), all, 6.0 * 0.019793870173564904, 35.0)
+    let n: u64 = 0
+    for h in hit { if h { n += 1 } }
+    assert n == 554
+}
+
+/// A picture with 6 pixels in a row: item 0, then item 0 with a different depth, then item 0 with a different
+/// direction, then item 1, then nothing.
+priv fn test_row() -> (Raster, Vec<Triangle>) {
+    let flat = Triangle { a: UP, b: UP, c: UP, normal: UP, item: 0 }
+    let all: Vec<Triangle> = [flat, Triangle { a: (0.0, 0.0, 5.0), ..flat }, Triangle { normal: (1.0, 0.0, 0.0), ..flat }, Triangle { normal: (1.0, 0.0, 0.0), item: 1, ..flat }]
+    (Raster { width: 6, height: 1, shows: [0, 0, 1, 2, 3, NOTHING], depth: [0.1, 0.1, 0.5, 0.5, 0.5, std.f64.INFINITY] }, all)
+}
+
+test "a flat face that the camera sees from the side has no edges in it" {
+    let (row, all) = test_row()
+    // two triangles in the same plane
+    all[1] = Triangle { a: (7.0, 8.0, 1.0), ..all[0] }
+    assert !is_edge(row, all, 1, 2, 0.2, 0.8)
+}
+
+test "two parallel planes at different depths have an edge" {
+    let (row, all) = test_row()
+    all[1] = Triangle { a: (7.0, 8.0, 1.1), ..all[0] }
+    assert is_edge(row, all, 1, 2, 0.2, 0.8)
+}
+
+test "two triangles at the same height with the direction +z are in the same plane" {
+    let (row, all) = test_row()
+    all[1] = Triangle { a: (7.0, 8.0, 1.0), ..all[0] }
+    assert is_same_plane(all[0], all[1])
+}
+
+test "two triangles with different directions are not in the same plane" {
+    let (row, all) = test_row()
+    all[1] = Triangle { a: (7.0, 8.0, 1.0), ..all[0] }
+    assert !is_same_plane(all[1], all[2])
+}
+
+test "the pixels on the two sides of an edge are edge pixels" {
+    let (row, all) = test_row()
+    assert edges(row, all, 0.2, 35.0) == [false, true, true, true, true, true]
+}
+
+test "a large step removes the edges between two depths" {
+    let (row, all) = test_row()
+    assert edges(row, all, 0.5, 35.0) == [false, false, true, true, true, true]
+}
+
+test "a crease angle of 100 degrees removes the edge between two directions at 90 degrees" {
+    let (row, all) = test_row()
+    assert edges(row, all, 0.5, 100.0) == [false, false, false, true, true, true]
+}
+
+test "two pixels with the same triangle have no edge" {
+    let (row, all) = test_row()
+    assert !is_edge(row, all, 0, 1, 0.2, 0.8)
+}
+
+test "a difference in depth above the step is an edge" {
+    let (row, all) = test_row()
+    assert is_edge(row, all, 1, 2, 0.2, 0.8)
+}
+
+test "a difference in depth below the step is not an edge" {
+    let (row, all) = test_row()
+    assert !is_edge(row, all, 1, 2, 0.5, 0.8)
+}
+
+test "two directions with an angle above the limit are an edge" {
+    let (row, all) = test_row()
+    assert is_edge(row, all, 2, 3, 0.2, 0.8)
+}
+
+test "two directions with an angle below the limit are not an edge" {
+    let (row, all) = test_row()
+    assert !is_edge(row, all, 2, 3, 0.2, -0.1)
+}
+
+test "two different items have an edge between them" {
+    let (row, all) = test_row()
+    assert is_edge(row, all, 3, 4, 0.2, 0.8)
+}
+
+test "an item and an empty pixel have an edge between them" {
+    let (row, all) = test_row()
+    assert is_edge(row, all, 4, 5, 0.2, 0.8)
+}
+
+/// A triangle on an inclined face with its first corner at (1, 2, 3). For the tests.
+priv fn edges_triangle() -> Triangle { Triangle { a: (1.0, 2.0, 3.0), b: ORIGIN, c: ORIGIN, normal: (1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0), item: 0 } }
+
+test "two triangles of one inclined face are in the same plane" {
+    // the vector (2, 1, -2) is in the plane
+    assert is_same_plane(edges_triangle(), Triangle { a: (3.0, 3.0, 1.0), ..edges_triangle() })
+}
+
+test "two inclined triangles with an angle of 43 degrees between them are not in the same plane" { assert !is_same_plane(edges_triangle(), Triangle { normal: (0.6, 0.0, 0.8), ..edges_triangle() }) }

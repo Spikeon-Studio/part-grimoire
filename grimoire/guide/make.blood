@@ -1,0 +1,142 @@
+/// The stage that makes the guide.
+namespace grimoire
+
+/// The HTML file for the browser that makes the PDF file. The answer is the file `GUIDE_PDF_FILE` in the same folder.
+@derive(std.Json)
+pub struct PdfOrder {
+    /// The folder with the file `GUIDE_HTML_FILE`.
+    pub folder: str
+}
+
+@derive(std.Json)
+pub struct PdfReport {
+    /// Why there is no PDF file. Empty: the file is there.
+    pub problem: str = ""
+}
+
+pub const GUIDE_HTML_FILE: str = "assembly-guide.html"
+pub const GUIDE_PDF_FILE: str = "assembly-guide.pdf"
+
+/// Draw the figures, write the HTML file, and ask for the PDF file. Without a PDF file, the page has a warning.
+pub fn Page.add_guide(mut p: Page, mut progress: Progress, words: GuideWords, bound: Bound, bom: Bom, figures: Vec<(str, Figure)>, fonts: Option<Fonts>) needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { Error, badbloodcad.Error } {
+    progress.stage("the guide")
+    let album = Album { figures: [], talismans: 0 }
+    add_figures(mut album, words, figures)?
+    let _ = draw_album(mut p.files, album, p.build.rubric.scrying.style, fonts)?
+    let html = guide_html(GuideFacts.of(p.build, bound, bom, words, [(f.0.clone(), f.1.caption.clone()) for f in figures], guide_pictures(p.files, words)?))?
+    let folder = "${p.scratch}/guide"
+    write_work_file("$folder/$GUIDE_HTML_FILE", std.bytes.of_str(html))?
+    let problem = Familiar.make_pdf(PdfOrder { folder: folder.clone() })?.problem
+    if problem.is_empty() {
+        let .Ok(bytes) = try std.sys.Fs.read("$folder/$GUIDE_PDF_FILE") else { fail Error { message: "the browser made no file $folder/$GUIDE_PDF_FILE" } }
+        p.files.push(file(GUIDE_PDF, bytes, "the assembly guide, ready to print"))
+    } else {
+        p.build.warnings.push("the cast did not make $GUIDE_PDF: $problem. You can print $GUIDE_HTML from a browser")
+    }
+    p.files.push(file(GUIDE_HTML, std.bytes.of_str(html), "the assembly guide for a browser, in one file"))
+    progress.done(if problem.is_empty() { "HTML and PDF" } else { "HTML" })
+}
+
+/// The address of each picture that the guide shows.
+priv fn guide_pictures(files: Vec<PageFile>, words: GuideWords) -> Map<str, str> needs { std.tasks.Tasks } fails { Error } {
+    let used: Vec<PageFile> = [f.clone() for f in files if is_in_guide(f.path, words)]
+    let made = std.tasks.par_map_dynamic(used, 1, { f => guide_address(f) })
+    let out: Map<str, str> = Map.new()
+    for i in 0..used.len() {
+        match made[i] {
+            .Ok(address) => out.insert(used[i].path.clone(), address.clone()),
+            .Err(e) => fail Error { message: e.message.clone() },
+        }
+    }
+    out
+}
+
+priv fn guide_address(f: PageFile) -> Result<str, Error> { try data_address(f.bytes[..], f.path) }
+
+priv fn is_in_guide(path: str, words: GuideWords) -> bool {
+    if path == THUMBNAIL { return words.cover.is_empty() }
+    path == NUMBERED || ["steps", "wiring", "figures", "pauses"].any({ f => path.starts_with("images/$f/") })
+}
+
+/// A page with the guide of a box. Its rite has a wire, and its guide has the figure `cube`. For the tests.
+priv fn page_with_guide(keys: str) -> Page needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { Error, badbloodcad.Error, std.json.Bad } {
+    write_test_fonts("/f")?
+    let p = test_page("[scrying]\nsize = 60\nsigil_size = 30\nsupersample = 1\n[page]\noutputs = [\"guide\"]\n[guide]\n$keys\n[[guide.pages]]\ntitle = \"Look\"\n[[guide.pages.blocks]]\nfigure = \"cube\"\n")?
+    p.scratch = "/s"
+    p.fonts = "/f"
+    let one = badbloodcad.cube(10.0, 10.0, 10.0)?
+    let r = Ritual.new()
+    r.talisman("shell", one)?
+    r.rite("wires")?
+    r.talisman("lid", one, rite: "wires")?
+    r.wiring("wires", [Wire { name: "VCC", pin: .Number(1) }], [(.Number(1), ORIGIN)])?
+    p.make(mut Progress { total: 3 }, Talismans.of([("shell", one), ("lid", one)]), r.bind(p.build.rubric)?, [("cube", cube_figure()?)])?
+    p
+}
+
+test "a page with only the guide has the pictures of the guide, the PDF file, and the HTML file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        assert paths(page_with_guide("")?) == [
+            "images/thumbnail.png", "images/steps/01-wires.png", "images/exploded-numbered.png", "images/wiring/01-wires.png",
+            "images/figures/cube.png", "guide/assembly-guide.pdf", "guide/assembly-guide.html", "build.json",
+        ]
+    }
+}
+
+test "a file of the guide that is not a picture is an error with its path" {
+    assert error_message(guide_address(PageFile { path: "images/steps/01-a.png", bytes: [1, 2], note: "" })).starts_with("images/steps/01-a.png is not a picture")
+}
+
+test "the HTML file of the guide has each of its pictures in the file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        let p = page_with_guide("")?
+        let html = std.text.from_utf8_lossy(p.files[6].bytes[..])
+        assert html.split("src=\"data:image/png;base64,").len() >= 5 && !html.contains("src=\"images")
+    }
+}
+
+test "a guide with a figure on its cover has no picture of the assembled part" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } { assert paths(page_with_guide("cover = \"cube\"")?)[0] == "images/steps/01-wires.png" }
+}
+
+test "the stage of the guide shows the types of its files" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        let _ = page_with_guide("")?
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.contains("the guide — 0.0 s  HTML and PDF\n")
+    }
+}
+
+test "a page without a browser has the HTML file and a warning" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        write_work_file("/s/problem", std.bytes.of_str("no display"))?
+        let p = page_with_guide("")?
+        assert paths(p).contains(GUIDE_HTML) && !paths(p).contains(GUIDE_PDF)
+        assert p.build.warnings.contains("the cast did not make guide/assembly-guide.pdf: no display. You can print guide/assembly-guide.html from a browser")
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.contains("the guide — 0.0 s  HTML\n")
+    }
+}
+
+test "a page with a guide on a computer without the font is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        let p = test_page("[page]\noutputs = [\"guide\"]\n[guide]\n")?
+        let (t, b) = test_chapter(p.build.rubric)?
+        let message = try { p.make(mut Progress { total: 3 }, t, b, [])?
+            "ok" } catch { Error { message } => message
+            badbloodcad.Error { message, .. } => message
+            std.json.Bad { .. } => "json" }
+        assert message.contains("does not have the font DejaVu Sans")
+    }
+}
+
+test "a guide has the pictures of the steps, the wires, the figures, and the pauses" {
+    let words = figure_words("")?
+    for path in ["images/steps/a.png", "images/wiring/a.png", "images/figures/a.png", "images/pauses/a.png", NUMBERED.clone()] { assert is_in_guide(path, words) }
+}
+
+test "a guide does not have the usual exploded view and the pictures of the talismans" {
+    for path in [EXPLODED.clone(), "images/parts/a.png", "parts/a.stl"] { assert !is_in_guide(path, figure_words("")?) }
+}
+
+test "a guide has the picture of the assembled part only if its cover has no figure" {
+    assert is_in_guide(THUMBNAIL, figure_words("")?) && !is_in_guide(THUMBNAIL, figure_words("cover = 'box'")?)
+}

@@ -1,0 +1,77 @@
+/// The options of a cast from the words of a command.
+namespace grimoire_cli
+
+/// The options that each command can change. `home` is `GRIMOIRE_HOME`, and `work` is the folder for the workspace.
+priv fn usual_options(chapter: str, aspects: Vec<str>, renderer: str, limits: Limits, work: str) -> Options needs { std.sys.Env, std.sys.Fs } fails { grimoire.Error } {
+    Options {
+        chapter: chapter.clone(), out: "", force: false, allow_mesh: false, filters: read_filters(aspects)?, renderer: renderer.clone(),
+        limits, home: std.sys.Env.var("GRIMOIRE_HOME") ?? "", work: work.clone(), library: remix_library(),
+    }
+}
+
+/// The camera search of the command `divine`.
+priv fn search_name(jev: bool) -> str { if jev { "jev" } else { "fit" } }
+
+/// `size=10` gives the axis `size` and the value `10`.
+priv fn read_filters(list: Vec<str>) -> Vec<(str, str)> fails { grimoire.Error } {
+    let out: Vec<(str, str)> = []
+    for item in list {
+        let at = std.text.find(item, "=") ?? fail grimoire.Error { message: "--aspect $item: use AXIS=VALUE" }
+        out.push((item[..at].clone(), item[at + 1..].clone()))
+    }
+    out
+}
+
+/// The options for the chapter `demo` with this aspect. `GRIMOIRE_HOME` is `/g`. For the tests.
+priv fn options_in_test(aspect: str) -> Options fails { grimoire.Error } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("GRIMOIRE_HOME", "/g")
+        std.sys.Env.TestControl.set("PART_GRIMOIRE_REMIX", "/r")
+        usual_options("demo", [aspect.clone()], "soft", Limits { seconds: 5, gigabytes: 2 }, "/w")?
+    }
+}
+
+test "the usual options have the chapter of the command" { assert options_in_test("a=1")?.chapter == "demo" }
+
+test "the usual options have the aspects of the command" { assert options_in_test("a=1")?.filters == [("a", "1")] }
+
+test "the usual options have the renderer of the command" { assert options_in_test("a=1")?.renderer == "soft" }
+
+test "the usual options have the limits of the command" {
+    let o = options_in_test("a=1")?
+    assert o.limits.seconds == 5
+    assert o.limits.gigabytes == 2
+}
+
+test "the usual options have the folder GRIMOIRE_HOME" { assert options_in_test("a=1")?.home == "/g" }
+
+test "the usual options have the folder for the workspace" { assert options_in_test("a=1")?.work == "/w" }
+
+test "the usual options have the remix library" { assert options_in_test("a=1")?.library == "/r" }
+
+test "the usual options use the pages folder and the camera search of the rubric" {
+    let o = options_in_test("a=1")?
+    assert o.out.is_empty()
+    assert o.auto.is_empty()
+}
+
+test "the usual options do not force a cast and do not permit a mesh" {
+    let o = options_in_test("a=1")?
+    assert !o.force
+    assert !o.allow_mesh
+}
+
+test "the usual options refuse an aspect without a value" { assert failure_text(try options_in_test("a")) == "--aspect a: use AXIS=VALUE" }
+
+test "divine with --jev uses the search jev" { assert search_name(true) == "jev" }
+
+test "divine without --jev uses the search fit" { assert search_name(false) == "fit" }
+
+test "an aspect filter has the axis before the first `=` and the value after it" {
+    assert read_filters(["a=1", "b=x=y", "c="])? == [("a", "1"), ("b", "x=y"), ("c", "")]
+}
+
+test "an aspect filter without `=` is an error" {
+    let .Err(e) = try read_filters(["a"]) else { assert false }
+    assert e.message == "--aspect a: use AXIS=VALUE"
+}

@@ -1,0 +1,164 @@
+/// The cover of the guide, and the page with all the parts.
+namespace grimoire
+
+/// The title, a picture, the facts, and the list of the steps.
+priv fn guide_cover(g: GuideFacts) -> str {
+    let (w, c) = (g.words.clone(), g.build.rubric.chapter.clone())
+    let front = if w.cover.is_empty() { g.picture(THUMBNAIL, c.title) } else { g.figure(w.cover) }
+    let out = "<section class=\"cover\"><h1>${escaped_html(c.title)}</h1>"
+    out.push("<p class=\"sub\">${inline_html(first_text([w.subtitle.clone(), c.description.clone(), "Assembly guide"]))}</p>")
+    let aspect = std.text.trim_matches(g.build.aspect.tag(), "-").replace("--", ", ")
+    if !aspect.is_empty() { out.push("<p>${escaped_html(aspect)}</p>") }
+    out.push("<div class=\"front\">$front</div>")
+    let (own, facts) = (pairs_table(w.facts), pairs_table(cover_facts(g)))
+    out.push(if own.is_empty() { facts } else { "<div class=\"pair\">$own$facts</div>" })
+    let steps = ["<li>${escaped_html(g.heading(r))}</li>" for r in g.bound.rites]
+    if !steps.is_empty() { out.push("<h3>The steps</h3><ol class=\"order\">${std.text.join(steps, "")}</ol>") }
+    out.push("</section>")
+    out
+}
+
+/// The number of the printed parts, the print time, and the fasteners.
+priv fn cover_facts(g: GuideFacts) -> Vec<(str, str)> {
+    let times: Option<SliceTimes> = if g.build.print is .Some(p) { p.times.clone() } else { .None }
+    let count = "${g.bom.printed_count()}"
+    if times is .Some(t) && t.plates > 1 { count.push(", on ${t.plates} plates") }
+    let out: Vec<(str, str)> = [("Printed parts", count)]
+    if times is .Some(t) { out.push(("Print time and filament", "${t.text()}, ${fixed(t.grams, 0)} g of ${g.build.rubric.materia.name}")) }
+    let fasteners: Vec<GuidePart> = [p.clone() for p in g.parts if p.is_fastener()]
+    if fasteners.is_empty() { return out }
+    let sum: i64 = 0
+    for p in fasteners { sum += p.qty }
+    let list = std.text.join(["${p.qty} ${p.label}" for p in fasteners], ", ")
+    out.push(("Fasteners", if fasteners.len() < 3 { list } else { "$sum, ${fasteners.len()} types" }))
+    out
+}
+
+/// The numbered exploded view, and the parts list. A page without this view does not have the section.
+priv fn guide_all_parts(g: GuideFacts) -> str fails { badbloodcad.Error } {
+    let view = g.picture(NUMBERED, "Exploded view with the number of each part")
+    if view.is_empty() { return "" }
+    let legend: Vec<str> = ["A black number is a printed part."]
+    if g.parts.any({ p => !p.is_printed && !p.is_fastener() }) { legend.push("A white number is a part that you buy.") }
+    if g.parts.any({ p => p.is_fastener() }) { legend.push("A letter is a fastener.") }
+    if !g.bound.rites.is_empty() { legend.push("The steps use the same numbers and letters.") }
+    let keys = ""
+    for p in g.parts { keys.push("<div>${p.mark()?}<span>${escaped_html(p.label)}</span><span class=\"q\">${p.qty}</span></div>") }
+    "<section class=\"wide\"><h2>All the parts</h2><p>${std.text.join(legend, " ")}</p>$view<div class=\"keys\">$keys</div></section>"
+}
+
+/// The times of a print with two plates. For the tests.
+priv fn guide_times() -> SliceTimes {
+    let each: Vec<PlateTimes> = [
+        PlateTimes { files: ["shell.stl"], seconds: 60.0, grams: 4.6 }, PlateTimes { files: ["big-lid.stl", "x.stl", "x.stl"], seconds: 7200.0, grams: 2.0 },
+    ]
+    SliceTimes { seconds: 7260.0, grams: 6.6, plates: 2, each }
+}
+
+/// The guide of `guide_of` with a print file. For the tests.
+priv fn guide_printed(times: Option<SliceTimes>) -> GuideFacts needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let g = guide_of("[manifestation]\nprinter = \"P <1>\"\nprocess = \"Q\"\nfilament = \"F\"")?
+    g.build.print = .Some(PrintReport { slicer: "Slicer A", settings: "3 walls", times: times.clone(), ..order_report() })
+    g
+}
+
+test "the cover has the title of the chapter" { provide { badbloodcad.Kernel.Exact } { assert guide_cover(guide_of("")?).starts_with("<section class=\"cover\"><h1>The &lt;box&gt;</h1>") } }
+
+test "the cover of a guide without words has a standard text below the title" {
+    provide { badbloodcad.Kernel.Exact } { assert guide_cover(guide_of("")?).contains("<p class=\"sub\">Assembly guide</p>") }
+}
+
+test "the rubric can give the text below the title" {
+    provide { badbloodcad.Kernel.Exact } { assert guide_cover(guide_of("[guide]\nsubtitle = \"For *all*\"")?).contains("<p class=\"sub\">For <i>all</i></p>") }
+}
+
+test "the cover has the description of the chapter if the guide has no text for it" {
+    provide { badbloodcad.Kernel.Exact } {
+        let g = guide_of("")?
+        g.build.rubric.chapter.description = "A box."
+        assert guide_cover(g).contains("<p class=\"sub\">A box.</p>")
+    }
+}
+
+test "the cover has the values of the aspect" {
+    provide { badbloodcad.Kernel.Exact } {
+        let g = guide_of("")?
+        g.build.aspect = Aspect { values: entries_of("size = 10\nend = 'x'")? }
+        assert guide_cover(g).contains("<p>size-10, end-x</p><div class=\"front\">")
+    }
+}
+
+test "the cover has the picture of the assembled part" { provide { badbloodcad.Kernel.Exact } { assert guide_cover(guide_of("")?).contains("<div class=\"front\"><img alt=\"The &lt;box&gt;\" src=\"@images/thumbnail.png\"></div>") } }
+
+test "the rubric can select a figure for the cover" {
+    provide { badbloodcad.Kernel.Exact } { assert guide_cover(guide_of("[guide]\ncover = \"Front\"")?).contains("<div class=\"front\"><figure><img alt=\"The *front*\" src=\"@images/figures/front.png\">") }
+}
+
+test "the cover has the facts of the rubric beside the other facts" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert guide_cover(guide_of("[guide]\nfacts = [[\"Size\", \"10 mm\"]]")?).contains("<div class=\"pair\"><table><tr><td>Size</td><td class=\"n\">10 mm</td></tr></table><table>")
+    }
+}
+
+test "the cover has the list of the steps" {
+    provide { badbloodcad.Kernel.Exact } { assert guide_cover(guide_of("")?).ends_with("<h3>The steps</h3><ol class=\"order\"><li>Close the box</li><li>wires</li></ol></section>") }
+}
+
+test "a guide without rites has no list of steps" {
+    provide { badbloodcad.Kernel.Exact } {
+        let g = guide_of("")?
+        g.bound.rites = []
+        assert !guide_cover(g).contains("The steps")
+    }
+}
+
+test "the facts have the number of the printed parts and the fasteners" {
+    provide { badbloodcad.Kernel.Exact } { assert cover_facts(guide_of("")?) == [("Printed parts", "2"), ("Fasteners", "2 M2 screw")] }
+}
+
+test "the facts of a guide with two types of fasteners have the two of them" {
+    provide { badbloodcad.Kernel.Exact } { assert cover_facts(guide_of("[reagents.pin]\nfastener = true")?)[1].1 == "2 M2 screw, 1 pin" }
+}
+
+test "the facts of a guide with three types of fasteners have only their number" {
+    provide { badbloodcad.Kernel.Exact } {
+        let g = guide_of("")?
+        g.parts = [GuidePart { number: n.clone(), qty: 2, label: "x" } for n in ["A", "B", "C"]]
+        assert cover_facts(g)[1].1 == "6, 3 types"
+    }
+}
+
+test "the facts of a page with a print file have the plates, the time, and the filament" {
+    provide { badbloodcad.Kernel.Exact } {
+        let facts = cover_facts(guide_printed(.Some(guide_times()))?)
+        assert facts[0].1 == "2, on 2 plates" && facts[1] == ("Print time and filament", "2 h 1 min, 7 g of PLA")
+    }
+}
+
+test "the facts of a print file without times have no time" { provide { badbloodcad.Kernel.Exact } { assert cover_facts(guide_printed(.None)?).len() == 2 } }
+
+test "the page with all the parts has the exploded view and the parts list" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = guide_all_parts(guide_of("")?)?
+        assert text.contains("<img alt=\"Exploded view with the number of each part\" src=\"@images/exploded-numbered.png\"><div class=\"keys\">")
+        assert text.contains("<div><span class=\"badge printed\">1</span><span>shell</span><span class=\"q\">1</span></div>")
+    }
+}
+
+test "the page with all the parts tells what the numbers are" {
+    provide { badbloodcad.Kernel.Exact } {
+        let words = "<p>A black number is a printed part. A white number is a part that you buy. A letter is a fastener. The steps use the same numbers and letters.</p>"
+        assert guide_all_parts(guide_of("")?)?.contains(words)
+    }
+}
+
+test "a guide with only printed parts and no steps has a short explanation" {
+    provide { badbloodcad.Kernel.Exact } {
+        let g = guide_of("")?
+        g.parts = [g.parts[0].clone()]
+        g.bound.rites = []
+        assert guide_all_parts(g)?.contains("<p>A black number is a printed part.</p>")
+    }
+}
+
+test "a page without the numbered view has no page with all the parts" { provide { badbloodcad.Kernel.Exact } { assert guide_all_parts(guide_without_pictures()?)? == "" } }

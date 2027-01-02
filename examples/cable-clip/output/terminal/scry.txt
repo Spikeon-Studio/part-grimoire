@@ -1,5 +1,12 @@
 $ part-grimoire scry cable-clip
-Cable Clip v2.1 (occt engine), incantation clip.py
+compile the incantation — done
+[1/2] talismans — 0.3 s  base, latch
+[2/2] ritual — 0.0 s  4 items, 2 rites
+[1/2] talismans — 0.2 s  base, latch
+[2/2] ritual — 0.0 s  4 items, 2 rites
+[1/2] talismans — 0.2 s  base, latch
+[2/2] ritual — 0.0 s  4 items, 2 rites
+Cable Clip v2.1 (occt engine), incantation clip.blood
 
 aspect --cable-4
   talisman base: exact, 2.0 cm³

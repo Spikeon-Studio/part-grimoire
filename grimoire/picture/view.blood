@@ -1,0 +1,196 @@
+/// The size of a picture, and where each point goes in it.
+namespace grimoire
+
+@derive(Copy)
+priv struct ViewOptions {
+    /// The longer side of the picture in pixels.
+    priv size: f64 = 1200.0
+    /// The empty space on each side, as a part of the longer side.
+    priv margin: f64 = 0.06
+    priv square: bool = false
+    priv zoom: f64 = 1.0
+    /// The point in the middle of the picture. With `.None` it is the middle of the scene.
+    priv center: Option<(f64, f64, f64)> = .None
+}
+
+@derive(Copy)
+priv struct View {
+    priv axes: Axes
+    priv cu: f64
+    priv cv: f64
+    /// Pixels for each mm.
+    priv px: f64
+    priv width: u64
+    priv height: u64
+    priv near: f64
+    priv far: f64
+}
+
+@derive(Copy)
+priv struct Range {
+    priv low: f64
+    priv high: f64
+}
+
+priv fn range(points: Vec<(f64, f64, f64)>, along: (f64, f64, f64)) -> Range {
+    let out = Range { low: std.f64.INFINITY, high: -std.f64.INFINITY }
+    for p in points {
+        let d = dot(p, along)
+        out.low = std.f64.min(out.low, d)
+        out.high = std.f64.max(out.high, d)
+    }
+    out
+}
+
+/// The view that shows all the points.
+priv fn view_of(points: Vec<(f64, f64, f64)>, camera: (f64, f64), options: ViewOptions = ViewOptions {}) -> View {
+    let axes = camera_axes(camera)
+    let (u, v, depth) = (range(points, axes.right), range(points, axes.up), range(points, axes.forward))
+    let (cu, cv) = match options.center {
+        .Some(c) => (dot(c, axes.right), dot(c, axes.up)),
+        .None => ((u.high + u.low) / 2.0, (v.high + v.low) / 2.0),
+    }
+    let w = std.f64.max(2.0 * std.f64.max(u.high - cu, cu - u.low), 1e-3)
+    let h = std.f64.max(2.0 * std.f64.max(v.high - cv, cv - v.low), 1e-3)
+    let longer = std.f64.max(w, h)
+    if options.square {
+        w = longer
+        h = longer
+    }
+    let pad = 2.0 * options.margin * longer
+    let px = options.size / (longer + pad)
+    View {
+        axes
+        cu
+        cv
+        px: px * (if options.zoom == 0.0 { 1.0 } else { options.zoom })
+        width: pixels((w + pad) * px)
+        height: pixels((h + pad) * px)
+        near: depth.low - 1.0
+        far: depth.high + 1.0
+    }
+}
+
+priv fn pixels(x: f64) -> u64 { std.num.max(std.f64.round_ties_even(x).to_u64(), 16) }
+
+priv const CORNER_POINTS: [(f64, f64, f64); 3] = [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (0.0, 0.0, 10.0)]
+
+/// The view of three corners of a square of 10 mm, from the front, with 100 pixels and no margin. For the tests.
+priv fn view_of_corners(zoom: f64, center: Option<(f64, f64, f64)>) -> View {
+    view_of([p for p in CORNER_POINTS], (0.0, 0.0), size: 100.0, margin: 0.0, zoom: zoom, center: center)
+}
+
+/// The view of a wide scene of 40 x 10 mm from the front. For the tests.
+priv fn view_of_wide_scene(options: ViewOptions) -> View { view_of([(0.0, 0.0, 0.0), (40.0, 0.0, 10.0)], (0.0, 0.0), options) }
+
+test "the view of a square scene is a square" {
+    let v = view_of_corners(1.0, .None)
+    assert v.width == 100 && v.height == 100
+}
+
+test "the longer side of the view of a wide scene has the size of the options" {
+    let wide = view_of_wide_scene(ViewOptions { size: 100.0 })
+    assert wide.width == 100
+}
+
+test "the longer side of a view has 1200 pixels if the options give no size" { assert view_of_wide_scene(ViewOptions {}).width == 1200 }
+
+test "the view of a wide scene has a small height" {
+    let wide = view_of_wide_scene(ViewOptions { size: 100.0 })
+    assert wide.height < 40
+}
+
+test "a view has a margin of 0.06 of the longer side if the options give none" {
+    // 40 mm and two margins of 2.4 mm have 1120 pixels
+    assert std.f64.abs(view_of_wide_scene(ViewOptions { size: 1120.0 }).px - 25.0) < 1e-9
+}
+
+test "a view without a margin has all its pixels for the scene" { assert std.f64.abs(view_of_wide_scene(ViewOptions { size: 1120.0, margin: 0.0 }).px - 28.0) < 1e-9 }
+
+test "the view of one point has 16 pixels on each side" {
+    let v = view_of([(1.0, 1.0, 1.0)], (0.0, 0.0), size: 10.0)
+    assert v.width == 16 && v.height == 16
+}
+
+test "a square view of a wide scene has the same width and height" {
+    let v = view_of_wide_scene(ViewOptions { size: 100.0, square: true })
+    assert v.width == 100 && v.height == 100
+}
+
+test "the zoom does not change the size of a view" {
+    let v = view_of_corners(2.0, .None)
+    assert v.width == 100 && v.height == 100
+}
+
+test "the zoom 0 is the same as the zoom 1" { assert view_of_corners(0.0, .None).px == view_of_corners(1.0, .None).px }
+
+test "a center at a corner of the scene makes the scale of a view smaller" {
+    let c = view_of_corners(1.0, .Some((0.0, 0.0, 0.0)))
+    assert c.px == 5.0
+}
+
+test "the view of the test scene has the size of the Python version" {
+    let v = test_view()
+    assert v.width == 42 && v.height == 60
+}
+
+test "the view of the test scene has the scale of the Python version" {
+    let v = test_view()
+    assert std.f64.abs(v.px - 1.5066641347668124) < 1e-12
+}
+
+test "the view of the test scene has the middle and the near side of the Python version" {
+    let v = test_view()
+    assert is_close((v.cu, v.cv, v.near), (4.204622905486852, 17.778158826260196, -6.0))
+}
+
+test "the view of the test scene has the far side of the Python version" {
+    let v = test_view()
+    assert std.f64.abs(v.far - 19.1486163529602) < 1e-9
+}
+
+test "a picture has 16 pixels or more on each side" { assert pixels(2.0) == 16 }
+
+test "a number of pixels in the middle goes to the even number" { assert pixels(20.5) == 20 && pixels(21.5) == 22 }
+
+test "a number of pixels goes to the nearest whole number" { assert pixels(99.7) == 100 }
+
+test "the range of points along +x has the lowest x and the highest x" {
+    let r = range([p for p in CORNER_POINTS], (1.0, 0.0, 0.0))
+    assert r.low == 0.0 && r.high == 10.0
+}
+
+test "the range of points along -y has the opposite numbers of y" {
+    let r = range([(1.0, 2.0, 3.0), (4.0, 6.0, 5.0)], (0.0, -1.0, 0.0))
+    assert r.low == -6.0 && r.high == -2.0
+}
+
+test "the range of points along +z has the lowest z and the highest z" {
+    let r = range([(1.0, 2.0, 3.0), (4.0, 6.0, 5.0)], UP)
+    assert r.low == 3.0 && r.high == 5.0
+}
+
+test "the usual view has 1200 pixels on its longer side" {
+    let v = ViewOptions {}
+    assert v.size == 1200.0
+}
+
+test "the usual view has a margin of 0.06" {
+    let v = ViewOptions {}
+    assert v.margin == 0.06
+}
+
+test "the usual view is not a square" {
+    let v = ViewOptions {}
+    assert !v.square
+}
+
+test "the usual view has the zoom 1" {
+    let v = ViewOptions {}
+    assert v.zoom == 1.0
+}
+
+test "the usual view has the center of the scene" {
+    let v = ViewOptions {}
+    assert v.center is .None
+}

@@ -1,0 +1,115 @@
+/// Simple hardware from its dimensions. The seat of each item is at the origin, and its axis goes up.
+/// A dimension of 0 gives the usual dimension for the diameter.
+namespace grimoire
+
+priv fn or_usual(value: f64, usual: f64) -> f64 { if value == 0.0 { usual } else { value } }
+
+/// A round item below the seat, with a hole of the diameter `bore`.
+priv fn tube(d: f64, bore: f64, h: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    badbloodcad.cylinder(h: h, d: d)?.cut(badbloodcad.cylinder(h: h + 1.0, d: bore)?.translate(z: -0.5)?)?.translate(z: -h)?
+}
+
+/// A bolt with a hexagon head above the seat. `across` is the distance between two flat sides of the head.
+pub fn bolt(d: f64, length: f64, across: f64, head_h: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let thread = badbloodcad.cylinder(h: length, d: d)?.translate(z: -length)?
+    hexagon(or_usual(across, 1.6 * d), or_usual(head_h, 0.7 * d))?.add(thread)?
+}
+
+/// A hexagon nut. Its top is at the seat.
+pub fn nut(d: f64, across: f64, h: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let high = or_usual(h, 0.8 * d)
+    let hole = badbloodcad.cylinder(h: high + 1.0, d: d)?.translate(z: -0.5)?
+    hexagon(or_usual(across, 1.6 * d + 0.5), high)?.cut(hole)?.translate(z: -high)?
+}
+
+/// A threaded insert. Its top is at the seat.
+pub fn insert(d: f64, length: f64, bore: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    tube(d, or_usual(bore, 0.65 * d), length)?
+}
+
+/// A washer with the outer diameter `od` and the thickness `t`. Its top is at the seat.
+pub fn washer(d: f64, od: f64, t: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    tube(or_usual(od, 2.1 * d), d, or_usual(t, 0.18 * d))?
+}
+
+/// A disc magnet or a rod. Its top is at the seat.
+pub fn rod(d: f64, length: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    badbloodcad.cylinder(h: length, d: d)?.translate(z: -length)?
+}
+
+/// A rubber pad. It is above the seat.
+pub fn pad(d: f64, t: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } { badbloodcad.cylinder(h: t, d: d)? }
+
+test "a plain bolt agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(bolt(3.0, 8.0, 0.0, 0.0)?, 98.450440901, [-2.4, -2.771281, -8.0, 2.4, 2.771281, 2.1])?
+    }
+}
+
+test "a plain nut agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(nut(3.0, 0.0, 0.0)?, 41.419368292, [-2.65, -3.059956, -2.4, 2.65, 3.059956, 0.0])?
+    }
+}
+
+test "a plain insert agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(insert(4.0, 5.0, 0.0)?, 36.285395149, [-2.0, -2.0, -5.0, 2.0, 2.0, 0.0])?
+    }
+}
+
+test "a plain washer agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(washer(3.0, 0.0, 0.0)?, 13.016089603, [-3.15, -3.15, -0.54, 3.15, 3.15, 0.0])?
+    }
+}
+
+test "a plain rod agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(rod(2.0, 30.0)?, 94.247779608, [-1.0, -1.0, -30.0, 1.0, 1.0, 0.0])?
+    }
+}
+
+test "a rubber pad agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(pad(8.0, 1.0)?, 50.265482457, [-4.0, -4.0, 0.0, 4.0, 4.0, 1.0])?
+    }
+}
+
+test "the head of a plain bolt has the width that the caller gives" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(bolt(3.0, 8.0, 6.0, 1.0)?.bounds()?.x1, 3.0) }
+}
+
+test "the head of a plain bolt has the height that the caller gives" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(bolt(3.0, 8.0, 6.0, 1.0)?.bounds()?.z1, 1.0) }
+}
+
+test "a plain nut has the width that the caller gives" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(nut(3.0, 6.0, 1.0)?.bounds()?.x1, 3.0) }
+}
+
+test "a plain nut has the height that the caller gives" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(nut(3.0, 6.0, 1.0)?.bounds()?.z0, -1.0) }
+}
+
+test "a plain washer has the outer diameter that the caller gives" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(washer(3.0, 9.0, 1.0)?.bounds()?.x1, 4.5) }
+}
+
+test "a plain washer has the thickness that the caller gives" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(washer(3.0, 9.0, 1.0)?.bounds()?.z0, -1.0) }
+}
+
+test "the hole of a plain insert has the diameter that the caller gives" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(insert(4.0, 5.0, 3.0)?.volume()?, (4.0 - 2.25) * std.f64.PI * 5.0)
+    }
+}
+
+test "a dimension of 0 gives the usual dimension" { assert or_usual(0.0, 2.0) == 2.0 }
+
+test "a dimension that is not 0 replaces the usual dimension" { assert or_usual(1.0, 2.0) == 1.0 }
+
+test "a round item with a hole is below the seat" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(tube(4.0, 2.0, 1.0)?.bounds()?.z0, -1.0) }
+}

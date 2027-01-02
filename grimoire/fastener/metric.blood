@@ -1,0 +1,92 @@
+/// The metric sizes. Heads: ISO 4762 socket, DIN 7984 short socket, ISO 7380 button, ISO 10642 countersunk (90°), and
+/// ISO 4026 grub. ISO 261 pitch, ISO 4032 hex nut, DIN 562 square nut, ISO 7089 washer, and typical heat-set inserts.
+/// Change a size here to change it for all the parts.
+namespace grimoire
+
+priv fn head(d: f64, h: f64, key: f64) -> HeadSize { HeadSize { d, h, key } }
+
+priv fn metric_sizes() -> Vec<Size> {
+    [
+        Size {
+            name: "M2", d: 2.0, coarse: 0.4, fine: 0.25, socket: head(3.8, 2.0, 1.5), short_socket: head(3.8, 1.3, 1.3),
+            button: head(3.5, 1.3, 1.3), countersunk: head(4.0, 1.2, 1.3), grub_key: 0.9, hex_nut: (4.0, 1.6),
+            square_nut: (4.0, 1.2), washer: (2.2, 5.0, 0.3), insert: (3.6, 3.0, 3.2), clearance: 2.4, tpi: .None,
+        },
+        Size {
+            name: "M2.5", d: 2.5, coarse: 0.45, fine: 0.35, socket: head(4.5, 2.5, 2.0), short_socket: head(4.5, 1.6, 1.5),
+            button: head(4.7, 1.5, 1.5), countersunk: head(5.0, 1.5, 1.5), grub_key: 1.3, hex_nut: (5.0, 2.0),
+            square_nut: (5.0, 1.6), washer: (2.7, 6.0, 0.5), insert: (4.6, 4.0, 4.0), clearance: 2.9, tpi: .None,
+        },
+        Size {
+            name: "M3", d: 3.0, coarse: 0.5, fine: 0.35, socket: head(5.5, 3.0, 2.5), short_socket: head(5.5, 2.0, 2.0),
+            button: head(5.7, 1.65, 2.0), countersunk: head(6.72, 1.86, 2.0), grub_key: 1.5, hex_nut: (5.5, 2.4),
+            square_nut: (5.5, 1.8), washer: (3.2, 7.0, 0.5), insert: (4.6, 5.7, 4.0), clearance: 3.4, tpi: .None,
+        },
+        Size {
+            name: "M4", d: 4.0, coarse: 0.7, fine: 0.5, socket: head(7.0, 4.0, 3.0), short_socket: head(7.0, 2.8, 2.5),
+            button: head(7.6, 2.2, 2.5), countersunk: head(8.96, 2.48, 2.5), grub_key: 2.0, hex_nut: (7.0, 3.2),
+            square_nut: (7.0, 2.2), washer: (4.3, 9.0, 0.8), insert: (6.3, 8.1, 5.6), clearance: 4.5, tpi: .None,
+        },
+        Size {
+            name: "M5", d: 5.0, coarse: 0.8, fine: 0.5, socket: head(8.5, 5.0, 4.0), short_socket: head(8.5, 3.5, 3.0),
+            button: head(9.5, 2.75, 3.0), countersunk: head(11.2, 3.1, 3.0), grub_key: 2.5, hex_nut: (8.0, 4.7),
+            square_nut: (8.0, 2.7), washer: (5.3, 10.0, 1.0), insert: (7.1, 9.5, 6.4), clearance: 5.5, tpi: .None,
+        },
+        Size {
+            name: "M6", d: 6.0, coarse: 1.0, fine: 0.75, socket: head(10.0, 6.0, 5.0), short_socket: head(10.0, 4.0, 4.0),
+            button: head(10.5, 3.3, 4.0), countersunk: head(13.44, 3.72, 4.0), grub_key: 3.0, hex_nut: (10.0, 5.2),
+            square_nut: (10.0, 3.2), washer: (6.4, 12.0, 1.6), insert: (8.7, 12.7, 8.0), clearance: 6.6, tpi: .None,
+        },
+        Size {
+            name: "M8", d: 8.0, coarse: 1.25, fine: 1.0, socket: head(13.0, 8.0, 6.0), short_socket: head(13.0, 5.0, 5.0),
+            button: head(14.0, 4.4, 5.0), countersunk: head(17.92, 4.96, 5.0), grub_key: 4.0, hex_nut: (13.0, 6.8),
+            square_nut: (13.0, 4.0), washer: (8.4, 16.0, 1.6), insert: (10.1, 12.7, 9.7), clearance: 9.0, tpi: .None,
+        },
+    ]
+}
+
+/// The standard lengths in mm.
+priv fn metric_lengths() -> Vec<str> {
+    std.text.split("2 2.5 3 4 5 6 8 10 12 14 16 18 20 22 25 28 30 35 40 45 50 55 60 65 70 75 80 90 100", " ")
+}
+
+test "the metric sizes are M2 to M8" { assert [s.name.clone() for s in metric_sizes()] == ["M2", "M2.5", "M3", "M4", "M5", "M6", "M8"] }
+
+test "the metric system has 29 standard lengths" { assert metric_lengths().len() == 29 }
+
+test "the fine thread of each metric size has a smaller pitch than the coarse thread" { for s in metric_sizes() { assert s.fine < s.coarse } }
+
+test "each metric screw goes through its clearance hole" { for s in metric_sizes() { assert s.d < s.clearance } }
+
+test "each metric screw goes through its washer" { for s in metric_sizes() { assert s.d < s.washer.0 } }
+
+test "each metric washer is wider than its hole" { for s in metric_sizes() { assert s.washer.0 < s.washer.1 } }
+
+test "each metric screw is smaller than the hole for its insert" { for s in metric_sizes() { assert s.d < s.insert.2 } }
+
+test "each metric insert is wider than its hole" { for s in metric_sizes() { assert s.insert.2 < s.insert.0 } }
+
+test "each metric hex nut is wider than its screw" { for s in metric_sizes() { assert s.d < s.hex_nut.0 } }
+
+test "a metric size has no threads per inch" { for s in metric_sizes() { assert s.tpi is .None } }
+
+test "the name of each metric size has its diameter" { for s in metric_sizes() { assert s.name == "M${general(s.d)}" } }
+
+test "each metric head is wider than its screw" {
+    for s in metric_sizes() { for h in [Head.Socket, .ShortSocket, .Button, .Countersunk] { assert s.head(h).d > s.d } }
+}
+
+test "the hex key of each metric head is smaller than its screw" {
+    for s in metric_sizes() { for h in [Head.Socket, .ShortSocket, .Button, .Countersunk] { assert s.head(h).key < s.d } }
+}
+
+test "a metric head has a diameter, a height, and a key" {
+    let h = head(1.0, 2.0, 3.0)
+    assert (h.d, h.h, h.key) == (1.0, 2.0, 3.0)
+}
+
+test "the sums of the numbers of the metric sizes agree with the Python version" {
+    assert has_sums(metric_sizes(), [923.35, 1156.45, 1354.7, 1798.8, 2144.55, 2637.65, 3298.0])
+}
+
+test "the sum of the metric lengths agrees with the Python version" { assert total_length(.Metric)? == 990.5 }

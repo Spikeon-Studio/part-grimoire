@@ -1,0 +1,171 @@
+/// The tables and the blocks of a DXF file.
+namespace grimoire
+
+priv fn put_tables(mut p: Pairs, layers: Vec<Layer>) {
+    put_all(mut p, "0 SECTION|2 TABLES")
+    start_table(mut p, "VPORT", "8", 0)
+    put_all(mut p, "0 ENDTAB")
+    start_table(mut p, "LTYPE", "2", 3)
+    for (name, handle) in [("ByBlock", "24"), ("ByLayer", "25"), ("Continuous", "26")] {
+        put_record(mut p, kind: "LTYPE", handle: handle.clone(), owner: "2", class: "AcDbLinetypeTableRecord", name: name.clone())
+        put_all(mut p, "3 |72 65|73 0|40 0.0")
+    }
+    put_all(mut p, "0 ENDTAB")
+    start_table(mut p, "LAYER", "1", layers.len() + 1)
+    put_layer(mut p, "0", "27", 7)
+    for l in layers {
+        let handle = next_handle(mut p)
+        put_layer(mut p, l.name, handle, l.color)
+    }
+    put_all(mut p, "0 ENDTAB")
+    start_table(mut p, "STYLE", "5", 1)
+    put_record(mut p, kind: "STYLE", handle: "29", owner: "5", class: "AcDbTextStyleTableRecord", name: "Standard")
+    put_all(mut p, "40 0.0|41 1.0|50 0.0|71 0|42 2.5|3 txt|4 |0 ENDTAB")
+    for (name, handle) in [("VIEW", "7"), ("UCS", "6")] {
+        start_table(mut p, name, handle, 0)
+        put_all(mut p, "0 ENDTAB")
+    }
+    start_table(mut p, "APPID", "3", 1)
+    put_record(mut p, kind: "APPID", handle: "2A", owner: "3", class: "AcDbRegAppTableRecord", name: "ACAD")
+    put_all(mut p, "0 ENDTAB")
+    start_table(mut p, "DIMSTYLE", "4", 1)
+    // the handle of a dimension style has the code 105
+    put_all(mut p, "100 AcDbDimStyleTable|0 DIMSTYLE|105 2B|330 4|100 AcDbSymbolTableRecord|100 AcDbDimStyleTableRecord|2 Standard|70 0|0 ENDTAB")
+    start_table(mut p, "BLOCK_RECORD", "9", 2)
+    for (name, handle, layout) in [("*Model_Space", MODEL, "1A"), ("*Paper_Space", PAPER, "1E")] {
+        put_record(mut p, kind: "BLOCK_RECORD", handle: handle.clone(), owner: "9", class: "AcDbBlockTableRecord", name: name.clone())
+        put_all(mut p, "340 $layout|280 1|281 0")
+    }
+    put_all(mut p, "0 ENDTAB|0 ENDSEC")
+}
+
+priv fn start_table(mut p: Pairs, name: str, handle: str, count: u64) {
+    put_all(mut p, "0 TABLE|2 $name|5 $handle|330 0|100 AcDbSymbolTable|70 $count")
+}
+
+priv struct Record {
+    priv kind: str
+    priv handle: str
+    /// The handle of the table.
+    priv owner: str
+    priv class: str
+    priv name: str
+}
+
+/// The start of a record of a table.
+priv fn put_record(mut p: Pairs, r: Record) {
+    put_all(mut p, "0 ${r.kind}|5 ${r.handle}|330 ${r.owner}|100 AcDbSymbolTableRecord|100 ${r.class}|2 ${r.name}|70 0")
+}
+
+priv fn put_layer(mut p: Pairs, name: str, handle: str, color: i64) {
+    put_record(mut p, kind: "LAYER", handle: handle.clone(), owner: "1", class: "AcDbLayerTableRecord", name: name.clone())
+    put_all(mut p, "62 $color|6 Continuous|370 -3|390 13")
+}
+
+priv fn put_blocks(mut p: Pairs) {
+    put_all(mut p, "0 SECTION|2 BLOCKS")
+    for (name, owner, start, end) in [("*Model_Space", MODEL, "18", "19"), ("*Paper_Space", PAPER, "1C", "1D")] {
+        put_all(mut p, "0 BLOCK|5 $start|330 $owner|100 AcDbEntity|8 0|100 AcDbBlockBegin|2 $name|70 0|10 0.0|20 0.0|30 0.0|3 $name|1 ")
+        put_all(mut p, "0 ENDBLK|5 $end|330 $owner|100 AcDbEntity|8 0|100 AcDbBlockEnd")
+    }
+    put_all(mut p, "0 ENDSEC")
+}
+
+/// The section with the tables for the layers CUT and FOLD. For the tests.
+priv fn dxf_test_tables() -> Pairs {
+    let p = no_pairs()
+    put_tables(mut p, [Layer { name: "CUT", color: 3, loops: [] }, Layer { name: "FOLD", color: 5, loops: [] }])
+    p
+}
+
+test "a DXF layer has a record with its handle, its name, and its color" {
+    let p = dxf_test_tables()
+    assert p.text.contains("0\nLAYER\n5\n31\n330\n1\n100\nAcDbSymbolTableRecord\n100\nAcDbLayerTableRecord\n2\nCUT\n70\n0\n62\n3\n")
+}
+
+test "the second DXF layer has the next handle" {
+    let p = dxf_test_tables()
+    assert p.text.contains("0\nLAYER\n5\n32\n")
+}
+
+test "the second DXF layer keeps its name and its color" {
+    let p = dxf_test_tables()
+    assert p.text.contains("2\nFOLD\n70\n0\n62\n5\n")
+}
+
+test "each DXF table has the number of its records" {
+    let p = dxf_test_tables()
+    let tables: Vec<str> = []
+    for part in std.text.split(p.text, "0\nTABLE\n2\n")[1..] {
+        let lines = std.text.split(part, "\n")
+        tables.push("${lines[0]} ${values_of("2\n$part", "70")[0]}")
+    }
+    assert tables == ["VPORT 0", "LTYPE 3", "LAYER 3", "STYLE 1", "VIEW 0", "UCS 0", "APPID 1", "DIMSTYLE 1", "BLOCK_RECORD 2"]
+}
+
+test "each of the nine DXF tables has an end" {
+    let p = dxf_test_tables()
+    assert [n.clone() for n in values_of(p.text, "0") if n == "ENDTAB"].len() == 9
+}
+
+/// The table APPID with one record. For the tests.
+priv fn dxf_test_table() -> Pairs {
+    let p = no_pairs()
+    start_table(mut p, "APPID", "3", 1)
+    put_record(mut p, kind: "APPID", handle: "2A", owner: "3", class: "AcDbRegAppTableRecord", name: "ACAD")
+    p
+}
+
+test "a DXF table and its record have different handles" {
+    let p = dxf_test_table()
+    assert values_of(p.text, "5") == ["3", "2A"]
+}
+
+test "a DXF table and its record have their names" {
+    let p = dxf_test_table()
+    assert values_of(p.text, "2") == ["APPID", "ACAD"]
+}
+
+test "a DXF table has its number of records, and a record has the flag 0" {
+    let p = dxf_test_table()
+    assert values_of(p.text, "70") == ["1", "0"]
+}
+
+/// The record of the layer BED. For the tests.
+priv fn dxf_test_layer_record() -> Pairs {
+    let q = no_pairs()
+    put_layer(mut q, "BED", "31", 1)
+    q
+}
+
+test "the record of a DXF layer has its color" {
+    let q = dxf_test_layer_record()
+    assert values_of(q.text, "62") == ["1"]
+}
+
+test "the record of a DXF layer has its name" {
+    let q = dxf_test_layer_record()
+    assert values_of(q.text, "2") == ["BED"]
+}
+
+test "the record of a DXF layer has its handle" {
+    let q = dxf_test_layer_record()
+    assert values_of(q.text, "5") == ["31"]
+}
+
+/// The section with the blocks. For the tests.
+priv fn dxf_test_blocks() -> Pairs {
+    let p = no_pairs()
+    put_blocks(mut p)
+    p
+}
+
+test "each of the two DXF blocks has a start and an end" {
+    let p = dxf_test_blocks()
+    assert values_of(p.text, "0") == ["SECTION", "BLOCK", "ENDBLK", "BLOCK", "ENDBLK", "ENDSEC"]
+}
+
+test "the owners of the DXF blocks are the model and the paper" {
+    let p = dxf_test_blocks()
+    assert values_of(p.text, "330") == [MODEL.clone(), MODEL.clone(), PAPER.clone(), PAPER.clone()]
+}

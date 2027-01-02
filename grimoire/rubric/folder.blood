@@ -1,0 +1,113 @@
+/// The files of a chapter.
+namespace grimoire
+
+/// A file of a chapter: its path in the folder of the chapter, and its text.
+pub struct ChapterFile {
+    pub path: str
+    pub text: str
+}
+
+/// The text of all the files with this ending, in the order of their paths. `pages` is the folder of the pages.
+pub fn chapter_files(folder: str, pages: str, ending: str) -> Vec<ChapterFile> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<ChapterFile> = []
+    for p in chapter_paths(folder, pages, [ending.clone()])? { out.push(ChapterFile { path: p.clone(), text: read_text("$folder/$p")? }) }
+    out
+}
+
+/// The paths of all the files with one of these endings, in order. Large and small letters are the same.
+pub fn chapter_paths(folder: str, pages: str, endings: [str]) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let paths: Vec<str> = []
+    find_files(mut paths, folder, "", pages, endings)?
+    paths.sort()
+    paths
+}
+
+/// The folders that have no files of the chapter.
+priv fn is_skipped(name: str, pages: str) -> bool {
+    name.starts_with(".") || name == pages || ["__pycache__", "venv", "node_modules"].any({ s => s == name })
+}
+
+/// Add the paths of a folder and of the folders in it. A link is not a file of the chapter.
+priv fn find_files(mut out: Vec<str>, folder: str, below: str, pages: str, endings: [str]) needs { std.sys.Fs } fails { Error } {
+    let here = if below.is_empty() { folder.clone() } else { "$folder/$below" }
+    let list: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(here)
+    let entries = list ?? fail Error { message: "can not read the folder $here" }
+    for e in entries {
+        let path = if below.is_empty() { e.name.clone() } else { "$below/${e.name}" }
+        if e.kind == .Dir && !is_skipped(e.name, pages) { find_files(mut out, folder, path, pages, endings)? }
+        if e.kind == .File {
+            let name = std.text.ascii_lower_str(e.name)
+            if endings.any({ x => name.ends_with(x) }) { out.push(path) }
+        }
+    }
+}
+
+/// Write a chapter in the folder `/c`. The text of each file is a comment with its path.
+priv fn folder_chapter() needs { std.sys.Fs } fails { std.sys.IoError } {
+    for path in ["x.dxf", "a/y.dxf", "a/b/z.dxf", "x.py", ".git/g.dxf", "pages/p.dxf", "venv/v.dxf"] {
+        std.sys.Fs.make_dir_all(folder_of("/c/$path"))?
+        std.sys.Fs.write("/c/$path", std.bytes.of_str("// $path"))?
+    }
+    std.sys.Fs.symlink("/c/x.dxf", "/c/link.dxf")?
+}
+
+test "the files of a chapter are in the order of their paths, without links and without files in skipped folders" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        folder_chapter()?
+        let found = chapter_files("/c", "pages", ".dxf")?
+        assert [s.path.clone() for s in found] == ["a/b/z.dxf", "a/y.dxf", "x.dxf"]
+    }
+}
+
+test "a file of a chapter has the text of the disk" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        folder_chapter()?
+        let found = chapter_files("/c", "pages", ".dxf")?
+        assert found[1].text == "// a/y.dxf"
+    }
+}
+
+test "the search for files can start in a folder of the chapter" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        folder_chapter()?
+        let paths: Vec<str> = []
+        find_files(mut paths, "/c", "a", "pages", [".dxf"])?
+        paths.sort()
+        assert paths == ["a/b/z.dxf", "a/y.dxf"]
+    }
+}
+
+test "the paths of a chapter can have one of two endings" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        folder_chapter()?
+        assert chapter_paths("/c", "pages", [".dxf", ".py"])? == ["a/b/z.dxf", "a/y.dxf", "x.dxf", "x.py"]
+    }
+}
+
+test "a search for no ending finds no paths of a chapter" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        folder_chapter()?
+        assert chapter_paths("/c", "pages", [])?.is_empty()
+    }
+}
+
+test "the ending of a path in a chapter can have large letters" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_work_file("/c/A.DXF", [])?
+        assert chapter_paths("/c", "pages", [".dxf"])? == ["A.DXF"]
+    }
+}
+
+test "a chapter in a folder that does not exist is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        assert error_message(try chapter_files("/d", "pages", ".dxf")) == "can not read the folder /d"
+    }
+}
+
+test "the cast skips a folder with a name that starts with a point" { assert is_skipped(".git", "pages") }
+
+test "the cast skips the folder of the pages" { assert is_skipped("out", "out") }
+
+test "the cast skips a folder of the Python version" { assert is_skipped("venv", "pages") }
+
+test "the cast does not skip a different folder" { assert !is_skipped("parts", "pages") }

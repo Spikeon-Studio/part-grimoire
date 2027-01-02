@@ -1,0 +1,99 @@
+/// A system of screws: its sizes and its standard lengths.
+namespace grimoire
+
+@derive(Copy, Eq)
+pub enum System { Metric, Imperial }
+
+/// A standard length: its value in mm, and its text in the name of a screw.
+pub struct Length {
+    pub mm: f64
+    pub label: str
+}
+
+pub fn read_system(text: str) -> System fails { Error } {
+    if choice(text, ["metric", "imperial"], "system")? == 0 { .Metric } else { .Imperial }
+}
+
+priv fn System.word(s: System) -> str { if s == .Metric { "metric" } else { "imperial" } }
+/// All the sizes of the system.
+pub fn System.sizes(s: System) -> Vec<Size> { if s == .Metric { metric_sizes() } else { imperial_sizes() } }
+pub fn System.lengths(s: System) -> Vec<str> { if s == .Metric { metric_lengths() } else { imperial_lengths() } }
+
+/// The angle of a countersunk head in degrees.
+priv fn countersink(s: System) -> f64 { if s == .Metric { 90.0 } else { 82.0 } }
+
+/// A size by its name: "M3" or "m3" in the metric system, "#6" or "1/4" in the imperial system.
+pub fn System.size(s: System, name: str) -> Size fails { Error } {
+    let key = if s == .Metric { std.text.ascii_upper_str(name.trim()) } else { name.trim() }
+    for size in s.sizes() { if size.name == key { return size.clone() } }
+    let other: System = if s == .Metric { .Imperial } else { .Metric }
+    let note = if other.sizes().any({ x => x.name == key }) { "; it is a size of the ${other.word()} system" } else { "" }
+    fail Error { message: "\"$key\" is not a size of the ${s.word()} system$note. Use one of ${std.text.join([x.name.clone() for x in s.sizes()], ", ")}" }
+}
+
+/// A standard length. The value is in mm in the metric system, and in inches in the imperial system.
+pub fn System.length(s: System, value: f64) -> Length fails { Error } {
+    for label in s.lengths() {
+        if std.f64.abs(read_number(label)? - value) < 1e-6 { return Length { mm: if s == .Metric { value } else { value * INCH }, label: label.clone() } }
+    }
+    let unit = if s == .Metric { "mm" } else { "inch" }
+    let near = std.text.join(nearest(s.lengths(), value)?, ", ")
+    fail Error { message: "\"${general(value)}\" is not a standard ${s.word()} screw length ($unit); the nearest are $near" }
+}
+
+test "the metric system finds a size with a small letter" { assert System.Metric.size("m3")?.d == 3.0 }
+
+test "the imperial system finds a size with spaces around its name" { assert System.Imperial.size(" 1/4 ")?.d == 6.35 }
+
+test "the error for an unknown metric size gives all the metric sizes" {
+    let .Err(e) = try System.Metric.size("M7") else { assert false }
+    assert e.message == "\"M7\" is not a size of the metric system. Use one of M2, M2.5, M3, M4, M5, M6, M8"
+}
+
+test "the error for an imperial size in the metric system names the imperial system" {
+    let .Err(e) = try System.Metric.size("#6") else { assert false }
+    assert e.message.starts_with("\"#6\" is not a size of the metric system; it is a size of the imperial system. Use one of M2")
+}
+
+test "the error for a metric size in the imperial system names the metric system" {
+    let .Err(e) = try System.Imperial.size("M3") else { assert false }
+    assert e.message.starts_with("\"M3\" is not a size of the imperial system; it is a size of the metric system. Use one of #2")
+}
+
+test "a metric length has its value in mm" { assert System.Metric.length(2.5)?.mm == 2.5 }
+
+test "a metric length has the label of its value" { assert System.Metric.length(2.5)?.label == "2.5" }
+
+test "an imperial length of 1.25 inches is 31.75 mm" { assert is_near(System.Imperial.length(1.25)?.mm, 31.75) }
+
+test "an imperial length has a label with a fraction" { assert System.Imperial.length(1.25)?.label == "1-1/4" }
+
+test "the error for a metric length that is not standard gives the nearest lengths" {
+    let .Err(e) = try System.Metric.length(11.0) else { assert false }
+    assert e.message == "\"11\" is not a standard metric screw length (mm); the nearest are 8, 10, 12"
+}
+
+test "the error for an imperial length that is not standard gives the nearest lengths" {
+    let .Err(e) = try System.Imperial.length(10.0) else { assert false }
+    assert e.message == "\"10\" is not a standard imperial screw length (inch); the nearest are 2-1/4, 2-1/2, 3"
+}
+
+test "read_system accepts metric with a capital letter" { assert read_system("Metric")? == .Metric }
+
+test "read_system accepts imperial" { assert read_system("imperial")? == .Imperial }
+
+test "read_system refuses an unknown system" { assert error_message(try read_system("roman")) == "system must be one of metric, imperial, not 'roman'" }
+
+test "the word for the metric system is metric" { assert System.Metric.word() == "metric" }
+
+test "the word for the imperial system is imperial" { assert System.Imperial.word() == "imperial" }
+
+test "a metric countersunk head has an angle of 90 degrees" { assert countersink(.Metric) == 90.0 }
+
+test "an imperial countersunk head has an angle of 82 degrees" { assert countersink(.Imperial) == 82.0 }
+
+test "the metric system has 7 sizes" { assert System.Metric.sizes().len() == 7 }
+
+test "System.lengths gives 18 lengths for the imperial system" { assert System.Imperial.lengths().len() == 18 }
+
+test "System.lengths gives 29 lengths for the metric system" { assert System.Metric.lengths().len() == 29 }

@@ -1,0 +1,168 @@
+/// The slicer on this computer, and the command that starts it.
+namespace grimoire_cli
+
+/// How a slicer runs: in a Docker image, as a Flatpak, or as a program.
+@derive(Copy, Eq)
+pub enum Backend { Docker, Flatpak, Native }
+
+pub fn Backend.text(b: Backend) -> str {
+    match b {
+        .Docker => "docker",
+        .Flatpak => "flatpak",
+        .Native => "native",
+    }
+}
+
+pub struct SlicerProgram {
+    pub slicer: grimoire.Slicer
+    pub backend: Backend
+    pub image: str
+    /// The words of the command of an install. Empty for the other backends.
+    pub command: Vec<str>
+    /// The folder of the profiles in the settings file, or an empty text.
+    pub profiles: str
+    /// The time limit for one run in seconds.
+    pub timeout: u64
+}
+
+/// Find the slicer. The settings file can select a backend.
+pub fn find_slicer(key: str, timeout: u64) -> SlicerProgram needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { grimoire.Error } {
+    let slicer = grimoire.slicer_of(key)?
+    let config = read_config(key)?
+    let name = if config.backend.is_empty() { detect(slicer, config.image) } else { config.backend.clone() }
+    let backend: Option<Backend> = match name {
+        "docker" => if slicer.has_docker { .Some(.Docker) } else { .None },
+        "flatpak" => .Some(.Flatpak),
+        "native" => .Some(.Native),
+        _ => .None,
+    }
+    let .Some(backend) = backend else {
+        fail grimoire.Error { message: "the familiar (${slicer.label}) is not installed (backend '$name'). ${install_hint(slicer.has_docker, config.image)}, or set [manifestation] enabled = false in the rubric." }
+    }
+    let command: Vec<str> = []
+    if backend == .Native {
+        let text = if config.command.is_empty() { std.sys.which(slicer.command, .AllowScripts) ?? "" } else { config.command.clone() }
+        command = split_command(text)?
+        if command.is_empty() {
+            fail grimoire.Error { message: "the native backend needs command = \"<path to ${slicer.label}>\" in ${settings_table(key)} of ${settings_file()}" }
+        }
+    }
+    SlicerProgram { slicer, backend, image: config.image, command, profiles: config.profiles, timeout }
+}
+
+/// The page about the slicers.
+priv const FAMILIAR_PAGE: str = "https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/familiar.md"
+
+priv fn install_hint(has_docker: bool, image: str) -> str { if has_docker { "Run docker pull $image" } else { "Install it as $FAMILIAR_PAGE says" } }
+
+/// A slicer that is a shell script. For the tests.
+priv fn test_program(backend: Backend, key: str) -> SlicerProgram fails { grimoire.Error } {
+    SlicerProgram { slicer: grimoire.slicer_of(key)?, backend, image: "img", command: ["sh", "/x y/s.sh"], profiles: "", timeout: 1 }
+}
+
+/// Put programs that do nothing in the folder `bin`, and use only them. For the tests.
+priv fn write_programs(folder: str, names: Vec<str>) needs { std.sys.Fs, std.sys.Env.TestControl } fails { std.sys.IoError } {
+    std.sys.Env.TestControl.set("PATH", "$folder/bin")
+    std.sys.Fs.make_dir_all("$folder/bin")?
+    for n in names { std.sys.Fs.symlink("/usr/bin/true", "$folder/bin/$n")? }
+}
+
+/// The slicer on a computer with only these programs, if the variable of the backend has this value. For the tests.
+priv fn backend_found(folder: str, programs: Vec<str>, wanted: str, key: str) -> SlicerProgram needs { std.sys.Env, std.sys.Env.TestControl, std.sys.Fs, std.sys.Process } fails { grimoire.Error, std.sys.IoError } {
+    std.sys.Env.TestControl.set("HOME", "/h")
+    std.sys.Env.TestControl.set("PART_GRIMOIRE_FAMILIAR", wanted)
+    write_programs(folder, programs)?
+    find_slicer(key, 5)?
+}
+
+/// The error message if the slicer is not on a computer with no programs. For the tests.
+priv fn backend_error(folder: str, wanted: str, key: str) -> str needs { std.sys.Env, std.sys.Env.TestControl, std.sys.Fs, std.sys.Process } {
+    let found = try { backend_found(folder, [], wanted, key)? } catch {
+        grimoire.Error { message } => return message.clone()
+        std.sys.IoError { .. } => return ""
+    }
+    found.backend.text()
+}
+
+test "a slicer that is not on the computer is an error with the command that installs it" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        assert backend_error(folder, "", "anycubic") == "the familiar (Anycubic Slicer Next) is not installed (backend 'none'). Install it as $FAMILIAR_PAGE says, or set [manifestation] enabled = false in the rubric."
+        remove_folder(folder)?
+    }
+}
+
+test "the program in PATH is the command of the native backend" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        let p = backend_found(folder, ["bambu-studio"], "", "bambu")?
+        assert p.backend == .Native && p.command == ["$folder/bin/bambu-studio"]
+        remove_folder(folder)?
+    }
+}
+
+test "the slicer keeps the time limit of the caller" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        let p = backend_found(folder, ["bambu-studio"], "", "bambu")?
+        assert p.timeout == 5
+        remove_folder(folder)?
+    }
+}
+
+test "the variable PART_GRIMOIRE_FAMILIAR selects the Docker backend, and this backend has no command" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        let d = backend_found(folder, ["bambu-studio"], "docker", "bambu")?
+        assert d.backend == .Docker && d.command.is_empty()
+        remove_folder(folder)?
+    }
+}
+
+test "the Docker backend has the usual image of Bambu Studio" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        let d = backend_found(folder, [], "docker", "bambu")?
+        assert d.image.contains("bambu-studio")
+        remove_folder(folder)?
+    }
+}
+
+test "the variable PART_GRIMOIRE_FAMILIAR selects the Flatpak backend" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        assert backend_found(folder, [], "flatpak", "anycubic")?.backend == .Flatpak
+        remove_folder(folder)?
+    }
+}
+
+test "Anycubic Slicer Next has no Docker backend" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        let message = backend_error(folder, "docker", "anycubic")
+        assert message.contains("(backend 'docker')")
+        remove_folder(folder)?
+    }
+}
+
+test "the native backend without a program is an error that names the settings file" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        assert backend_error(folder, "native", "anycubic") == "the native backend needs command = \"<path to Anycubic Slicer Next>\" in [familiar.anycubic] of /h/.config/part-grimoire/settings.toml"
+        remove_folder(folder)?
+    }
+}
+
+test "a slicer with an unknown key is an error" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess } { assert failure_text(try find_slicer("x", 5)) == "there is no familiar 'x'; use one of bambu, anycubic" }
+}
+
+test "the hint for a slicer with a Docker image is the command that gets the image" { assert install_hint(true, "a/b:1") == "Run docker pull a/b:1" }
+
+test "the hint for a slicer without a Docker image is the page about the slicers" { assert install_hint(false, "a/b:1") == "Install it as $FAMILIAR_PAGE says" }
+
+test "the text of the Docker backend is docker" { assert Backend.Docker.text() == "docker" }
+
+test "the text of the Flatpak backend is flatpak" { assert Backend.Flatpak.text() == "flatpak" }
+
+test "the text of the native backend is native" { assert Backend.Native.text() == "native" }

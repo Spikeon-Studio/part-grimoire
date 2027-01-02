@@ -1,0 +1,147 @@
+/// The file `visions.toml`: the views that `part-grimoire divine` found. The rubric replaces them.
+namespace grimoire
+
+pub const VISIONS: str = "visions.toml"
+
+/// Read the text of the file. `file` is its name in the error messages.
+pub fn read_visions(text: str, file: str) -> Vec<(str, ViewSpec)> fails { Error } {
+    let raw = match try toml.parse(text) {
+        .Ok(.Table(entries)) => entries,
+        .Ok(_) => [],
+        .Err(e) => fail Error { message: "$file: ${e.msg} (at line ${e.line}, column ${e.col})" },
+    }
+    let views: Vec<(str, ViewSpec)> = []
+    for e in raw {
+        if e.key == "sigil" || e.key == "unveiling" {
+            let row = fixed_table(raw, e.key, if e.key == "sigil" { view_keys() } else { unveiling_keys() }, file)?
+            views.push((e.key.clone(), read_view(row)))
+        } else if e.key == "rites" || e.key == "talismans" {
+            for sub in table(raw, e.key, file)? {
+                let is_rite = e.key == "rites"
+                let at = Place { file: file.clone(), table: if is_rite { "[rites.${sub.key}]" } else { "[talismans.\"${sub.key}\"]" } }
+                let row = rows(.Some(sub.value.clone()), at)?
+                check_table(row, if is_rite { joined(unveiling_keys(), keys([("items", .Factors)])) } else { view_keys() }, at)?
+                views.push((if is_rite { "rite:${sub.key}" } else { "talisman:${sub.key}" }, read_view(row)))
+            }
+        } else { fail Error { message: "$file: unknown table [${e.key}]" } }
+    }
+    views
+}
+
+/// The text of the file: the view of the part, the talismans, the rites, and the exploded view.
+pub fn visions_text(views: Vec<(str, ViewSpec)>) -> str {
+    let list = [(place_of_view(v.0), v.0.clone(), v.1.clone()) for v in views if !v.1.is_empty()]
+    list.sort_by({ a, b => if a.0 < b.0 || a.0 == b.0 && a.1 < b.1 { .Less } else { .Greater } })
+    let out = "# Cameras that `part-grimoire divine` found. The rubric overrides them.\n"
+    for (_, key, view) in list { out.push("\n[${table_of(key)}]\n${view_text(view)}") }
+    out
+}
+
+/// The kind of a view, in the order of the file.
+priv fn place_of_view(key: str) -> u64 {
+    if key == "sigil" { 0 } else if key.starts_with("talisman:") { 1 } else if key.starts_with("rite:") { 2 } else { 3 }
+}
+
+priv fn table_of(key: str) -> str {
+    if key.starts_with("rite:") { return "rites.${std.json.encode(key[5..].clone())}" }
+    if key.starts_with("talisman:") { return "talismans.${std.json.encode(key[9..].clone())}" }
+    key.clone()
+}
+
+priv fn view_text(v: ViewSpec) -> str {
+    let out = ""
+    if v.camera is .Some(c) { out.push("camera = [${general(c.0)}, ${general(c.1)}]\n") }
+    if v.zoom is .Some(z) { out.push("zoom = ${general(z)}\n") }
+    if v.center is .Some(c) { out.push("center = [${general(c.0)}, ${general(c.1)}, ${general(c.2)}]\n") }
+    if v.explode is .Some(e) { out.push("explode = ${general(e)}\n") }
+    let factors = std.text.join(["${std.json.encode(f.0)} = ${general(f.1)}" for f in v.factors], ", ")
+    if !factors.is_empty() { out.push("items = { $factors }\n") }
+    out
+}
+
+/// Views that are not in the order of the file. The view `rite:a` is empty.
+priv fn visions_views() -> Vec<(str, ViewSpec)> {
+    [
+        ("unveiling", ViewSpec { explode: .Some(4.0) }), ("rite:b c", ViewSpec { camera: .Some((-90.0, 45.0)), factors: [("M3 \"x\"", 0.5), ("lid", 2.0)] }),
+        ("rite:a", ViewSpec {}), ("talisman:lid", ViewSpec { camera: .Some((30.0, 60.0)) }), ("rite:a b", ViewSpec { zoom: .Some(2.5) }),
+        ("sigil", ViewSpec { camera: .Some((12.5, 9.0)), zoom: .Some(1.05), center: .Some((1.0, 2.0, 0.5)) }),
+    ]
+}
+
+test "the file of the views has the views that are not empty in the order of their kinds and names" {
+    let text = visions_text(visions_views())
+    assert text == """
+        # Cameras that `part-grimoire divine` found. The rubric overrides them.
+
+        [sigil]
+        camera = [12.5, 9]
+        zoom = 1.05
+        center = [1, 2, 0.5]
+
+        [talismans."lid"]
+        camera = [30, 60]
+
+        [rites."a b"]
+        zoom = 2.5
+
+        [rites."b c"]
+        camera = [-90, 45]
+        items = { "M3 \\"x\\"" = 0.5, "lid" = 2 }
+
+        [unveiling]
+        explode = 4
+
+        """
+}
+
+test "the file of the views gives all the views that are not empty" {
+    let again = read_visions(visions_text(visions_views()), "v.toml")?
+    assert again.len() == 5
+}
+
+test "the views from the file give the same file again" {
+    let text = visions_text(visions_views())
+    let again = read_visions(text, "v.toml")?
+    assert visions_text(again) == text
+}
+
+test "the file of the views keeps the factor of an item" {
+    let again = read_visions(visions_text(visions_views()), "v.toml")?
+    assert find_view(again, "rite:b c").factor("lid", 0.0) == 2.0
+}
+
+/// The error for a file of views with this text.
+priv fn visions_error(text: str) -> str { error_message(try read_visions(text, "v.toml")) }
+
+test "a file of views with an unknown table is an error" { assert visions_error("[sigils]\ncamera = [1, 2]") == "v.toml: unknown table [sigils]" }
+
+test "a file of views with an exploded distance for the sigil is an error" {
+    assert visions_error("[sigil]\nexplode = 2") == "v.toml: [sigil] has an unknown key \"explode\""
+}
+
+test "a file of views with a title for a rite is an error" {
+    assert visions_error("[rites.a]\ntitle = 'x'") == "v.toml: [rites.a] has an unknown key \"title\" (did you mean \"items\"?)"
+}
+
+test "a file of views with a text for the zoom of a talisman is an error" {
+    assert visions_error("[talismans.a]\nzoom = 'x'") == "v.toml: [talismans.\"a\"] zoom must be a number, not 'x'"
+}
+
+test "a file of views with a number for all the rites is an error" { assert visions_error("rites = 3") == "v.toml: [rites] must be a table" }
+
+test "a file of views with a number for a rite is an error" { assert visions_error("[rites]\na = 3") == "v.toml: [rites.a] must be a table" }
+
+test "a file of views that is not TOML text is an error with the number of the line" {
+    let message = visions_error("[sigil")
+    assert message.starts_with("v.toml: ") && message.contains("line 1")
+}
+
+test "the table of a view has the name of its rite or of its talisman in quotation marks" {
+    assert [table_of(k) for k in ["sigil", "unveiling", "rite:a", "talisman:b c"]] == ["sigil", "unveiling", "rites.\"a\"", "talismans.\"b c\""]
+}
+
+test "the kinds of the views have an order in the file" {
+    assert [place_of_view(k) for k in ["sigil", "talisman:a", "rite:a", "unveiling"]] == [0, 1, 2, 3]
+}
+
+test "a view without values has no text in the file" { assert view_text(ViewSpec {}) == "" }

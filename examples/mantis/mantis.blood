@@ -1,0 +1,147 @@
+/// The Mantis wing set of the ExoGuitar: the body wings of a headless guitar.
+///
+/// The body has a core of two 2020 aluminum rails. The wing set attaches to the rails: a bass wing of two pieces at the
+/// left, a treble wing at the right, and a dark treble horn that curls out from the treble edge. Each wing piece is a
+/// shell with a back cover. The back face is at z = 0, and the front face is at z = 50.
+namespace mantis
+
+pub fn talismans() -> grimoire.Talismans needs { badbloodcad.Kernel, grimoire.Files } fails { grimoire.Error, badbloodcad.Error } { parts_of(wings_of(read_body()?)?)? }
+
+pub fn ritual(parts: grimoire.Talismans) -> grimoire.Ritual needs { badbloodcad.Kernel, grimoire.Files } fails { grimoire.Error, badbloodcad.Error } {
+    steps_of(parts, wings_of(read_body()?)?)?
+}
+
+priv fn cover_name(p: Piece) -> str { "${p.name()}-cover" }
+
+priv fn parts_of(w: Wings) -> grimoire.Talismans needs { badbloodcad.Kernel } fails { grimoire.Error, badbloodcad.Error } {
+    let out: Vec<(str, badbloodcad.Solid)> = []
+    for p in pieces() { out.push((p.name(), w.piece(p)?)) }
+    out.push(("treble-horn", w.treble_horn()?))
+    for p in pieces() { out.push((cover_name(p), w.shell(p)?.cover_plate()?)) }
+    grimoire.Talismans.of(out)
+}
+
+priv const BACK: (f64, f64) = (-35.0, -40.0)
+priv const FRONT: (f64, f64) = (-35.0, 30.0)
+
+priv fn steps_of(parts: grimoire.Talismans, w: Wings) -> grimoire.Ritual needs { badbloodcad.Kernel } fails { grimoire.Error, badbloodcad.Error } {
+    let r = grimoire.Ritual.new()
+    for (key, camera) in [("inserts", BACK), ("join", BACK), ("straps", BACK), ("horn", FRONT), ("jack", BACK), ("controls", FRONT), ("rails", BACK), ("covers", BACK)] {
+        r.rite(key, camera: .Some(camera))?
+    }
+    r.talisman("upper-left", parts.solid("upper-left")?)?
+    r.talisman("lower-left", parts.solid("lower-left")?, rite: "join", direction: (0.0, -1.0, 0.0), explode: 0.4)?
+    r.talisman("right", parts.solid("right")?)?
+    for f in w.seam { r.fastener(f, rite: "join", explode: 0.6, end_rite: .Some("inserts"), end_explode: .Some(0.3))? }
+    for s in w.straps {
+        let (seat, axis) = s.edge.frame(T / 2.0)
+        r.reagent("Strap button", at: seat, axis: axis, rite: "straps", explode: 0.3)?
+        r.fastener(s.screw, rite: "straps", explode: 0.5)?
+    }
+    r.talisman("treble-horn", parts.solid("treble-horn")?, rite: "horn", direction: (1.0, 0.0, 0.0), explode: 0.4)?
+    for s in w.horn { r.fastener(s.screw, rite: "horn", explode: 0.7)? }
+    let (seat, axis) = w.jack.frame(JACK_Z)
+    r.reagent("Output jack", at: seat, axis: axis, rite: "jack", direction: .Some((-axis.0, -axis.1, -axis.2)), explode: 0.3)?
+    for c in controls() { r.talisman("cap ${c.x}", grimoire.knockout_cap(cap_shape(c))?, rite: "controls", explode: 0.4, phantom: true)? }
+    for (x, length) in [(-RAIL_X, 250.0f64), (RAIL_X, 200.0)] {
+        r.reagent(grimoire.rail_name(length, "2020")?, at: (x, RAIL_BOTTOM + length, SLOT_Z), axis: (0.0, 1.0, 0.0), rite: "rails", explode: 0.0, phantom: true)?
+    }
+    for (_, f) in w.rails { r.fastener(f, rite: "rails", explode: 0.4, end_explode: .Some(0.15))? }
+    for p in pieces() { r.talisman(cover_name(p), parts.solid(cover_name(p))?, rite: "covers", direction: (0.0, 0.0, -1.0), explode: 0.4)? }
+    r
+}
+
+/// The names of the printed parts, in the order of the page. For the tests.
+priv fn mantis_names() -> Vec<str> { ["upper-left", "lower-left", "right", "treble-horn", "upper-left-cover", "lower-left-cover", "right-cover"] }
+
+/// The steps for a round body, with a small cube for each printed part. For the tests.
+priv fn mantis_steps() -> grimoire.Ritual needs { badbloodcad.Kernel } fails { grimoire.Error, badbloodcad.Error } {
+    let parts = grimoire.Talismans.of([(n.clone(), badbloodcad.cube(1.0, 1.0, 1.0)?) for n in mantis_names()])
+    steps_of(parts, wings_of(round_body()?)?)?
+}
+
+test "the assembly has eight rites, and it shows each one from the front or from the back" {
+    // only this test uses the exact solids, because they need much time
+    provide { badbloodcad.Kernel.Exact } {
+        let r = mantis_steps()?
+        assert r.rites.len() == 8 && r.rites[3].camera == .Some(FRONT) && r.rites[7].camera == .Some(BACK)
+    }
+}
+
+test "the assembly has a cap for each control" {
+    provide { badbloodcad.Kernel.Mesh } {
+        let r = mantis_steps()?
+        let caps = [i.name.clone() for i in r.items if i.rite == "controls"]
+        assert caps == ["cap 86.5", "cap 124.4", "cap 122.8"]
+    }
+}
+
+test "the assembly has each printed part" {
+    provide { badbloodcad.Kernel.Mesh } {
+        let (names, r) = (mantis_names(), mantis_steps()?)
+        assert names.all({ n => r.items.any({ i => i.name == n && i.is_printed }) })
+    }
+}
+
+test "each of the seven rail screws comes with its nut, and the two rails have the same rite" {
+    provide { badbloodcad.Kernel.Mesh } {
+        let rites = [i.rite.clone() for i in mantis_steps()?.items]
+        assert [x.clone() for x in rites if x == "rails"].len() == 16
+    }
+}
+
+test "each of the two seam screws comes with its insert" {
+    provide { badbloodcad.Kernel.Mesh } {
+        let rites = [i.rite.clone() for i in mantis_steps()?.items]
+        assert [x.clone() for x in rites if x == "inserts"].len() == 2
+    }
+}
+
+test "each of the two strap buttons comes with its screw" {
+    provide { badbloodcad.Kernel.Mesh } {
+        let rites = [i.rite.clone() for i in mantis_steps()?.items]
+        assert [x.clone() for x in rites if x == "straps"].len() == 4
+    }
+}
+
+test "the treble horn comes with its three screws" {
+    provide { badbloodcad.Kernel.Mesh } {
+        let rites = [i.rite.clone() for i in mantis_steps()?.items]
+        assert [x.clone() for x in rites if x == "horn"].len() == 4
+    }
+}
+
+test "the output jack is on the edge of the body, 25 mm above the back face" {
+    provide { badbloodcad.Kernel.Mesh } {
+        let seats = [i.seat for i in mantis_steps()?.items if i.rite == "jack"]
+        assert seats[0].2 == 25.0 && std.f64.abs(std.f64.hypot(seats[0].0, seats[0].1) - 200.0) < 1.0
+    }
+}
+
+test "the name of a cover has the name of its piece" { assert cover_name(.Right) == "right-cover" }
+
+test "the wing set has three pieces, a treble horn, and three covers" {
+    // the meshes are sufficient here, and they need less time
+    provide { badbloodcad.Kernel.Mesh } {
+        let parts = parts_of(wings_of(round_body()?)?)?
+        assert [t.name.clone() for t in parts.list] == ["upper-left", "lower-left", "right", "treble-horn", "upper-left-cover", "lower-left-cover", "right-cover"]
+    }
+}
+
+/// The bounds of each piece of a round body, and of its cover. The meshes are sufficient here. For the tests.
+priv fn mantis_covers() -> Vec<(badbloodcad.Bounds, badbloodcad.Bounds)> needs { badbloodcad.Kernel } fails { grimoire.Error, badbloodcad.Error } {
+    let parts = parts_of(wings_of(round_body()?)?)?
+    [(parts.solid(p.name())?.bounds()?, parts.solid(cover_name(p))?.bounds()?) for p in pieces()]
+}
+
+test "each cover is below the front face of its piece" {
+    provide { badbloodcad.Kernel.Mesh } { for (piece, cover) in mantis_covers()? { assert piece.z1 > cover.z1 } }
+}
+
+test "each cover is in the width of its piece" {
+    provide { badbloodcad.Kernel.Mesh } { for (piece, cover) in mantis_covers()? { assert piece.x0 <= cover.x0 && cover.x1 <= piece.x1 } }
+}
+
+test "each cover is in the height of its piece" {
+    provide { badbloodcad.Kernel.Mesh } { for (piece, cover) in mantis_covers()? { assert piece.y0 <= cover.y0 && cover.y1 <= piece.y1 } }
+}

@@ -1,0 +1,137 @@
+/// The points of the curves of a DXF drawing.
+namespace grimoire
+
+/// The largest distance in mm between a curve and the lines between its points.
+priv const CURVE_STEP: f64 = 0.01
+
+/// The number of lines for a part of a curve. `turn` is the length of the part in the parameter of the curve, and `bend` is the
+/// largest second derivative of the curve. For a circle, they are the angle in radians and the radius.
+priv fn line_count(turn: f64, bend: f64) -> u64 { std.num.max(std.f64.ceil(std.f64.abs(turn) * std.f64.sqrt(bend / (8.0 * CURVE_STEP)) - 1e-9).to_u64(), 1) }
+
+/// The side of a polyline from `a` to `b`, without `a`. `bulge` is the tangent of a quarter of the angle of the arc: 0 for a
+/// line, 1 for a half circle, and less than 0 for a clockwise arc.
+priv fn bulge_points(a: (f64, f64), b: (f64, f64), bulge: f64) -> Vec<(f64, f64)> {
+    let chord = distance(a, b)
+    if bulge == 0.0 || chord == 0.0 { return [b] }
+    // the center is at the left of the side for a counterclockwise arc of less than a half circle
+    let k = (1.0 - bulge * bulge) / (4.0 * bulge)
+    let (x, y) = ((a.0 + b.0) / 2.0 - (b.1 - a.1) * k, (a.1 + b.1) / 2.0 + (b.0 - a.0) * k)
+    let (r, start, turn) = (distance(a, (x, y)), std.f64.atan2(a.1 - y, a.0 - x), 4.0 * std.f64.atan(bulge))
+    let n = line_count(turn, r)
+    let out: Vec<(f64, f64)> = []
+    for i in 1..n {
+        let t = start + turn * i.to_f64() / n.to_f64()
+        out.push((x + r * std.f64.cos(t), y + r * std.f64.sin(t)))
+    }
+    out.push(b)
+    out
+}
+
+/// The points of a polyline from its corners. Each corner has x, y, and the bulge of the side after it.
+priv fn corner_points(corners: Vec<(f64, f64, f64)>, is_closed: bool) -> Vec<(f64, f64)> {
+    if corners.is_empty() { return [] }
+    let n = corners.len()
+    let out: Vec<(f64, f64)> = [(corners[0].0, corners[0].1)]
+    for i in 0..if is_closed { n } else { n - 1 } {
+        let (a, b) = (corners[i], corners[(i + 1) % n])
+        for p in bulge_points((a.0, a.1), (b.0, b.1), a.2) { out.push(p) }
+    }
+    if is_closed { open_loop(out) } else { out }
+}
+
+/// The points of an ellipse from one parameter to the other in radians, counterclockwise. `major` is the end of the long axis
+/// from the center, and `ratio` is the short axis divided by the long axis.
+priv fn ellipse_points(center: (f64, f64), major: (f64, f64), ratio: f64, from: f64, to: f64) -> Vec<(f64, f64)> {
+    let end = to
+    while end <= from { end += 2.0 * std.f64.PI }
+    let n = line_count(end - from, distance((0.0, 0.0), major))
+    let out: Vec<(f64, f64)> = []
+    for i in 0..n + 1 {
+        let t = from + (end - from) * i.to_f64() / n.to_f64()
+        let (c, s) = (std.f64.cos(t), std.f64.sin(t) * ratio)
+        out.push((center.0 + major.0 * c - major.1 * s, center.1 + major.1 * c + major.0 * s))
+    }
+    out
+}
+
+/// The largest distance between a line from one point to the next and the middle of the curve. For the tests.
+priv fn radius_error(points: Vec<(f64, f64)>, center: (f64, f64), r: f64) -> f64 {
+    let most: f64 = 0.0
+    for i in 1..points.len() {
+        let middle = ((points[i - 1].0 + points[i].0) / 2.0, (points[i - 1].1 + points[i].1) / 2.0)
+        most = std.num.max(most, std.num.max(std.f64.abs(distance(points[i], center) - r), std.f64.abs(distance(middle, center) - r)))
+    }
+    most
+}
+
+test "a side with the bulge 0 is a line" { assert bulge_points((1.0, 2.0), (3.0, 4.0), 0.0) == [(3.0, 4.0)] }
+
+test "a side between two equal corners is one point" { assert bulge_points((1.0, 2.0), (1.0, 2.0), 1.0) == [(1.0, 2.0)] }
+
+test "a side with the bulge 1 is a half circle below the side" {
+    let points = bulge_points((0.0, 0.0), (20.0, 0.0), 1.0)
+    assert radius_error(points, (10.0, 0.0), 10.0) <= CURVE_STEP
+    assert points[..points.len() - 1].all({ p => p.1 < 0.0 })
+}
+
+test "a side with the bulge -1 is a half circle above the side" {
+    let points = bulge_points((0.0, 0.0), (20.0, 0.0), -1.0)
+    assert radius_error(points, (10.0, 0.0), 10.0) <= CURVE_STEP
+    assert points[..points.len() - 1].all({ p => p.1 > 0.0 })
+}
+
+test "a side with a small bulge is a quarter circle with its center at the left" {
+    let points = bulge_points((5.0, 0.0), (0.0, 5.0), std.f64.tan(std.f64.PI / 8.0))
+    assert radius_error(points, (0.0, 0.0), 5.0) <= CURVE_STEP
+}
+
+test "a side with a large bulge is three quarters of a circle" {
+    let points = bulge_points((5.0, 0.0), (0.0, -5.0), std.f64.tan(3.0 * std.f64.PI / 8.0))
+    assert radius_error(points, (0.0, 0.0), 5.0) <= CURVE_STEP
+    assert points.any({ p => p.0 < -4.9 })
+}
+
+test "a side with a bulge ends at the next corner without an error" {
+    let points = bulge_points((0.1, 0.2), (7.3, 1.9), 0.3)
+    assert points[points.len() - 1] == (7.3, 1.9)
+}
+
+test "a large circle has more lines than a small circle" { assert line_count(1.0, 100.0) > line_count(1.0, 1.0) }
+
+test "a very small part of a curve has one line" { assert line_count(1e-6, 1.0) == 1 }
+
+test "an open polyline has no side from its last corner to its first corner" {
+    assert corner_points([(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0)], false) == [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]
+}
+
+test "a closed polyline does not have its first corner two times" {
+    assert corner_points([(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0)], true) == [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]
+}
+
+test "the last corner of a closed polyline can have a bulge" {
+    let points = corner_points([(0.0, 0.0, 0.0), (20.0, 0.0, 1.0)], true)
+    assert points.len() > 10 && points[2..].all({ p => p.1 > 0.0 })
+}
+
+test "a polyline without corners has no points" { assert corner_points([], true).is_empty() }
+
+test "an ellipse goes through the ends of its two axes" {
+    let points = ellipse_points((1.0, 2.0), (10.0, 0.0), 0.5, 0.0, std.f64.PI)
+    assert distance(points[0], (11.0, 2.0)) < 1e-9
+    assert distance(points[points.len() / 2], (1.0, 7.0)) < 0.5
+    assert distance(points[points.len() - 1], (-9.0, 2.0)) < 1e-9
+}
+
+test "an ellipse with a turned long axis is counterclockwise" {
+    let points = ellipse_points((0.0, 0.0), (0.0, 10.0), 0.3, 0.0, std.f64.PI / 2.0)
+    assert distance(points[points.len() - 1], (-3.0, 0.0)) < 1e-9
+}
+
+test "an ellipse with the ratio 1 is a circle" {
+    assert radius_error(ellipse_points((0.0, 0.0), (6.0, 8.0), 1.0, 0.0, 2.0 * std.f64.PI), (0.0, 0.0), 10.0) <= CURVE_STEP
+}
+
+test "an ellipse that ends before its start goes through the parameter 0" {
+    let points = ellipse_points((0.0, 0.0), (10.0, 0.0), 1.0, 1.5 * std.f64.PI, 0.5 * std.f64.PI)
+    assert points.any({ p => p.0 > 9.9 }) && points.all({ p => p.0 > -1e-9 })
+}

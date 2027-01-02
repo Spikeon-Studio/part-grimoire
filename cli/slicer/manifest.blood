@@ -1,0 +1,286 @@
+/// Make the print files: the project of the slicer, and the sliced plates.
+namespace grimoire_cli
+
+/// Make the print files for the STL files in `folder`. The print files go to the same folder.
+pub fn SlicerProgram.manifest(p: SlicerProgram, order: grimoire.PrintOrder, folder: str) -> grimoire.PrintReport needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { grimoire.Error } {
+    for name in order.parts { check_part(name)? }
+    let presets = p.presets()?
+    let s = grimoire.slicer_settings(presets, order)?
+    let loads: Vec<str> = ["--load-settings", "$folder/machine.json;$folder/process.json", "--load-filaments", "$folder/filament.json"]
+    for (name, fields) in [("machine", s.machine.clone()), ("process", s.process.clone()), ("filament", s.filament.clone())] { write_bytes("$folder/$name.json", std.bytes.of_str(fields.text()))? }
+    let bed: Vec<str> = if order.bed_type.is_empty() { [] } else { ["--curr-bed-type=${order.bed_type}"] }
+    let has_plates = !order.plates.is_empty()
+    // with the positions of the rubric, the slicer arranges the parts only to make a correct project
+    let place: Vec<str> = ["--arrange", if order.arrange || has_plates { "1" } else { "0" }, "--orient", if order.orient && !has_plates { "1" } else { "0" }]
+    let stls: Vec<str> = ["$folder/$n" for n in order.parts]
+    let label = p.slicer.label.clone()
+    // the slicer reads its own project again, before the corrections for the window of the slicer
+    let raw_path = "$folder/raw.3mf"
+    let project = p.make_file(all_words([loads.clone(), place.clone(), bed.clone(), ["--export-3mf", raw_path.clone()], stls.clone()]), folder, raw_path, "$label did not make the print 3MF")?
+    if has_plates { project.lay_out(order.plates, presets.bed(order.printer)?)? }
+    let layers = grimoire.print_layers(s.process)
+    let pauses: Vec<grimoire.PlatePause> = []
+    if !order.stops.is_empty() {
+        pauses = project.add_pauses(order.stops, layers, presets.pause_gcode(order.printer)?, label)?
+    }
+    if has_plates || !pauses.is_empty() { write_bytes(raw_path, project.to_bytes())? }
+    let ignored = grimoire.ignored_settings(project, order.settings)?
+    let report = grimoire.PrintReport { backend: p.backend.text(), slicer: label.clone(), settings: grimoire.settings_text(s.process), ignored, pauses, layers }
+    finish_file(mut project, "$folder/${grimoire.PROJECT_FILE}", label, s.process)?
+    if !order.slice { return report }
+    let sliced_path = "$folder/${grimoire.SLICED_FILE}"
+    // with pauses or positions, slice the project itself, so that the G-code has them
+    let export: Vec<str> = ["--slice", "0", "--export-3mf", sliced_path.clone()]
+    let args = if has_plates { all_words([loads, bed, ["--arrange", "0", "--orient", "0"], export, [raw_path.clone()]]) }
+        else if report.pauses.is_empty() { all_words([loads, place, bed, export, stls]) }
+        else { all_words([loads, bed, export, [raw_path.clone()]]) }
+    let sliced = p.make_file(args, folder, sliced_path, "$label did not slice the talismans")?
+    finish_file(mut sliced, sliced_path, label, s.process)?
+    let times = grimoire.slice_times(sliced)?
+    if has_plates && times is .Some(t) { check_kept(order.plates, t.each, label)? }
+    grimoire.PrintReport { times, ..report }
+}
+
+/// Make sure that the sliced file has the parts of each plate.
+priv fn check_kept(plates: Vec<grimoire.PlateSpots>, made: Vec<grimoire.PlateTimes>, label: str) fails { grimoire.Error } {
+    for k in 0..std.num.max(plates.len(), made.len()) {
+        let want: Vec<str> = if k < plates.len() { [s.name.clone() for s in plates[k].spots] } else { [] }
+        let got: Vec<str> = if k < made.len() { made[k].files.clone() } else { [] }
+        want.sort()
+        got.sort()
+        if want != got { fail grimoire.Error { message: "$label did not keep the parts of plate ${k + 1}" } }
+    }
+}
+
+/// Run the slicer, and read the file that it made.
+priv fn SlicerProgram.make_file(p: SlicerProgram, args: Vec<str>, folder: str, path: str, message: str) -> grimoire.PrintFile needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { grimoire.Error } {
+    // an old file must not look like a new file
+    try { if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? } } catch { e => fail grimoire.Error { message: "can not remove $path: $e" } }
+    let r = p.run(args, folder)?
+    let .Ok(bytes) = try std.sys.Fs.read(path) else { fail grimoire.Error { message: "$message: ${r.message()}" } }
+    grimoire.PrintFile.read(bytes[..], path)?
+}
+
+/// The report of a false slicer for this order. The slicer works in the folder `w` of `folder`. For the tests.
+priv fn manifest_in(folder: str, order: grimoire.PrintOrder) -> grimoire.PrintReport needs { std.sys.Env, std.sys.Env.TestControl, std.sys.Fs, std.sys.Process } fails { grimoire.Error, std.sys.IoError } {
+    std.sys.Env.TestControl.set("DISPLAY", ":0")
+    fake_slicer(folder, "arachne")?.manifest(order, "$folder/w")?
+}
+
+/// The report of a false slicer for this order. For the tests.
+priv fn manifest_report(order: grimoire.PrintOrder) -> grimoire.PrintReport needs { std.sys.Env, std.sys.Env.TestControl, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { grimoire.Error, std.sys.IoError } {
+    let folder = work_folder("/tmp")
+    let r = manifest_in(folder, order)?
+    remove_folder(folder)?
+    r
+}
+
+/// The arguments of the slicer for this order, one line for each run. The text `F` is the folder. For the tests.
+priv fn manifest_args(order: grimoire.PrintOrder) -> str needs { std.sys.Env, std.sys.Env.TestControl, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { grimoire.Error, std.sys.IoError, std.Malformed } {
+    let folder = work_folder("/tmp")
+    let _ = manifest_in(folder, order)?
+    let args = std.sys.Fs.read_text("$folder/args.txt")?.replace("$folder/w", "F")
+    remove_folder(folder)?
+    args
+}
+
+/// The order for a part with a nut 1 mm above the bed. For the tests.
+priv fn manifest_stop() -> grimoire.PrintOrder { grimoire.PrintOrder { stops: [grimoire.PrintStop { part: "a.stl", top: 1.0, item: "nut" }], ..fake_order() } }
+
+test "the report of a print has the time of the sliced file" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert manifest_report(fake_order())?.times is .Some(t) && t.seconds == 60.0
+    }
+}
+
+test "the report of a print has the name of the backend" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert manifest_report(fake_order())?.backend == "native"
+    }
+}
+
+test "the report of a print has the layers of the process" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert manifest_report(fake_order())?.layers == grimoire.Layers { first: 0.2, height: 0.1 }
+    }
+}
+
+test "the slicer gets the settings, the places, and the bed for the project and for the sliced file" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let args = manifest_args(grimoire.PrintOrder { bed_type: "Plate", orient: false, ..fake_order() })?
+        let common = "--load-settings F/machine.json;F/process.json --load-filaments F/filament.json --arrange 1 --orient 0 --curr-bed-type=Plate"
+        assert args == "$common --export-3mf F/raw.3mf F/a.stl\n$common --slice 0 --export-3mf F/print.gcode.3mf F/a.stl\n"
+    }
+}
+
+test "the report of a print without a stop has no pause" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert manifest_report(grimoire.PrintOrder { slice: false, ..fake_order() })?.pauses.is_empty()
+    }
+}
+
+test "an order can keep the arrangement of its two parts, and it can have no bed type" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let args = manifest_args(grimoire.PrintOrder { arrange: false, slice: false, parts: ["a.stl", "b.stl"], ..fake_order() })?
+        assert args.ends_with(" --arrange 0 --orient 1 --export-3mf F/raw.3mf F/a.stl F/b.stl\n")
+    }
+}
+
+test "the process file for the slicer names Arachne as a change to the system preset" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        let _ = manifest_in(folder, fake_order())?
+        let process = grimoire.Fields.parse(std.sys.Fs.read("$folder/w/process.json")?[..], "x")?
+        assert process.text_of("wall_generator") == .Some("arachne") && process.text_of("different_settings_to_system") == .Some("wall_generator")
+        remove_folder(folder)?
+    }
+}
+
+test "the project and the sliced file use Arachne" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        let _ = manifest_in(folder, fake_order())?
+        for name in ["print.3mf", "print.gcode.3mf"] {
+            let f = grimoire.PrintFile.read(std.sys.Fs.read("$folder/w/$name")?[..], name)?
+            assert grimoire.print_settings(f)?.text_of("wall_generator") == .Some("arachne")
+        }
+        remove_folder(folder)?
+    }
+}
+
+test "an order without a sliced file gives no times and no sliced file" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        let r = manifest_in(folder, grimoire.PrintOrder { slice: false, ..manifest_stop() })?
+        assert r.times is .None && !std.sys.Fs.exists("$folder/w/print.gcode.3mf")?
+        remove_folder(folder)?
+    }
+}
+
+test "the report of a print with a stop has one pause with the item of the stop" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let r = manifest_report(grimoire.PrintOrder { slice: false, ..manifest_stop() })?
+        assert r.pauses.len() == 1 && r.pauses[0].z == 1.1 && r.pauses[0].items == ["nut"]
+    }
+}
+
+test "the project of a print with a stop has the G-code of the pause" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        let _ = manifest_in(folder, grimoire.PrintOrder { slice: false, ..manifest_stop() })?
+        let f = grimoire.PrintFile.read(std.sys.Fs.read("$folder/w/print.3mf")?[..], "x")?
+        assert f.has("Metadata/custom_gcode_per_layer.xml")
+        remove_folder(folder)?
+    }
+}
+
+test "the slicer makes the sliced file from the project with the pauses" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let args = manifest_args(manifest_stop())?
+        assert args.ends_with(" --load-filaments F/filament.json --slice 0 --export-3mf F/print.gcode.3mf F/raw.3mf\n")
+    }
+}
+
+test "a slicer that writes a print file with a classic wall generator is an error" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        std.sys.Env.TestControl.set("DISPLAY", ":0")
+        let .Err(e) = try fake_slicer(folder, "classic")?.manifest(fake_order(), "$folder/w") else { assert false }
+        assert e.message == "Bambu Studio wrote a print file with wall_generator = 'classic', not 'arachne'"
+        remove_folder(folder)?
+    }
+}
+
+test "the file of the first run does not hide the error of the second run" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        std.sys.Env.TestControl.set("DISPLAY", ":0")
+        let p = fake_slicer(folder, "arachne")?
+        p.manifest(fake_order(), "$folder/w")?
+        std.sys.Fs.remove("$folder/project")?
+        let .Err(e) = try p.manifest(fake_order(), "$folder/w") else { assert false }
+        assert e.message == "Bambu Studio did not make the print 3MF: error: no plate"
+        remove_folder(folder)?
+    }
+}
+
+test "the Docker backend does not start the command of the native backend" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        std.sys.Env.TestControl.set("DISPLAY", ":0")
+        // an empty name is not the name of an image, so Docker starts nothing
+        let p = SlicerProgram { backend: .Docker, image: "", ..fake_slicer(folder, "arachne")? }
+        // the message is different on a computer with Docker
+        assert (try p.manifest(fake_order(), "$folder/w")) is .Err(_) && !std.sys.Fs.exists("$folder/args.txt")?
+        remove_folder(folder)?
+    }
+}
+
+test "the slicer runs in the folder of the files" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        std.sys.Env.TestControl.set("DISPLAY", ":0")
+        let p = SlicerProgram { command: ["sh", "-c", "pwd > $folder/where; cp $folder/project $folder/out"], ..fake_slicer(folder, "arachne")? }
+        let _ = p.make_file([], "$folder/w", "$folder/out", "no file")?
+        assert std.sys.Fs.read_text("$folder/where")? == "$folder/w\n"
+        remove_folder(folder)?
+    }
+}
+
+/// An order that puts the parts with these names on the plate 1. For the tests.
+priv fn order_on_plate(names: Vec<str>) -> grimoire.PrintOrder {
+    grimoire.PrintOrder { plates: [grimoire.PlateSpots { spots: [grimoire.PlateSpot { name: n.clone(), x: 50.0, y: 60.0, turn: 0.0 } for n in names] }], ..fake_order() }
+}
+
+test "the slicer slices the project with the positions of the rubric" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Env.Test } {
+        let args = manifest_args(order_on_plate(["a.stl"]))?.lines()
+        assert args.len() == 2
+        assert args[0].contains("--arrange 1 --orient 0 ")
+        assert args[1].contains("--arrange 0 --orient 0 --slice 0 ") && args[1].ends_with("/raw.3mf")
+    }
+}
+
+test "the project has the part at the position of the rubric, and it uses Arachne" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Env.Test } {
+        let folder = work_folder("/tmp")
+        manifest_in(folder, order_on_plate(["a.stl"]))?
+        let project = grimoire.PrintFile.read(std.sys.Fs.read("$folder/w/${grimoire.PROJECT_FILE}")?[..], "project")?
+        remove_folder(folder)?
+        assert std.text.from_utf8_lossy(project.bytes("3D/3dmodel.model")?[..]).contains("transform=\"1 0 0 0 1 0 0 0 1 45.0000 55.0000 ")
+        assert std.text.from_utf8_lossy(project.bytes("Metadata/project_settings.config")?[..]).contains("arachne")
+    }
+}
+
+/// The error for plates that do not agree. For the tests.
+priv fn kept_message(want: Vec<str>, got: Vec<Vec<str>>) -> str {
+    let made = [grimoire.PlateTimes { files: f.clone(), seconds: 1.0, grams: 1.0 } for f in got]
+    match try check_kept(order_on_plate(want).plates, made, "Fake Slicer") {
+        .Ok(_) => "ok",
+        .Err(e) => e.message,
+    }
+}
+
+test "a slicer can write the parts of a plate in a different sequence" { assert kept_message(["a.stl", "b.stl"], [["b.stl", "a.stl"]]) == "ok" }
+
+test "a slicer that moves a part to a different plate is an error" { assert kept_message(["a.stl", "b.stl"], [["a.stl"], ["b.stl"]]) == "Fake Slicer did not keep the parts of plate 1" }
+
+test "a slicer that adds a plate is an error" { assert kept_message(["a.stl"], [["a.stl"], ["b.stl"]]) == "Fake Slicer did not keep the parts of plate 2" }
+
+test "a slicer that loses a plate is an error" { assert kept_message(["a.stl"], []) == "Fake Slicer did not keep the parts of plate 1" }
+
+test "the report of a print has the name of the slicer and the settings as text" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Env.Test } {
+        let r = manifest_report(fake_order())?
+        assert r.slicer == "Bambu Studio" && r.settings == "0.1 mm layers, wall generator Arachne"
+    }
+}
+
+test "the report of a print has the settings that the print file does not have" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Env.Test } {
+        let settings = grimoire.Fields.new()
+        settings.set_text("wall_loop", "4")
+        let r = manifest_report(grimoire.PrintOrder { settings, ..fake_order() })?
+        assert [(s.key.clone(), s.value.clone()) for s in r.ignored] == [("wall_loop", "None")]
+    }
+}

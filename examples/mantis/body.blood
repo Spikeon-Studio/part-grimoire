@@ -1,0 +1,169 @@
+/// The outline of the body, and the plans of the wings.
+namespace mantis
+
+priv const BIG: f64 = 1000.0
+
+/// The thickness of the body.
+priv const T: f64 = 50.0
+/// The core has two rails at x = -50 and x = 50. This is the distance from the middle to the outer face of a rail.
+priv const CORE: f64 = 60.0
+priv const RAIL_X: f64 = 50.0
+/// The ends of the rails at the tail.
+priv const RAIL_BOTTOM: f64 = -100.0
+/// The height of the outer slot of each rail.
+priv const SLOT_Z: f64 = 10.0
+
+priv const WALL: f64 = 7.0
+priv const SKIN: f64 = 3.0
+priv const FLANGE: f64 = 7.0
+/// The seam between the two pieces of the bass wing.
+priv const SEAM_Y: f64 = 20.0
+
+/// The drawing has a higher bass shoulder than the core. `shoulder` moves the bass side of the outline from the
+/// height `TRACE` down to `SHOULDER`, and keeps the outline the same at the core and at the bottom.
+priv const SHOULDER: f64 = 158.3
+priv const TRACE: f64 = 188.3
+
+/// The three pieces of the wings.
+@derive(Copy, Eq)
+pub enum Piece { UpperLeft, LowerLeft, Right }
+
+priv fn pieces() -> Vec<Piece> { [.UpperLeft, .LowerLeft, .Right] }
+
+pub fn Piece.name(p: Piece) -> str {
+    match p {
+        .UpperLeft => "upper-left",
+        .LowerLeft => "lower-left",
+        .Right => "right",
+    }
+}
+
+/// The side of the core: -1 is the bass side, and 1 is the treble side.
+pub fn Piece.side(p: Piece) -> f64 { if p == .Right { 1.0 } else { -1.0 } }
+
+/// A rectangle between two corners.
+priv fn box(x0: f64, y0: f64, x1: f64, y1: f64) -> badbloodcad.Shape needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    badbloodcad.square(x1 - x0, y1 - y0)?.translate(x: x0, y: y0)?
+}
+
+priv fn zone_of(p: Piece) -> badbloodcad.Shape needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    match p {
+        .UpperLeft => box(-BIG, SEAM_Y, -CORE, BIG)?,
+        .LowerLeft => box(-BIG, -BIG, -CORE, SEAM_Y)?,
+        .Right => box(CORE, -BIG, BIG, BIG)?,
+    }
+}
+
+/// The part of each plan that has no pocket, because the rail screws go through it.
+priv fn flange_zone() -> badbloodcad.Shape needs { badbloodcad.Kernel } fails { badbloodcad.Error } { box(-CORE - FLANGE, RAIL_BOTTOM, CORE + FLANGE, BIG)? }
+
+/// A smooth step from 0 at `low` to 1 at `high`.
+priv fn ramp(v: f64, low: f64, high: f64) -> f64 {
+    let t = std.f64.max(0.0, std.f64.min(1.0, (v - low) / (high - low)))
+    t * t * (3.0 - 2.0 * t)
+}
+
+priv fn shoulder(p: (f64, f64)) -> (f64, f64) {
+    let bass = -(TRACE - SHOULDER) * ramp(p.1, SEAM_Y, TRACE)
+    (p.0, p.1 + (1.0 - ramp(p.0, -CORE, 0.0)) * bass)
+}
+
+/// The plans of the body.
+pub struct Body {
+    /// The body with the treble horn.
+    pub full: badbloodcad.Shape
+    pub horn: badbloodcad.Shape
+    /// The plans of the pieces, in the order of `pieces`.
+    pub plans: Vec<badbloodcad.Shape>
+}
+
+priv fn drawing(name: str, layer: str) -> badbloodcad.Shape needs { badbloodcad.Kernel, grimoire.Files } fails { grimoire.Error, badbloodcad.Error } {
+    let loops = grimoire.read_dxf(grimoire.Files.text(name)?, layer: layer.clone())?
+    grimoire.plan([grimoire.resample([shoulder(p) for p in one], 2.0) for one in loops])?
+}
+
+pub fn read_body() -> Body needs { badbloodcad.Kernel, grimoire.Files } fails { grimoire.Error, badbloodcad.Error } {
+    let wings = drawing("outline.dxf", "body")?.cut(box(-CORE, -BIG, CORE, BIG)?)?
+    let plans: Vec<badbloodcad.Shape> = []
+    for p in pieces() { plans.push(wings.common(zone_of(p)?)?) }
+    Body { full: drawing("outline.dxf", "full")?, horn: drawing("horn.dxf", "")?, plans }
+}
+
+pub fn Body.plan(b: Body, p: Piece) -> badbloodcad.Shape { b.plans[pieces().find_index({ x => x == p }) ?? 0] }
+
+/// The drawings of this folder. For the tests.
+priv fn test_files() -> Vec<grimoire.DataFile> needs { std.sys.Fs } fails { grimoire.Error } {
+    let out: Vec<grimoire.DataFile> = []
+    for name in ["outline.dxf", "horn.dxf"] { out.push(grimoire.DataFile { name: name.clone(), bytes: std.bytes.of_str(grimoire.read_text("examples/mantis/$name")?) }) }
+    out
+}
+
+/// The body from the drawings of this folder. For the tests.
+priv fn drawn_body() -> Body needs { std.sys.Fs, badbloodcad.Kernel } fails { grimoire.Error, badbloodcad.Error } {
+    let files = test_files()?
+    provide { grimoire.Files.Of(move files) } { read_body()? }
+}
+
+test "the full body has the area of the Python version" {
+    provide { std.sys.SystemFs, badbloodcad.Kernel.Exact } { assert std.f64.abs(drawn_body()?.full.area()? - 79872.0263472624) < 1e-5 }
+}
+
+test "the treble horn has the area of the Python version" {
+    provide { std.sys.SystemFs, badbloodcad.Kernel.Exact } { assert std.f64.abs(drawn_body()?.horn.area()? - 3081.646047667451) < 1e-5 }
+}
+
+test "the plan of each wing piece has the area of the Python version" {
+    provide { std.sys.SystemFs, badbloodcad.Kernel.Exact } {
+        let b = drawn_body()?
+        assert std.f64.abs(b.plan(.UpperLeft).area()? - 15282.397765) < 1e-5
+        assert std.f64.abs(b.plan(.LowerLeft).area()? - 12439.969191) < 1e-5
+        assert std.f64.abs(b.plan(.Right).area()? - 18448.979880) < 1e-5
+    }
+}
+
+test "the shoulder does not move the core and the treble side" {
+    assert shoulder((0.0, 200.0)) == (0.0, 200.0) && shoulder((50.0, 100.0)) == (50.0, 100.0)
+}
+
+test "the shoulder does not move the bottom of the bass side" { assert shoulder((-100.0, 0.0)) == (-100.0, 0.0) }
+
+test "the shoulder moves the bass side down by 30 mm" { assert std.f64.abs(shoulder((-100.0, TRACE)).1 - SHOULDER) < 1e-9 }
+
+test "the shoulder moves a point down by 15 mm at the middle between the center line and the bass side" {
+    assert std.f64.abs(shoulder((-30.0, TRACE)).1 - (TRACE - 15.0)) < 1e-9
+}
+
+test "a ramp is 0 below its low end" { assert ramp(-1.0, 0.0, 2.0) == 0.0 }
+
+test "a ramp is 0.5 in its middle" { assert ramp(1.0, 0.0, 2.0) == 0.5 }
+
+test "a ramp is 1 above its high end" { assert ramp(3.0, 0.0, 2.0) == 1.0 }
+
+test "each wing piece has a name" { assert [p.name() for p in pieces()] == ["upper-left", "lower-left", "right"] }
+
+test "two pieces are at the bass side, and one piece is at the treble side" { assert [p.side() for p in pieces()] == [-1.0, -1.0, 1.0] }
+
+test "the zones of two pieces have no common area" {
+    provide { badbloodcad.Kernel.Exact } {
+        for a in pieces() { for b in pieces() { assert a == b || zone_of(a)?.common(zone_of(b)?)?.is_empty()? } }
+    }
+}
+
+test "the flange zone goes 7 mm out of the core" {
+    provide { badbloodcad.Kernel.Exact } { assert std.f64.abs(flange_zone()?.bounds()?.x1 - 67.0) < 1e-6 }
+}
+
+test "the flange zone starts at the lower ends of the rails" {
+    provide { badbloodcad.Kernel.Exact } { assert std.f64.abs(flange_zone()?.bounds()?.y0 + 100.0) < 1e-6 }
+}
+
+test "a box between two corners has the area of its rectangle" {
+    provide { badbloodcad.Kernel.Exact } { assert std.f64.abs(box(1.0, 2.0, 4.0, 8.0)?.area()? - 18.0) < 1e-6 }
+}
+
+test "a box starts at its first corner" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = box(1.0, 2.0, 4.0, 8.0)?.bounds()?
+        assert std.f64.abs(b.x0 - 1.0) < 1e-6 && std.f64.abs(b.y0 - 2.0) < 1e-6
+    }
+}

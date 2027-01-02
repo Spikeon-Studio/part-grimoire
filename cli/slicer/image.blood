@@ -1,0 +1,32 @@
+/// The folder for the profiles of a Docker image.
+namespace grimoire_cli
+
+/// The folder for the profiles of an image. `id` is the name of the image: `sha256:...`.
+priv fn profile_cache(folder: str, id: str) -> str {
+    let number = std.text.trim(id).replace("sha256:", "")
+    "$folder/profiles/${number[..std.num.min(16, number.len())]}"
+}
+
+/// Write a shell script that a person can start. For the tests.
+priv fn write_script(path: str, script: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, grimoire.Error } {
+    write_test_file(path, "#!/bin/sh\n$script\n")?
+    let _ = run_words(["/bin/chmod", "755", path.clone()], "", 5)?
+}
+
+test "the folder for the profiles of an image has the first 16 characters of the number of the image" {
+    assert profile_cache("/c", "sha256:0123456789abcdef0123\n") == "/c/profiles/0123456789abcdef"
+}
+
+test "the folder for the profiles of an image can have a short number" { assert profile_cache("/c", "12") == "/c/profiles/12" }
+
+test "a false docker gives the number and the profiles of its image" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        write_test_profiles("$folder/image")?
+        write_script("$folder/docker", "case \"$$1\" in image) echo sha256:0123456789abcdef99;; run) tar -C $folder/image -c BBL;; esac")?
+        // the script of the copy finds the false `docker` in its own PATH
+        let words: Vec<str> = ["sh", "-c", "PATH=\"$folder:$$PATH\"; docker image inspect; docker run | tar -t | head -1", "sh"]
+        assert run_words(words, "", 10)?.out_text() == "sha256:0123456789abcdef99\nBBL/\n"
+        remove_folder(folder)?
+    }
+}

@@ -1,0 +1,146 @@
+/// One view of a chapter as the glass shows it.
+namespace grimoire
+
+/// Each item that the picture of a rite can show, and if it is hidden, as JSON text.
+priv fn Oracle.part_rows(o: Oracle, key: str) -> str {
+    let hidden = o.hidden(key)
+    json_list([json_object([("name", std.json.encode(g.name)), ("hidden", std.json.encode(hidden.contains(g.name)))]) for g in o.groups(key, o.scene(key, Change { hide: .Some([]) }))])
+}
+
+/// The title and the text of a rite. The words of the rubric replace the words of the incantation.
+priv fn Oracle.words(o: Oracle, key: str) -> (str, str) {
+    let rite = o.bound.rites[o.rite_number(key)].clone()
+    let words = o.rubric.rite(rite.key) ?? RiteText { key: "", title: "", text: "" }
+    (first_text([words.title.clone(), rite.title.clone(), rite.key.clone()]), first_text([words.text.clone(), rite.text.clone()]))
+}
+
+pub fn Oracle.label(o: Oracle, key: str) -> str {
+    if key == "sigil" { return "The sigil" }
+    if key == "unveiling" { return "The unveiling" }
+    if key.starts_with("talisman:") { return "Talisman: ${key["talisman:".len()..]}" }
+    "Rite ${o.rite_number(key) + 1}: ${o.words(key).0}"
+}
+
+/// The text below the name of a view.
+priv fn Oracle.text(o: Oracle, key: str) -> str {
+    if key == "unveiling" { return "All the rites." }
+    if !key.starts_with("rite:") { return "" }
+    let (title, text) = o.words(key)
+    std.text.trim("$title. $text").clone()
+}
+
+/// A view as JSON text.
+pub fn Oracle.row(o: Oracle, key: str) -> str needs { std.sys.Fs } {
+    let (rubric, visions) = (find_view(o.rubric.views, key), find_view(o.rubric.visions, key))
+    let camera = sight_of(o.rubric, key, o.own_camera(key)).view.camera ?? DEFAULT_CAMERA
+    let picture = "${o.page_folder()}/${o.picture(key)}"
+    let is_rite = key.starts_with("rite:")
+    let explode = moves_items(key)
+    let kind = key.split(":")[0].clone()
+    json_object([
+        ("key", std.json.encode(key)), ("kind", std.json.encode(kind)), ("label", std.json.encode(o.label(key))), ("text", std.json.encode(o.text(key))),
+        ("camera", json_numbers([camera.0, camera.1])),
+        ("camera_from", std.json.encode(origin(rubric.camera is .Some(_), visions.camera is .Some(_), o.own_camera(key) is .Some(_)))),
+        ("explode", if explode { std.json.encode(o.explode(key)) } else { "null" }),
+        ("explode_from", if explode { std.json.encode(origin(rubric.explode is .Some(_), visions.explode is .Some(_), false)) } else { "null" }),
+        ("picture", if is_file(picture) { std.json.encode(picture) } else { "null" }),
+        ("items", if is_rite { std.json.encode(o.item_rows(key)) } else { "[]" }), ("parts", if is_rite { o.part_rows(key) } else { "[]" }),
+        ("free", std.json.encode(is_rite && o.bound.rites[o.rite_number(key)].is_free)),
+    ])
+}
+
+/// Tables that change the rite `lid`, and add a free rite. For the tests.
+priv const EXTRA: str = "[rites.lid]\ntitle = \"Shut it\"\nhide = [\"washer A\"]\nitems = { lid = 1.5 }\n[rites.last]\nafter = \"lid\"\n"
+
+test "the parts of a rite show which items are hidden" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle(EXTRA)?
+        assert o.part_rows("rite:lid") == "[{\"name\":\"shell\",\"hidden\":false},{\"name\":\"lid\",\"hidden\":false},{\"name\":\"M2 screw\",\"hidden\":false},{\"name\":\"washer A\",\"hidden\":true},{\"name\":\"phantom rod\",\"hidden\":false}]"
+    }
+}
+
+test "the label of a view has its kind, its number, and its title" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle(EXTRA)?
+        assert [o.label(k) for k in o.keys()] == ["The sigil", "Talisman: shell", "Talisman: lid", "Rite 1: Shut it", "Rite 2: last", "The unveiling"]
+    }
+}
+
+test "the text of a view has the title and the text of the rite" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle(EXTRA)?
+        assert [o.text(k) for k in o.keys()] == ["", "", "", "Shut it. Put on the lid.", "last.", "All the rites."]
+    }
+}
+
+test "the title of a rite in the rubric replaces its title in the incantation" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert box_oracle(EXTRA)?.words("rite:lid") == ("Shut it", "Put on the lid.")
+    }
+}
+
+test "the text of a rite in the rubric replaces its text in the incantation" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("[rites.lid]\ntext = \"New.\"\n")?
+        assert o.words("rite:lid") == ("Close the box", "New.")
+    }
+}
+
+test "the row of the sigil has its camera and its picture, and no distance" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("[scrying.unveiling]\nexplode = 7\ncamera = [1, 2]\n")?
+        std.sys.Fs.make_dir_all("/c/pages/x--size-10/images")?
+        std.sys.Fs.write("/c/pages/x--size-10/images/thumbnail.png", [1])?
+        assert o.row("sigil") == "{\"key\":\"sigil\",\"kind\":\"sigil\",\"label\":\"The sigil\",\"text\":\"\",\"camera\":[-50.0,30.0],\"camera_from\":\"scrying\",\"explode\":null,\"explode_from\":null,\"picture\":\"/c/pages/x--size-10/images/thumbnail.png\",\"items\":[],\"parts\":[],\"free\":false}"
+    }
+}
+
+test "the row of the unveiling has the camera and the distance of the rubric" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("[scrying.unveiling]\nexplode = 7\ncamera = [1, 2]\n")?
+        let all = o.row("unveiling")
+        assert all.contains("\"camera\":[1.0,2.0],\"camera_from\":\"rubric\",\"explode\":7.0,\"explode_from\":\"rubric\",\"picture\":null")
+    }
+}
+
+test "the row of a rite has the kind rite" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("[scrying.unveiling]\nexplode = 7\ncamera = [1, 2]\n")?
+        let rite = o.row("rite:lid")
+        assert rite.contains("\"kind\":\"rite\"")
+    }
+}
+
+test "the row of a rite without its own distance has the distance of the table scrying" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("[scrying.unveiling]\nexplode = 7\ncamera = [1, 2]\n")?
+        let rite = o.row("rite:lid")
+        assert rite.contains("\"explode\":5.0,\"explode_from\":\"scrying\"")
+    }
+}
+
+test "the row of a rite has a row for each item" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("[scrying.unveiling]\nexplode = 7\ncamera = [1, 2]\n")?
+        let rite = o.row("rite:lid")
+        assert rite.contains("{\"name\":\"lid\",\"factor\":1.0,\"default\":1.0,\"from\":\"incantation\"}")
+    }
+}
+
+test "the row of a talisman has the kind talisman and its label" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert box_oracle("")?.row("talisman:lid").contains("\"kind\":\"talisman\",\"label\":\"Talisman: lid\"")
+    }
+}
+
+test "the row of a rite of the incantation is not free" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert box_oracle(EXTRA)?.row("rite:lid").ends_with("\"free\":false}")
+    }
+}
+
+test "the row of a rite of the rubric is free" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert box_oracle(EXTRA)?.row("rite:last").ends_with("\"free\":true}")
+    }
+}

@@ -1,0 +1,205 @@
+/// Build the program of a chapter.
+namespace grimoire_cli
+
+/// Build the program of a chapter in the folder `work`, and give its path.
+priv fn make_program(o: Options, c: Chapter) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { grimoire.Error } {
+    grimoire.say("compile the incantation")
+    make_workspace(o.work, o.home, c.sources, plan_of(c.rubric, c.sources, c.name)?)?
+    build_program(o.work, c.folder)?
+    grimoire.say(" — done\n")
+    "${o.work}/page.bin"
+}
+
+/// What the page program must know. The incantation must have the function `talismans`.
+priv fn plan_of(rubric: grimoire.Rubric, sources: Vec<grimoire.ChapterFile>, name: str) -> Plan fails { grimoire.Error } {
+    let file = rubric.chapter.incantation
+    let text = ""
+    for s in sources { if s.path == file { text = s.text.clone() } }
+    if !has_function(text, "talismans") { fail grimoire.Error { message: "$file: the incantation must have the function `pub fn talismans()`" } }
+    Plan { namespace_name: name.clone(), has_ritual: has_function(text, "ritual"), has_figures: has_function(text, "figures"), axes: rubric.aspects.clone(), is_exact: rubric.chapter.is_exact }
+}
+
+/// Cast a chapter on the real disk with the real compiler, and give the error, or an empty text. `body` is the code of
+/// the function `talismans`, and `more` is code after it. The chapter and its page are in `folder`. For the tests.
+priv fn cast_message(folder: str, body: str, more: str, options: Limits) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let text = """
+        namespace trap
+
+        pub fn talismans() -> grimoire.Talismans needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+            $body
+            grimoire.Talismans.of([("a", badbloodcad.cube(1.0, 1.0, 1.0)?)])
+        }
+
+        $more
+
+        """
+    write_test_file("$folder/rubric.toml", "[chapter]\nname = \"trap\"\nversion = \"1\"\nincantation = \"trap.blood\"\n[page]\noutputs = [\"stl\"]\n")?
+    write_test_file("$folder/trap.blood", text)?
+    let o = Options {
+        chapter: folder.clone(), out: "", force: false, allow_mesh: false, filters: [], limits: options,
+        home: std.sys.Env.var("GRIMOIRE_HOME") ?? "", work: "$folder.work",
+    }
+    match try cast(o) {
+        .Ok(_) => "",
+        .Err(e) => e.message,
+    }
+}
+
+/// The plan for a chapter with the `axes_rubric` and this incantation.
+priv fn plan_in_test(code: str) -> Plan fails { grimoire.Error } { plan_of(axes_rubric()?, [grimoire.ChapterFile { path: "y.blood", text: "" }, grimoire.ChapterFile { path: "x.blood", text: code.clone() }], "x.y")? }
+
+test "the plan of a program has the namespace of the incantation" { assert plan_in_test("pub fn talismans() {}\n")?.namespace_name == "x.y" }
+
+test "the plan of a program has the axes of the rubric" { assert [a.name.clone() for a in plan_in_test("pub fn talismans() {}\n")?.axes] == ["size", "end"] }
+
+test "the plan of a program has the kernel of the rubric" {
+    let rubric = axes_rubric()?
+    let code: Vec<grimoire.ChapterFile> = [grimoire.ChapterFile { path: "x.blood", text: "pub fn talismans() {}\n" }]
+    assert plan_of(rubric, code, "x")?.is_exact
+    rubric.chapter.is_exact = false
+    assert !plan_of(rubric, code, "x")?.is_exact
+}
+
+test "an incantation with the function `ritual` has a ritual" { assert plan_in_test("pub fn talismans() {}\npub fn ritual() {}")?.has_ritual }
+
+test "an incantation with the function `figures` has figures" { assert plan_in_test("pub fn talismans() {}\npub fn figures() {}")?.has_figures }
+
+test "an incantation without the function `figures` has no figures" { assert !plan_in_test("pub fn talismans() {}\n")?.has_figures }
+
+test "an incantation without the function `ritual` has no ritual" { assert !plan_in_test("pub fn talismans() {}\n")?.has_ritual }
+
+test "an incantation without the function `talismans` is an error" {
+    let .Err(e) = try plan_in_test("namespace x") else { assert false }
+    assert e.message == "x.blood: the incantation must have the function `pub fn talismans()`"
+}
+
+/// The text of a file in the workspace `/w` of a chapter with the namespace `x.y`, and the path of the program. The
+/// compiler of this test does nothing.
+priv fn compile_in_test(path: str) -> (str, str) fails { grimoire.Error, std.sys.IoError } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.Process.Test, std.sim.SimClockStore(), std.sim.SimClock, std.sys.Stdio.Capture } {
+        for file in ["/h/package.lock", "/h/badbloodcad/a.blood", "/h/grimoire/b.blood"] { write_test_file(file, file)? }
+        let sources: Vec<grimoire.ChapterFile> = [grimoire.ChapterFile { path: "x.blood", text: "pub fn talismans() {}\n" }]
+        let c = Chapter { file: "/d/rubric.toml", folder: "/d", rubric: axes_rubric()?, sources, name: "x.y" }
+        let program = make_program(Options { home: "/h", ..small_cast() }, c)?
+        (grimoire.read_text("/w/$path")?, program)
+    }
+}
+
+test "the program of a chapter is in the workspace" { assert compile_in_test("package.lock")?.1 == "/w/page.bin" }
+
+test "the compiler gets the trusted packages of the home folder" { assert compile_in_test("grimoire/b.blood")?.0 == "/h/grimoire/b.blood" }
+
+test "the compiler gets the files of the chapter" { assert compile_in_test("chapter/x.blood")?.0 == "pub fn talismans() {}\n" }
+
+test "the page program calls the functions in the namespace of the chapter" { assert compile_in_test("page/main.blood")?.0.contains("    x.y.talismans(") }
+
+test "an error of the compiler has the path of the chapter" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        let o = small_home_options(folder, small_cast())?
+        write_small_chapter(o.chapter, "namespace x\n\npub fn talismans() { none() }\n")?
+        let .Err(e) = try make_program(o, read_chapter(o.chapter)?) else { assert false }
+        remove_folder(folder)?
+        assert e.message.starts_with("the chapter does not compile\n")
+        assert e.message.contains("$folder/c/x.blood")
+    }
+}
+
+test "a chapter with its own manifest and tests casts with the real compiler, and a second cast makes nothing" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        // the cast does not read this manifest, and it does not compile the test
+        write_test_file("$folder/package.blood", "Package {\n    name: \"trap\"\n    src: \".\"\n    caps: [.Fs, .Process]\n}\n")?
+        write_test_file("$folder/parts/side.blood", "namespace trap.parts\n\npub fn side() -> f64 { 2.0 }\n")?
+        let own = "test \"a test of the chapter\" { provide { badbloodcad.Kernel.Exact } { assert talismans()?.list.len() == 1 } }"
+        assert cast_message(folder, "let _ = trap.parts.side()", own, USUAL)? == ""
+        assert grimoire.is_file("$folder/pages/trap/parts/a.stl")
+        assert grimoire.is_file("$folder/pages/trap/build.json")
+        let first = std.sys.Fs.read("$folder/pages/trap/parts/a.stl")?
+        assert cast_message(folder, "let _ = trap.parts.side()", own, USUAL)? == ""
+        let text = std.sys.Stdio.CaptureControl.stdout_text()?
+        assert text.contains("the spell is already cast (use --force to cast it again)")
+        assert std.text.split(text, "compile the incantation").len() == 2
+        assert std.sys.Fs.read("$folder/pages/trap/parts/a.stl")? == first
+        remove_folder(folder)?
+        remove_folder("$folder.work")?
+    }
+}
+
+/// The message of a chapter in `folder` that must not cast. It must make no page and no file `x`.
+priv fn compile_error(folder: str, body: str, more: str, limits: Limits) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let message = cast_message(folder, body, more, limits)?
+    assert !std.sys.Fs.exists("$folder/pages/trap")?
+    assert !grimoire.is_file("$folder/x")
+    remove_folder(folder)?
+    remove_folder("$folder.work")?
+    message
+}
+
+test "the compiler refuses a chapter that uses the file service of the computer" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        let message = compile_error(folder, "provide { std.sys.SystemFs } { let _: Option<()> = try std.sys.Fs.write(\"$folder/x\", [1]) }", "", USUAL)?
+        assert message.starts_with("the chapter does not compile\n")
+        assert message.contains("does not declare capability")
+        assert message.contains("$folder/trap.blood")
+    }
+}
+
+test "the compiler refuses a chapter that uses a foreign function" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        let message = compile_error(folder, "provide { C } { let _ = C.getpid() }", "extern service C { fn getpid() -> i32 = \"getpid\" }", USUAL)?
+        assert message.starts_with("the chapter does not compile\n")
+        assert message.contains("does not declare capabilities `.Ffi`")
+        assert message.contains("$folder/trap.blood")
+    }
+}
+
+test "the compiler refuses a chapter that selects its own geometry kernel" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        let message = compile_error(folder, "provide { badbloodcad.Kernel.Mesh } { let _ = badbloodcad.empty()? }", "", USUAL)?
+        assert message.starts_with("the chapter does not compile\n")
+        assert message.contains("does not declare capability")
+        assert message.contains("$folder/trap.blood")
+    }
+}
+
+test "the compiler refuses a ritual that asks for the file service" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        let ritual = "pub fn ritual(parts: grimoire.Talismans) -> grimoire.Ritual needs { badbloodcad.Kernel, std.sys.Fs } fails { badbloodcad.Error, grimoire.Error } {\n    let _: Option<()> = try std.sys.Fs.write(\"$folder/x\", [1])\n    grimoire.Ritual.of(parts)?\n}"
+        let message = compile_error(folder, "", ritual, USUAL)?
+        assert message.starts_with("the chapter does not compile\n")
+        assert message.contains("std.sys.Fs")
+    }
+}
+
+test "a chapter with a file in the namespace of a trusted package is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.Process.Test, std.sim.SimClockStore(), std.sim.SimClock, std.sys.Stdio.Capture } {
+        write_test_file("/c/more.blood", "namespace badbloodcad\n\npub fn more() {}\n")?
+        assert cast_message("/c", "", "", USUAL)? == "more.blood: the namespace must be `trap` or start with `trap.`, not `badbloodcad`"
+    }
+}
+
+test "a chapter that does not stop gives a message with the time limit, and no page" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let endless = "let n: u64 = 0\n    while n < 10 { n = (n + 1) % 5 }"
+        assert compile_error(work_folder("/tmp"), endless, "", Limits { seconds: 3, gigabytes: 8 })? == "the chapter did not stop in 3 s (--timeout)"
+    }
+}
+
+test "a chapter that uses too much memory gives a message with the memory limit, and no page" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let full = "let list: Vec<u64> = []\n    while list.len() < 1_000_000_000_000 { list.push(1) }"
+        assert compile_error(work_folder("/tmp"), full, "", Limits { seconds: 60, gigabytes: 2 })? == "the chapter used more than 2 GB of memory (--memory)"
+    }
+}
+
+test "a chapter with a function that calls itself too many times gives a message about it or about a trap, and no page" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let message = compile_error(work_folder("/tmp"), "let _ = deep(1)", "fn deep(n: u64) -> u64 { if n == 0 { 0 } else { deep(n + 1) + n % 3 } }", USUAL)?
+        assert message.contains("calls itself too many times") || message.contains("trap")
+    }
+}

@@ -1,0 +1,58 @@
+/// The title and the namespace that a new chapter gets from its name.
+namespace grimoire_cli
+
+/// `my-box` gives `My Box`.
+priv fn title_of(name: str) -> str {
+    let out: Vec<u8> = []
+    let is_start = true
+    for b in std.bytes.of_str(name.replace("-", " ")) {
+        out.push(if is_start { std.text.ascii_upper(b) } else { std.text.ascii_lower(b) })
+        is_start = !std.text.is_ascii_alpha(b) && b < 0x80
+    }
+    std.text.from_utf8_lossy(out[..])
+}
+
+/// The words of the language that can not be the first word of a call.
+priv const LANGUAGE_WORDS: [str; 33] = [
+    "as", "assert", "break", "catch", "const", "continue", "else", "enum", "extern", "fail", "fails", "false", "fn", "for", "if", "in", "let",
+    "loop", "match", "move", "mut", "needs", "priv", "provide", "pub", "recur", "region", "return", "struct", "test", "true", "try", "while",
+]
+
+/// `My-box` gives the namespace `my_box`.
+priv fn new_namespace(name: str) -> str {
+    let out: Vec<u8> = []
+    for b in std.bytes.of_str(name) { out.push(if is_word(b) { std.text.ascii_lower(b) } else { '_' }) }
+    let text = std.text.from_utf8_lossy(out[..])
+    if is_digit(out[0]) { return "part_$text" }
+    if is_reserved(text) || LANGUAGE_WORDS.any({ w => w == text }) { "${text}_part" } else { text }
+}
+
+test "the title of a new chapter has spaces for the `-` characters of the name" { assert title_of("my-box") == "My Box" }
+
+test "the title of a new chapter has a large letter at its start" {
+    assert title_of("grimoire") == "Grimoire"
+    assert title_of("test") == "Test"
+}
+
+test "the title of a new chapter has a large letter after a digit" {
+    assert title_of("Lid2b") == "Lid2B"
+    assert title_of("3d part") == "3D Part"
+}
+
+test "the title of a new chapter keeps a letter that is not ASCII" { assert title_of("é") == "é" }
+
+test "the namespace of a new chapter has `_` for a character that is not a letter or a digit" { assert new_namespace("my-box") == "my_box" }
+
+test "the namespace of a new chapter has `_` for each byte of a letter that is not ASCII" { assert new_namespace("é") == "__" }
+
+test "the namespace of a new chapter has only small letters" { assert new_namespace("Lid2b") == "lid2b" }
+
+test "the namespace of a new chapter does not start with a digit" { assert new_namespace("3d part") == "part_3d_part" }
+
+test "the namespace of a new chapter is not a reserved namespace" { assert new_namespace("grimoire") == "grimoire_part" }
+
+test "the namespace of a new chapter is not a word of the language" { assert new_namespace("test") == "test_part" }
+
+test "the namespace of a new chapter is a correct name" {
+    for name in ["my-box", "Lid2b", "3d part", "grimoire", "test", "é"] { assert is_name(new_namespace(name)) }
+}

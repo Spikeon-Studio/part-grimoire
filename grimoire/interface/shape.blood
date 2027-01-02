@@ -1,0 +1,279 @@
+/// The shapes of an interface in a part.
+namespace grimoire
+
+/// The shape in the frame of the file.
+pub fn Interface.shape(i: Interface, role: RemixRole, options: SlotOptions = SlotOptions {}) -> badbloodcad.Solid needs { Remixes, badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let f = i.file(role)?
+    let slots = if options.slots == 0 { f.slots } else { options.slots }
+    let up = unit(i.up)?
+    if f.grow == .Repeat && options.run != 0.0 { fail i.error("run needs grow = \"trim\"") }
+    if f.grow == .Repeat && slots < f.slots { fail i.error("the ${role_name(role)} file has ${f.slots} slots; give ${f.slots} or more") }
+    if f.grow == .Trim && slots > f.slots { fail i.error("the ${role_name(role)} file has ${f.slots} slots; give at most ${f.slots}") }
+    let base = Remixes.read(i, role)?
+    if f.grow == .Repeat {
+        let out = base
+        for k in 1..slots - f.slots + 1 {
+            let by = moved(ORIGIN, up, -i.pitch * k.to_f64())
+            out = out.add(base.translate(x: by.0, y: by.1, z: by.2)?)?
+        }
+        return out
+    }
+    // the shape from slot 0 down to here stays
+    let keep = (slots - 1).to_f64() * i.pitch + i.pitch / 2.0 + options.run
+    base.common(half_space(up, -keep, base)?)?
+}
+
+/// The shape at its position in the part.
+pub fn Interface.solid(i: Interface, role: RemixRole, seat: SeatOptions = SeatOptions {}) -> badbloodcad.Solid needs { Remixes, badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    if (seat.face == ORIGIN) != (seat.up == ORIGIN) { fail i.error("give both face and up, or neither") }
+    let from = i.file(role)?.face
+    let (face, up) = if seat.face == ORIGIN { (from, i.up) } else { (seat.face, seat.up) }
+    if std.f64.abs(dot(unit(face)?, unit(up)?)) > 1e-6 { fail i.error("face ${vector_text(face)} and up ${vector_text(up)} are not perpendicular") }
+    let s = i.shape(role, slots: seat.slots, run: seat.run)?
+    badbloodcad.Kernel.transform(s, turn_matrix((from, i.up), (face, up), seat.at)?)?
+}
+
+/// `body` with the positive added.
+pub fn Interface.add(i: Interface, body: badbloodcad.Solid, seat: SeatOptions = SeatOptions {}) -> badbloodcad.Solid needs { Remixes, badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    body.add(i.solid(.Positive, seat)?)?
+}
+
+/// `body` with the negative cut out.
+pub fn Interface.cut(i: Interface, body: badbloodcad.Solid, seat: SeatOptions = SeatOptions {}) -> badbloodcad.Solid needs { Remixes, badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    body.cut(i.solid(.Negative, seat)?)?
+}
+
+/// The library of the tests: a tab with one slot, and a channel with four slots.
+priv layer Remixes.Test: Remixes needs { badbloodcad.Kernel } {
+    fn find(name: str) -> Interface fails { Error } { if name == "test.plug" { test_interface() } else { fail Error { message: "no interface $name" } } }
+    fn read(i: Interface, role: RemixRole) -> badbloodcad.Solid fails { Error, badbloodcad.Error } {
+        if role == .Positive { return badbloodcad.cube(10.0, 10.0, 2.0)?.translate(x: -5.0, y: -5.0)? }
+        badbloodcad.cube(10.0, 90.0, 2.1)?.translate(x: -5.0, y: -85.0, z: -0.1)?
+    }
+}
+
+priv fn bounds_text(s: badbloodcad.Solid) -> str needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let b = s.bounds()?
+    std.text.join([general(rounded(v, 2)) for v in [b.x0, b.y0, b.z0, b.x1, b.y1, b.z1]], " ")
+}
+
+/// The message of the error of a shape.
+priv fn shape_error(i: Interface, role: RemixRole, options: SlotOptions) -> str needs { Remixes, badbloodcad.Kernel } {
+    try { i.shape(role, options)?; "" } catch {
+        Error { message } => message
+        badbloodcad.Error { message, .. } => message
+    }
+}
+
+/// The box of a shape of the test interface, or of the same interface with other values. For the tests.
+priv fn interface_shape_box(i: Interface, role: RemixRole, options: SlotOptions) -> str needs { Remixes, badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    bounds_text(i.shape(role, options)?)?
+}
+
+test "a positive shape is the file as it is if the caller gives no slots" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        assert bounds_text(Remixes.find("test.plug")?.shape(.Positive)?)? == "-5 -5 0 5 5 2"
+    }
+}
+
+test "a positive shape with 3 slots has a copy of the file at each pitch" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        assert interface_shape_box(test_interface(), .Positive, SlotOptions { slots: 3 })? == "-5 -55 0 5 5 2"
+    }
+}
+
+test "the pitch of an interface is the distance between two slots" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        assert interface_shape_box(Interface { pitch: 40.0, ..test_interface() }, .Positive, SlotOptions { slots: 2 })? == "-5 -45 0 5 5 2"
+    }
+}
+
+test "the slots of an interface that slides out along x go to -x" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        let i = Interface { up: (1.0, 0.0, 0.0), ..test_interface() }
+        assert interface_shape_box(i, .Positive, SlotOptions { slots: 2 })? == "-30 -5 0 5 5 2"
+    }
+}
+
+test "a negative shape is the file as it is if the caller gives no slots" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        assert bounds_text(test_interface().shape(.Negative)?)? == "-5 -85 -0.1 5 5 2"
+    }
+}
+
+test "a negative shape with 2 slots ends at a half of the pitch after the last slot" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        assert interface_shape_box(test_interface(), .Negative, SlotOptions { slots: 2 })? == "-5 -37.5 -0.1 5 5 2"
+    }
+}
+
+test "a negative shape with a run of 10 mm is 10 mm longer" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        assert interface_shape_box(test_interface(), .Negative, SlotOptions { slots: 2, run: 10.0 })? == "-5 -47.5 -0.1 5 5 2"
+    }
+}
+
+test "a shape with less slots than its file is exact" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        assert test_interface().shape(.Negative, slots: 2, run: 10.0)?.is_exact()?
+    }
+}
+
+test "more slots than the file has is an error for a file that trims" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        let want = "interface 'test.plug': the negative file has 4 slots; give at most 4"
+        assert shape_error(test_interface(), .Negative, SlotOptions { slots: 5 }) == want
+    }
+}
+
+test "a run is an error for a file that repeats" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        assert shape_error(test_interface(), .Positive, SlotOptions { slots: 2, run: 5.0 }) == "interface 'test.plug': run needs grow = \"trim\""
+    }
+}
+
+test "less slots than the file has is an error for a file that repeats" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        let two = Interface { positive: .Some(Remix { file: "Tab.step", slots: .Some(2) }), ..test_interface() }
+        assert shape_error(two, .Positive, SlotOptions { slots: 1 }) == "interface 'test.plug': the positive file has 2 slots; give 2 or more"
+    }
+}
+
+/// The message of the error of a position.
+priv fn seat_error(i: Interface, seat: SeatOptions) -> str needs { Remixes, badbloodcad.Kernel } {
+    try { i.solid(.Negative, seat)?; "" } catch {
+        Error { message } => message
+        badbloodcad.Error { message, .. } => message
+    }
+}
+
+/// A seat in a part at x > 0. Its back face is x = 0, and the mate slides out along +z. For the tests.
+priv fn interface_seat_back() -> SeatOptions { SeatOptions { at: (0.0, 0.0, 50.0), face: (-1.0, 0.0, 0.0), up: (0.0, 0.0, 1.0) } }
+
+test "a negative solid goes into the part at its seat" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        assert bounds_text(test_interface().solid(.Negative, slots: 2, ..interface_seat_back())?)? == "-0.1 -5 12.5 2 5 55"
+    }
+}
+
+test "a negative solid with a run of 10 mm is 10 mm longer in the part" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        assert bounds_text(test_interface().solid(.Negative, slots: 2, run: 10.0, ..interface_seat_back())?)? == "-0.1 -5 2.5 2 5 55"
+    }
+}
+
+test "a positive solid goes out of the part at its seat" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        assert bounds_text(test_interface().solid(.Positive, interface_seat_back())?)? == "-2 -5 45 0 5 55"
+    }
+}
+
+test "a solid keeps the directions of the file if the seat has only a point" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        assert bounds_text(test_interface().solid(.Positive, at: (1.0, 2.0, 3.0))?)? == "-4 -3 3 6 7 5"
+    }
+}
+
+test "a solid keeps the frame of the file if the caller gives no seat" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        assert bounds_text(test_interface().solid(.Positive)?)? == "-5 -5 0 5 5 2"
+    }
+}
+
+test "a solid slides out in the up direction of its interface if the caller gives no seat" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        assert bounds_text(Interface { up: (1.0, 0.0, 0.0), ..test_interface() }.solid(.Positive, slots: 2)?)? == "-30 -5 0 5 5 2"
+    }
+}
+
+test "the up direction of the file goes to the up direction of the seat" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        let i = Interface { up: (1.0, 0.0, 0.0), ..test_interface() }
+        assert bounds_text(i.solid(.Positive, slots: 2, face: (0.0, 0.0, 1.0), up: (0.0, 1.0, 0.0))?)? == "-5 -30 0 5 5 2"
+    }
+}
+
+test "a seat with a face and an up direction that are not perpendicular is an error" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        let want = "interface 'test.plug': face (1, 0, 0) and up (1, 1, 0) are not perpendicular"
+        assert seat_error(test_interface(), SeatOptions { face: (1.0, 0.0, 0.0), up: (1.0, 1.0, 0.0) }) == want
+    }
+}
+
+test "a seat with a face and no up direction is an error" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        assert seat_error(test_interface(), SeatOptions { face: (-1.0, 0.0, 0.0) }).ends_with("give both face and up, or neither")
+    }
+}
+
+test "a seat with an up direction and no face is an error" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        assert seat_error(test_interface(), SeatOptions { up: (0.0, 0.0, 1.0) }).ends_with("give both face and up, or neither")
+    }
+}
+
+/// A body of 20 x 20 x 80 mm, and a seat in its face x = 0. For the tests.
+priv fn interface_seat_body() -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } { badbloodcad.cube(20.0, 20.0, 80.0)? }
+priv fn interface_seat_of_body() -> SeatOptions { SeatOptions { at: (0.0, 10.0, 70.0), ..interface_seat_back() } }
+
+/// The volume of a body with the cut of an interface with two slots. For the tests.
+priv fn interface_seat_cut(i: Interface, body: badbloodcad.Solid) -> f64 needs { Remixes, badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    rounded(i.cut(body, slots: 2, ..interface_seat_of_body())?.volume()?, 3)
+}
+
+test "Interface.cut uses the pitch of its interface" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        // the channel is 35 mm long in place of 42.5 mm
+        assert interface_seat_cut(Interface { pitch: 20.0, ..test_interface() }, interface_seat_body()?)? == 31300.0
+    }
+}
+
+test "Interface.cut keeps the other parts of a larger body" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        assert interface_seat_cut(test_interface(), badbloodcad.cube(20.0, 20.0, 100.0)?)? == 39150.0
+    }
+}
+
+/// The volume of a body with an interface with two slots. For the tests.
+priv fn interface_seat_add(i: Interface, body: badbloodcad.Solid) -> f64 needs { Remixes, badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    rounded(i.add(body, slots: 2, ..interface_seat_of_body())?.volume()?, 3)
+}
+
+test "Interface.add uses the pitch of its interface" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        // the second tab starts in the first tab: 10 x 14 x 2 mm
+        assert interface_seat_add(Interface { pitch: 4.0, ..test_interface() }, interface_seat_body()?)? == 32280.0
+    }
+}
+
+test "Interface.add keeps a larger body" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        assert interface_seat_add(test_interface(), badbloodcad.cube(20.0, 20.0, 100.0)?)? == 40400.0
+    }
+}
+
+test "Interface.cut removes a channel with two slots of 10 x 42.5 x 2 mm from the body" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        assert general(test_interface().cut(interface_seat_body()?, slots: 2, ..interface_seat_of_body())?.volume()?) == "31150"
+    }
+}
+
+test "Interface.add puts a tab of 10 x 10 x 2 mm on the body" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        assert general(test_interface().add(interface_seat_body()?, interface_seat_of_body())?.volume()?) == "32200"
+    }
+}
+
+test "Interface.cut uses the frame of the file if the caller gives no seat" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        // a quarter of one slot is in the body: 5 x 5 x 2 mm
+        assert general(test_interface().cut(interface_seat_body()?)?.volume()?) == "31950"
+    }
+}
+
+test "Interface.add uses the frame of the file if the caller gives no seat" {
+    provide { badbloodcad.Kernel.Exact, Remixes.Test } {
+        // a quarter of the tab is in the body
+        assert general(test_interface().add(interface_seat_body()?)?.volume()?) == "32150"
+    }
+}

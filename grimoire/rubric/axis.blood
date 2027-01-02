@@ -1,0 +1,94 @@
+/// The axes of a chapter in the rubric.
+namespace grimoire
+
+pub struct Axis {
+    pub name: str
+    pub values: Vec<toml.Value>
+}
+
+priv fn read_aspects(raw: Vec<toml.Entry>, file: str) -> Vec<Axis> fails { Error } {
+    let out: Vec<Axis> = []
+    for e in table(raw, "aspects", file)? {
+        let at = Place { file: file.clone(), table: "[aspects] ${e.key}" }
+        let values: Vec<toml.Value> = if e.value is .Array(items) { items.clone() } else { [] }
+        if values.is_empty() { fail at.error("must be a list of one or more values") }
+        if !is_identifier(e.key) { fail at.error("must have a name with only small letters, digits, and \"_\"") }
+        if type_name(values) is .None { fail at.error("must have values of one kind: strings, numbers, or true and false") }
+        out.push(Axis { name: e.key.clone(), values })
+    }
+    out
+}
+
+/// A name that a field of a Blood struct can have.
+priv fn is_identifier(name: str) -> bool {
+    let bytes = std.bytes.of_str(name)
+    for i in 0..bytes.len() {
+        let c = bytes[i]
+        let letter = (c >= 'a' && c <= 'z') || c == '_'
+        if !letter && !(i > 0 && c >= '0' && c <= '9') { return false }
+    }
+    !name.is_empty()
+}
+
+/// The Blood type that can hold all the values. Whole numbers and numbers together are `f64`.
+pub fn type_name(values: Vec<toml.Value>) -> Option<str> {
+    for (kind, name) in [(Kind.Text, "str"), (Kind.Whole, "i64"), (Kind.Number, "f64"), (Kind.Flag, "bool")] {
+        if values.all({ v => has_kind(kind, v) }) { return .Some(name.clone()) }
+    }
+    .None
+}
+
+/// The error for this text in the table `[aspects]`.
+priv fn axis_error(text: str) -> str fails { toml.Error } { error_message(try read_aspects(entries_of("[aspects]\n$text")?, "r.toml")) }
+
+test "each axis of a chapter has its name" {
+    let axes = read_aspects(entries_of("[aspects]\nsize = [10, 20]\nend = ['a', 'b']")?, "r.toml")?
+    assert [a.name.clone() for a in axes] == ["size", "end"]
+}
+
+test "an axis has all the values of its list" {
+    let axes = read_aspects(entries_of("[aspects]\nsize = [10, 20]")?, "r.toml")?
+    assert [plain(v) for v in axes[0].values] == ["10", "20"]
+}
+
+test "an axis with an empty list is an error" { assert axis_error("size = []")? == "r.toml: [aspects] size must be a list of one or more values" }
+
+test "an axis with one value that is not in a list is an error" {
+    assert axis_error("size = 3")? == "r.toml: [aspects] size must be a list of one or more values"
+}
+
+test "an axis with a number and a text is an error" {
+    assert axis_error("size = [1, 'a']")? == "r.toml: [aspects] size must have values of one kind: strings, numbers, or true and false"
+}
+
+test "an axis with the character `-` in its name is an error" {
+    assert axis_error("\"a-b\" = [1]")? == "r.toml: [aspects] a-b must have a name with only small letters, digits, and \"_\""
+}
+
+test "the name of an axis can have small letters, digits, and `_`" {
+    for name in ["size", "_a", "a1", "a_b", "z", "a0", "a9"] { assert is_identifier(name) }
+}
+
+test "the name of an axis can not have a different character" {
+    for name in ["a-b", "A", "a b", "é", "a;b", "a.b", "{", "a/", "a:"] { assert !is_identifier(name) }
+}
+
+test "the name of an axis can not start with a digit" { assert !is_identifier("1a") }
+
+test "the name of an axis can not be empty" { assert !is_identifier("") }
+
+/// The type of the values in this list, or `none`.
+priv fn axis_type(list: str) -> str fails { toml.Error } {
+    let values: Vec<toml.Value> = if entries_of("v = $list")?[0].value is .Array(items) { items.clone() } else { [] }
+    type_name(values) ?? "none"
+}
+
+test "an axis of whole numbers has the type i64" { assert axis_type("[1, 2]")? == "i64" }
+
+test "an axis with a whole number and a decimal number has the type f64" { assert axis_type("[1, 2.5]")? == "f64" }
+
+test "an axis of texts has the type str" { assert axis_type("['a']")? == "str" }
+
+test "an axis of true and false has the type bool" { assert axis_type("[true, false]")? == "bool" }
+
+test "an axis of lists has no type" { assert type_name([.Array([])]) is .None }

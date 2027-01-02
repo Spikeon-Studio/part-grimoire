@@ -1,0 +1,83 @@
+/// The standard sizes, the lengths, and the options of a machine screw in the rubric.
+namespace grimoire
+
+/// The name of a size: the number 3 is "M3" in the metric system.
+priv fn standard_size(m: Vec<toml.Entry>, system: System, usual: str) -> str {
+    let .Some(value) = find_value(m, "size") else { return usual.clone() }
+    if value is .Str(text) { return text.clone() }
+    if system == .Metric { "M${general(number(value))}" } else { general(number(value)) }
+}
+
+/// A length: a number, or a text such as "3/4".
+priv fn standard_length(value: toml.Value) -> f64 fails { Error } { if value is .Str(text) { read_number(text)? } else { number(value) } }
+
+priv fn machine_options(m: Vec<toml.Entry>, system: System) -> ScrewOptions fails { Error } {
+    let short: Option<f64> = .None
+    if find_value(m, "thread_length") is .Some(v) && !(v is .Str(text) && text == "full") { short = .Some(standard_length(v)?) }
+    ScrewOptions {
+        length: standard_length(find_value(m, "length") ?? .Int(0))?, head: read_head(text_or(m, "head", "socket"))?, bit: read_bit(text_or(m, "bit", "hex"))?,
+        tip: read_tip(text_or(m, "tip", "flat"))?, thread: read_thread(text_or(m, "thread", "coarse"))?, thread_length: short, system,
+    }
+}
+
+/// The dimensions of a machine screw in a rubric. For the tests.
+priv fn machine_test_entries() -> Vec<toml.Entry> fails { toml.Error } {
+    entries_of("size = 2.5\nlength = '3/4'\nhead = 'button'\nbit = 'torx'\ntip = 'self_tapping'\nthread = 'fine'\nthread_length = '1/2'")?
+}
+
+test "a number is a metric size with the letter M" {
+    let m = machine_test_entries()?
+    assert standard_size(m, .Metric, "") == "M2.5"
+}
+
+test "a number is an imperial size with no letter" {
+    let m = machine_test_entries()?
+    assert standard_size(m, .Imperial, "") == "2.5"
+}
+
+test "a reagent with no size has the usual size of its kind" { assert standard_size([], .Metric, "M5") == "M5" }
+
+test "a text of the rubric is the name of a standard size" { assert standard_size(entries_of("size = '#6'")?, .Metric, "") == "#6" }
+
+test "the length of a machine screw in the rubric can be a fraction" {
+    let o = machine_options(machine_test_entries()?, .Imperial)?
+    assert o.length == 0.75
+}
+
+test "the rubric selects the head of a machine screw" {
+    let o = machine_options(machine_test_entries()?, .Imperial)?
+    assert o.head == .Button
+}
+
+test "the rubric selects the bit of a machine screw" {
+    let o = machine_options(machine_test_entries()?, .Imperial)?
+    assert o.bit == .Torx
+}
+
+test "the rubric selects the tip of a machine screw" {
+    let o = machine_options(machine_test_entries()?, .Imperial)?
+    assert o.tip == .SelfTapping
+}
+
+test "the rubric selects the thread of a machine screw" {
+    let o = machine_options(machine_test_entries()?, .Imperial)?
+    assert o.thread == .Fine
+}
+
+test "the thread length of a machine screw in the rubric can be a fraction" {
+    let o = machine_options(machine_test_entries()?, .Imperial)?
+    assert o.thread_length == .Some(0.5)
+}
+
+test "a machine screw of the rubric can be imperial" {
+    let o = machine_options(machine_test_entries()?, .Imperial)?
+    assert o.system == .Imperial
+}
+
+test "a machine screw of the rubric can be metric" { assert machine_options(entries_of("length = 8")?, .Metric)?.system == .Metric }
+
+test "a length of the rubric can be a number" { assert standard_length(.Int(4))? == 4.0 }
+
+test "a length of the rubric can be a text with a fraction" { assert standard_length(.Str("1/2"))? == 0.5 }
+
+test "a length of the rubric that is not a number is an error" { assert error_message(try standard_length(.Str("x"))) == "'x' is not a length" }

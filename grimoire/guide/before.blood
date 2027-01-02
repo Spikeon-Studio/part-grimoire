@@ -1,0 +1,108 @@
+/// The page "Before you start" of the guide: the tools, the dimensions to measure, and the print.
+namespace grimoire
+
+priv fn guide_before(g: GuideFacts) -> str {
+    let w = g.words
+    let tools = if w.tools.is_empty() { "" } else { "<div><h3>Tools</h3><ul>${std.text.join(["<li>${inline_html(t)}</li>" for t in w.tools], "")}</ul></div>" }
+    let rows = ["<tr><td><b>${inline_html(m.0)}</b></td><td>${inline_html(m.1)}</td></tr>" for m in w.material]
+    let material = if rows.is_empty() { "" } else { "<div><h3>Other material</h3><table>${std.text.join(rows, "")}</table></div>" }
+    let out = if tools.is_empty() || material.is_empty() { "$tools$material" } else { "<div class=\"pair\">$tools$material</div>" }
+    if !w.checks.is_empty() {
+        out.push("<h3>Measure these dimensions before you print</h3>${markdown_html(w.checks_text)}")
+        out.push("<table><tr><th>Dimension</th><th class=\"n\">Correct value</th><th>If the value is different</th></tr>")
+        for c in w.checks { out.push("<tr><td>${inline_html(c.0)}</td><td class=\"n\">${inline_html(c.1)}</td><td>${inline_html(c.2)}</td></tr>") }
+        out.push("</table>")
+    }
+    out.push("${guide_print(g)}${markdown_html(w.notes)}")
+    if out.is_empty() { out } else { "<section><h2>Before you start</h2>$out</section>" }
+}
+
+/// The print file, the parts and the time of each plate, and the settings. A page without a print file does not have this text.
+priv fn guide_print(g: GuideFacts) -> str {
+    let .Some(print) = g.build.print else { return "" }
+    let rubric = g.build.rubric
+    let plates = if print.times is .Some(t) { t.plates } else { 1 }
+    let out = "<h3>Print</h3><p>Open <b>${escaped_html(print_project(rubric))}</b> in ${escaped_html(print.slicer)}. The file has "
+    out.push("${if plates == 1 { "the plate" } else { "the $plates plates" }} and all the settings for the printer ${escaped_html(rubric.manifestation.printer)}.</p>")
+    if print.times is .Some(t) && !t.each.is_empty() {
+        out.push("<table><tr><th>Plate</th><th>Parts</th><th class=\"n\">Time</th><th class=\"n\">Filament</th></tr>")
+        for k in 0..t.each.len() {
+            let plate = t.each[k].clone()
+            out.push("<tr><td>${k + 1}</td><td>${escaped_html(plate_text([g.file_label(f) for f in plate.files]))}</td>")
+            out.push("<td class=\"n\">${plate.text()}</td><td class=\"n\">${fixed(plate.grams, 0)} g</td></tr>")
+        }
+        out.push("</table>")
+    }
+    if !print.settings.is_empty() { out.push("<p>Settings: ${escaped_html(print.settings)}.</p>") }
+    out
+}
+
+/// `base, 2 x clip`
+priv fn plate_text(labels: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for i in 0..labels.len() {
+        if labels[..i].any({ l => l == labels[i] }) { continue }
+        let count = [l.clone() for l in labels if l == labels[i]].len()
+        out.push(if count == 1 { labels[i].clone() } else { "$count x ${labels[i]}" })
+    }
+    std.text.join(out, ", ")
+}
+
+test "a guide without tools and without a print has no page before the start" { provide { badbloodcad.Kernel.Exact } { assert guide_before(guide_of("")?) == "" } }
+
+test "the guide has a list of the tools" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert guide_before(guide_of("[guide]\ntools = [\"Hex key\", \"**Knife**\"]")?) == "<section><h2>Before you start</h2><div><h3>Tools</h3><ul><li>Hex key</li><li><b>Knife</b></li></ul></div></section>"
+    }
+}
+
+test "the guide has a table of the other material" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert guide_before(guide_of("[guide]\nmaterial = [[\"Tape\", \"10 mm\"]]")?).contains("<div><h3>Other material</h3><table><tr><td><b>Tape</b></td><td>10 mm</td></tr></table></div>")
+    }
+}
+
+test "the tools and the other material are side by side" {
+    provide { badbloodcad.Kernel.Exact } { assert guide_before(guide_of("[guide]\ntools = [\"a\"]\nmaterial = [[\"b\", \"c\"]]")?).contains("<div class=\"pair\"><div><h3>Tools</h3>") }
+}
+
+test "the guide has a table of the dimensions to measure" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = guide_before(guide_of("[guide]\nchecks_text = \"Use a caliper.\"\nchecks = [[\"Thread\", \"2.0\", \"Change HOLE\"]]")?)
+        assert text.contains("<h3>Measure these dimensions before you print</h3><p>Use a caliper.</p><table>")
+        assert text.contains("<tr><td>Thread</td><td class=\"n\">2.0</td><td>Change HOLE</td></tr></table>")
+    }
+}
+
+test "the notes are at the end of the page before the start" {
+    provide { badbloodcad.Kernel.Exact } { assert guide_before(guide_of("[guide]\ntools = [\"a\"]\nnotes = \"- b\"")?).ends_with("<ul><li>b</li></ul></section>") }
+}
+
+test "a guide of a page without a print file has no text about it" { provide { badbloodcad.Kernel.Exact } { assert guide_print(guide_of("")?) == "" } }
+
+test "the guide names the print file, the slicer, and the printer" {
+    provide { badbloodcad.Kernel.Exact } {
+        let words = "<h3>Print</h3><p>Open <b>print/x.3mf</b> in Slicer A. The file has the plate and all the settings for the printer P &lt;1&gt;.</p>"
+        assert guide_print(guide_printed(.None)?).starts_with(words)
+    }
+}
+
+test "the guide has the parts, the time, and the filament of each plate" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = guide_print(guide_printed(.Some(guide_times()))?)
+        assert text.contains("The file has the 2 plates and")
+        assert text.contains("<tr><td>1</td><td>shell</td><td class=\"n\">0 h 1 min</td><td class=\"n\">5 g</td></tr><tr><td>2</td><td>Big Lid, 2 x x.stl</td><td class=\"n\">2 h 0 min</td><td class=\"n\">2 g</td></tr></table>")
+    }
+}
+
+test "the guide has the most important print settings" { provide { badbloodcad.Kernel.Exact } { assert guide_print(guide_printed(.None)?).ends_with("<p>Settings: 3 walls.</p>") } }
+
+test "a print without settings has no line about them" {
+    provide { badbloodcad.Kernel.Exact } {
+        let g = guide_of("")?
+        g.build.print = .Some(order_report())
+        assert !guide_print(g).contains("Settings")
+    }
+}
+
+test "the parts of a plate have a quantity if there are two or more" { assert plate_text(["clip", "base", "clip"]) == "2 x clip, base" }

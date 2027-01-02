@@ -1,0 +1,119 @@
+/// Read the files of a chapter from the disk.
+namespace grimoire
+
+/// The folder of a path. A name with no folder is in `.`.
+pub fn folder_of(path: str) -> str {
+    let folder = std.path.parent(path) ?? "."
+    if folder.is_empty() { "." } else { folder }
+}
+
+/// True for a file, and for a symbolic link that leads to a file.
+pub fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(std.path.resolve(path)?)?.kind == .File } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn read_text(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    let text: Option<str> = try std.sys.Fs.read_text(path)
+    text ?? fail Error { message: "$path: can not read this file as text" }
+}
+
+test "the folder of a path is the path before its last name" {
+    for (path, want) in [("/a/b.toml", "/a"), ("a/b/c", "a/b")] { assert folder_of(path) == want }
+}
+
+test "the folder of a name without a folder is `.`" { assert folder_of("b.toml") == "." }
+
+test "the folder of a file at the root is `/`" { assert folder_of("/b") == "/" }
+
+/// A disk with the file `/a/f`, the folder `/a/b`, and links.
+priv fn disk_with_links() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/a/b")?
+    std.sys.Fs.write("/a/f", std.bytes.of_str("x"))?
+    for (target, path) in [("/a/f", "/a/full"), ("f", "/a/near"), ("../full", "/a/b/two"), ("b", "/a/folder"), ("none", "/a/broken"), ("circle", "/a/circle")] {
+        std.sys.Fs.symlink(target, path)?
+    }
+}
+
+test "`is_file` is true for a file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        disk_with_links()?
+        assert is_file("/a/f")
+    }
+}
+
+test "`is_file` is true for a link with the full path of a file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        disk_with_links()?
+        assert is_file("/a/full")
+    }
+}
+
+test "`is_file` is true for a link with the name of a file in the same folder" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        disk_with_links()?
+        assert is_file("/a/near")
+    }
+}
+
+test "`is_file` is true for a link to a link that leads to a file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        disk_with_links()?
+        assert is_file("/a/b/two")
+    }
+}
+
+test "`is_file` is false for a folder" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        disk_with_links()?
+        assert !is_file("/a")
+    }
+}
+
+test "`is_file` is false for a link to a folder" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        disk_with_links()?
+        assert !is_file("/a/folder")
+    }
+}
+
+test "`is_file` is false for a link to a path that does not exist" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        disk_with_links()?
+        assert !is_file("/a/broken")
+    }
+}
+
+test "`is_file` is false for a link that leads to itself" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        disk_with_links()?
+        assert !is_file("/a/circle")
+    }
+}
+
+test "`is_file` is false for a path that does not exist" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        disk_with_links()?
+        assert !is_file("/a/none")
+    }
+}
+
+test "`read_text` gives the text of a file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        disk_with_links()?
+        assert read_text("/a/f")? == "x"
+    }
+}
+
+test "`read_text` refuses a path that does not exist" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        disk_with_links()?
+        assert error_message(try read_text("/a/none")) == "/a/none: can not read this file as text"
+    }
+}
+
+test "`read_text` refuses a file that is not text" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        std.sys.Fs.write("/f", [255])?
+        assert error_message(try read_text("/f")) == "/f: can not read this file as text"
+    }
+}

@@ -1,0 +1,181 @@
+/// The value of a camera: how much of each item it shows.
+namespace grimoire
+
+@derive(Copy)
+priv struct Score {
+    priv camera: (f64, f64)
+    priv value: f64
+    /// The visible part of the item that is the most difficult to see.
+    priv least: f64
+    /// The mean of the visible parts of all the items.
+    priv mean: f64
+    /// The part of the picture that is not empty.
+    priv fill: f64
+}
+
+/// The longer side of the pictures of the search in pixels.
+priv const FIT_SIZE: f64 = 160.0
+
+/// Examine one camera. `spec` has the zoom, the center, and the camera that the search starts with.
+priv fn score(figures: Vec<Body>, scene: Scene, camera: (f64, f64), margin: f64, spec: ViewSpec) -> Score fails { Error } {
+    let all = triangles(figures, scene)?
+    let view = view_of(scene_points(figures, [scene.clone()]), camera, size: FIT_SIZE, margin: margin, zoom: spec.zoom ?? 1.0, center: spec.center)
+    let shown = items_of(raster(all, view, 1), all)
+    let (least, sum) = (std.f64.INFINITY, 0.0f64)
+    let focus = if scene.focus.is_empty() { [i for i in 0..scene.items.len()] } else { scene.focus.clone() }
+    for i in focus {
+        let alone = [t for t in all if t.item == i.to_u32()]
+        let area = pixel_count(raster(alone, view, 1).shows)
+        let seen = if area == 0 { 0.0 } else { count(shown, i.to_u32()).to_f64() / area.to_f64() }
+        least = std.f64.min(least, seen)
+        sum += seen
+    }
+    let fill = pixel_count(shown).to_f64() / shown.len().to_f64()
+    let mean = sum / focus.len().to_f64()
+    let value = 2.0 * least + mean + 0.5 * std.f64.min(fill / 0.25, 1.0)
+    Score { camera, value: value - 0.003 * camera_angle(camera, spec.camera ?? camera), least, mean, fill }
+}
+
+/// The number of pixels that show an item.
+priv fn pixel_count(shows: Vec<u32>) -> u64 { shows.len() - count(shows, NOTHING) }
+
+/// The cameras in the order of their values. The best camera is the first.
+priv fn fit(figures: Vec<Body>, scene: Scene, spec: ViewSpec, margin: f64, below: bool, search: Search) -> Vec<Score> fails { Error } {
+    let out: Vec<Score> = []
+    for camera in candidates(spec.camera ?? DEFAULT_CAMERA, below, search) { out.push(score(figures, scene, camera, margin, spec)?) }
+    // two equal values keep their order
+    out.sort_by({ a, b => if a.value > b.value { .Less } else if a.value < b.value { .Greater } else { .Equal } })
+    out
+}
+
+/// The line that a search shows.
+priv fn fit_note(label: str, s: Score) -> str {
+    let camera = "[${general(s.camera.0)}, ${general(s.camera.1)}]"
+    let parts = [fixed(rounded(x, 3) * 100.0, 0) for x in [s.least, s.fill]]
+    "  $label: fit camera $camera, every focus item at least ${parts[0]}% visible, ${parts[1]}% of the picture filled\n"
+}
+
+/// The angles of a short search. For the tests.
+priv fn few() -> Search { Search { turns: [0.0, 90.0, 180.0], elevations: [30.0, -40.0] } }
+
+/// A block with a pocket in its bottom, and a plug that is below the pocket. For the tests.
+priv fn pocket_scene() -> (Vec<Body>, Scene) needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let block = badbloodcad.cube(20.0, 20.0, 10.0)?.cut(badbloodcad.cube(6.0, 6.0, 4.0)?.translate(x: 7.0, y: 7.0, z: -0.01)?)?
+    let plug = badbloodcad.cube(5.5, 5.5, 3.9)?.translate(x: 7.25, y: 7.25)?
+    let figures: Vec<Body> = [
+        Body { name: "block", mesh: block.mesh()?, color: "#888888" }, Body { name: "plug", mesh: plug.mesh()?, color: "#ff0000" },
+    ]
+    let line: ((f64, f64, f64), (f64, f64, f64)) = ((10.0, 10.0, 0.0), (10.0, 10.0, -12.0))
+    let scene = Scene { items: [Placed { figure: 0 }, Placed { figure: 1, shift: (0.0, 0.0, -12.0) }], lines: [line], focus: [1] }
+    (figures, scene)
+}
+
+/// The cameras of a short search around the block with the pocket, with the best camera first. For the tests.
+priv fn pocket_test_cameras(below: bool) -> Vec<Score> needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let (figures, scene) = pocket_scene()?
+    fit(figures, scene, ViewSpec { camera: .Some((-50.0, 30.0)) }, 0.06, below, few())?
+}
+
+test "the camera search examines each angle at each elevation" {
+    provide { badbloodcad.Kernel.Mesh } {
+        let ranked = pocket_test_cameras(true)?
+        assert ranked.len() == 6
+    }
+}
+
+test "the best camera for a pocket in the bottom is below the part" {
+    provide { badbloodcad.Kernel.Mesh } {
+        let ranked = pocket_test_cameras(true)?
+        assert ranked[0].camera.1 < 0.0
+    }
+}
+
+test "the best camera for a pocket in the bottom shows more than 90% of the plug" {
+    provide { badbloodcad.Kernel.Mesh } {
+        let ranked = pocket_test_cameras(true)?
+        assert ranked[0].least > 0.9
+    }
+}
+
+test "the camera search gives the cameras in the order of their values" {
+    provide { badbloodcad.Kernel.Mesh } {
+        let ranked = pocket_test_cameras(true)?
+        for i in 1..6 { assert ranked[i].value <= ranked[i - 1].value }
+    }
+}
+
+test "the first camera of the search has a smaller value than a camera that looks into the pocket" {
+    provide { badbloodcad.Kernel.Mesh } {
+        let ranked = pocket_test_cameras(true)?
+        assert ranked[ranked.find_index({ s => s.camera == (-50.0, 30.0) }).get()?].value < ranked[0].value
+    }
+}
+
+test "the camera search examines no camera from below if the caller does not permit it" {
+    provide { badbloodcad.Kernel.Mesh } { assert pocket_test_cameras(false)?.all({ s => s.camera.1 > 0.0 }) }
+}
+
+/// The best camera for a block that looks the same from four sides. For the tests.
+priv fn block_test_best() -> Score fails { Error } {
+    fit(test_figures(), Scene { items: [Placed { figure: 0 }] }, ViewSpec { camera: .Some((-50.0, 30.0)) }, 0.06, false, few())?[0]
+}
+
+test "the search keeps the first camera if all the cameras are equal" { assert block_test_best()?.camera == (-50.0, 30.0) }
+
+test "the search starts at the usual camera if the view has none" {
+    let best = fit(test_figures(), Scene { items: [Placed { figure: 0 }] }, ViewSpec {}, 0.06, false, Search { turns: [0.0], elevations: [30.0] })?[0]
+    assert best.camera == (DEFAULT_CAMERA.0, 30.0)
+}
+
+test "the search starts at the camera of the view" {
+    let spec = ViewSpec { camera: .Some((10.0, 20.0)) }
+    let best = fit(test_figures(), Scene { items: [Placed { figure: 0 }] }, spec, 0.06, false, Search { turns: [0.0], elevations: [30.0] })?[0]
+    assert best.camera == (10.0, 30.0)
+}
+
+test "a camera shows all of a block that is alone" { assert block_test_best()?.least == 1.0 }
+
+/// The value of a camera at the front of a block of 10 mm. For the tests.
+priv fn front_test_score(camera: (f64, f64), margin: f64, spec: ViewSpec) -> Score fails { Error } {
+    score(test_figures(), Scene { items: [Placed { figure: 0 }] }, camera, margin, spec)?
+}
+
+test "a margin of 0.5 makes a block fill a quarter of the picture" { assert std.f64.abs(front_test_score((0.0, 0.0), 0.5, ViewSpec {})?.fill - 0.25) < 0.01 }
+
+test "a margin of 0 makes a block fill the picture" { assert std.f64.abs(front_test_score((0.0, 0.0), 0.0, ViewSpec {})?.fill - 1.0) < 0.02 }
+
+test "a zoom of 0.5 makes a block fill a quarter of the picture" {
+    assert std.f64.abs(front_test_score((0.0, 0.0), 0.0, ViewSpec { zoom: .Some(0.5) })?.fill - 0.25) < 0.01
+}
+
+test "a center at the corner of a block makes it fill a quarter of the picture" {
+    assert std.f64.abs(front_test_score((0.0, 0.0), 0.0, ViewSpec { center: .Some(ORIGIN) })?.fill - 0.25) < 0.01
+}
+
+test "the value of a camera that shows all of a large block is 3.5" { assert std.f64.abs(front_test_score((0.0, 0.0), 0.0, ViewSpec {})?.value - 3.5) < 1e-9 }
+
+test "the value of a camera is 0.003 smaller for each degree from the first camera" {
+    let spec = ViewSpec { camera: .Some((90.0, 0.0)) }
+    assert std.f64.abs(front_test_score((0.0, 0.0), 0.0, spec)?.value - 3.23) < 1e-9
+}
+
+test "a camera keeps its angles in its score" { assert front_test_score((10.0, 20.0), 0.0, ViewSpec {})?.camera == (10.0, 20.0) }
+
+/// The score of a camera at the front of a small block that is behind a large block. For the tests.
+priv fn hidden_test_score(focus: Vec<u64>) -> Score fails { Error } {
+    let items: Vec<Placed> = [Placed { figure: 0 }, Placed { figure: 1, shift: (-17.0, 20.0, 3.0) }]
+    score(test_figures(), Scene { items, focus: focus.clone() }, (0.0, 0.0), 0.0, ViewSpec {})?
+}
+
+test "a camera that shows only one of two items has the least visible part 0" { assert hidden_test_score([])?.least == 0.0 }
+
+test "a camera that shows only one of two items has the mean visible part 0.5" { assert hidden_test_score([])?.mean == 0.5 }
+
+test "an item that is not in the focus of the scene does not change the score" { assert hidden_test_score([0])?.least == 1.0 }
+
+test "the note of a search has the camera, the visible part, and the part of the picture that is not empty" {
+    let s = Score { camera: (-35.0, 15.0), value: 1.0, least: 0.93849, mean: 1.0, fill: 0.4125 }
+    assert fit_note("rite:lid", s) == "  rite:lid: fit camera [-35, 15], every focus item at least 94% visible, 41% of the picture filled\n"
+}
+
+test "the number of pixels that show an item does not count the empty pixels" { assert pixel_count([NOTHING, 0, 3, NOTHING]) == 2 }

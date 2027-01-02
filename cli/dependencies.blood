@@ -1,0 +1,135 @@
+/// The signs of the dependencies that are not a slicer.
+namespace grimoire_cli
+
+priv fn compiler_sign() -> Sign needs { std.sys.Process } {
+    let what = "the Blood compiler"
+    match try run_words(["blood", "--version"], "", 60) {
+        .Ok(r) => if r.is_good() { Sign { ok: true, what, detail: std.text.trim(r.out_text()).clone(), required: true } } else { Sign { ok: false, what, detail: r.message(), required: true } },
+        .Err(e) => Sign { ok: false, what, detail: e.message, required: true },
+    }
+}
+
+/// The packages that a cast copies into its workspace.
+priv fn packages_sign() -> Sign needs { std.sys.Env, std.sys.Fs } {
+    let home = std.sys.Env.var("GRIMOIRE_HOME") ?? ""
+    let missing: Vec<str> = []
+    for path in ["badbloodcad/package.blood", "grimoire/package.blood", "package.lock"] { if !grimoire.is_file("$home/$path") { missing.push("$home/$path") } }
+    let ok = missing.is_empty()
+    Sign { ok, what: "the packages badbloodcad and grimoire", detail: if ok { home } else { "not found: ${std.text.join(missing, ", ")}; set GRIMOIRE_HOME" }, required: true }
+}
+
+priv fn viewer_sign() -> Sign needs { std.sys.Env, std.sys.Fs } {
+    let ok = grimoire.is_file(viewer_file())
+    Sign { ok, what: "the page viewer (part-grimoire mcp)", detail: "${if ok { "" } else { "not found: " }}${viewer_file()}", required: false }
+}
+
+priv fn glass_sign() -> Sign needs { std.sys.Env, std.sys.Fs } {
+    let path = glass_path() ?? ""
+    let ok = grimoire.is_file(path)
+    Sign { ok, what: "the scrying glass (part-grimoire gaze)", detail: if ok { path } else { "not built: run $BUILD_GLASS" }, required: false }
+}
+
+priv fn browser_sign() -> Sign needs { std.sys.Env, std.sys.Fs } {
+    let found = find_browser()
+    Sign { ok: found is .Some(_), what: "a browser (the PDF file of the guide)", detail: found ?? "not found: install Chrome or Chromium, or set PART_GRIMOIRE_BROWSER", required: false }
+}
+
+priv fn font_sign() -> Sign needs { std.sys.Env, std.sys.Fs } {
+    let folder = font_folder()
+    let ok = !folder.is_empty()
+    Sign { ok, what: "the font DejaVu Sans (the text in the pictures)", detail: if ok { folder } else { "not found: install the package fonts-dejavu-core, or set PART_GRIMOIRE_FONTS" }, required: false }
+}
+
+test "the signs name each file of the packages that is not there" {
+    provide { std.sys.SystemProcess } {
+        let packages = signs_of_empty_computer().rows[1]
+        assert !packages.ok
+        assert packages.detail == "not found: /g/badbloodcad/package.blood, /g/grimoire/package.blood, /g/package.lock; set GRIMOIRE_HOME"
+    }
+}
+
+test "the signs name the file of the page viewer that is not there" {
+    provide { std.sys.SystemProcess } {
+        assert signs_of_empty_computer().rows[2].detail == "not found: /g/viewer.html"
+    }
+}
+
+test "a missing page viewer is only a warning" {
+    provide { std.sys.SystemProcess } {
+        let viewer = signs_of_empty_computer().rows[2]
+        assert !viewer.ok
+        assert !viewer.required
+    }
+}
+
+test "a missing browser is only a warning" {
+    provide { std.sys.SystemProcess } {
+        let browser = signs_of_empty_computer().rows[3]
+        assert !browser.ok && !browser.required
+        assert browser.detail == "not found: install Chrome or Chromium, or set PART_GRIMOIRE_BROWSER"
+    }
+}
+
+test "a missing font is only a warning" {
+    provide { std.sys.SystemProcess } {
+        let font = signs_of_empty_computer().rows[4]
+        assert !font.ok && !font.required
+        assert font.detail == "not found: install the package fonts-dejavu-core, or set PART_GRIMOIRE_FONTS"
+    }
+}
+
+test "the sign of the browser shows its program" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        std.sys.Env.TestControl.set(BROWSER_VARIABLE, "/opt/x")
+        assert browser_sign().ok && browser_sign().detail == "/opt/x"
+    }
+}
+
+test "the sign of the font shows its folder" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        std.sys.Env.TestControl.set(FONTS_VARIABLE, "/my/fonts")
+        assert font_sign().ok && font_sign().detail == "/my/fonts"
+    }
+}
+
+test "a missing scrying glass is only a warning" {
+    provide { std.sys.SystemProcess } {
+        let glass = signs_of_empty_computer().rows[5]
+        assert !glass.ok
+        assert !glass.required
+    }
+}
+
+/// The signs of the packages, the viewer, and the glass if all their files are there.
+priv fn signs_of_full_folder() -> (Sign, Sign, Sign) fails { std.sys.IoError } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("GRIMOIRE_HOME", "/g")
+        std.sys.Env.TestControl.set("PART_GRIMOIRE_GLASS", "/g/glass")
+        for path in ["badbloodcad/package.blood", "grimoire/package.blood", "package.lock", "viewer.html", "glass"] { write_test_file("/g/$path", "")? }
+        (packages_sign(), viewer_sign(), glass_sign())
+    }
+}
+
+test "the sign of the packages shows their folder" {
+    let (packages, _, _) = signs_of_full_folder()?
+    assert packages.ok
+    assert packages.detail == "/g"
+}
+
+test "the sign of the page viewer is good if its file is there" {
+    let (_, viewer, _) = signs_of_full_folder()?
+    assert viewer.ok
+}
+
+test "the sign of the scrying glass shows its program" {
+    let (_, _, glass) = signs_of_full_folder()?
+    assert glass.ok
+    assert glass.detail == "/g/glass"
+}
+
+test "the sign of the Blood compiler shows its version" {
+    provide { std.sys.SystemProcess } {
+        assert compiler_sign().ok
+        assert compiler_sign().detail.contains("0.0.28")
+    }
+}

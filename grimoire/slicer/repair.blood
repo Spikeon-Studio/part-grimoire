@@ -1,0 +1,81 @@
+/// Repair the files that the command line of Bambu Studio writes, so that its window and MakerWorld can read them.
+namespace grimoire
+
+/// Write valid XML in each settings file that has an XML error, remove the object settings that only repeat the project
+/// settings, and add the plate pictures.
+pub fn PrintFile.repair(mut f: PrintFile) fails { Error } {
+    for path in f.names() {
+        if ![".config", ".model", ".xml", ".rels"].any({ end => path.ends_with(end) }) { continue }
+        let data = f.bytes(path)?
+        if !is_xml(data) || (try parse_xml(data[..], path)) is .Ok(_) { continue }
+        let fixed = std.bytes.of_str(escape_values(std.text.from_utf8_lossy(data[..])))
+        // a file that is still not valid is an error, not a silent copy
+        let _ = parse_xml(fixed[..], path)?
+        f.put(path, fixed[..])?
+    }
+    let _ = f.trim_object_settings()?
+    try { let _ = f.add_plate_pictures()? } catch {
+        Error { message } => fail Error { message }
+        badbloodcad.Error { op, message } => fail Error { message: "$op: $message" }
+    }
+}
+
+/// True if the first character that is not a space is `<`.
+priv fn is_xml(data: Vec<u8>) -> bool {
+    for b in data { if b != ' ' && b != '\n' && b != '\r' && b != '\t' { return b == '<' } }
+    false
+}
+
+/// A print file with raw marks in its object settings, after the repair. For the tests.
+priv fn repair_example() -> PrintFile fails { Error } {
+    let bad = "<config>\n<object id=\"2\">\n<metadata key=\"printers\" value=\"\"P 0.4\"\"/>\n<metadata key=\"note\" value=\"a & b\"/>\n</object>\n</config>\n"
+    let f = test_print_file([("Metadata/model_settings.config", bad), ("Metadata/project_settings.config", "{\"a\": 1}"), ("3D/a.model", "<model/>"), ("b.txt", "<")])?
+    f.repair()?
+    f
+}
+
+test "the repair keeps the quote marks of a value" {
+    let f = repair_example()?
+    let e = parse_xml(f.bytes("Metadata/model_settings.config")?[..], "x")?
+    assert e.children[0].metadata("printers") == .Some("\"P 0.4\"")
+}
+
+test "the repair keeps the ampersand of a value" {
+    let f = repair_example()?
+    let e = parse_xml(f.bytes("Metadata/model_settings.config")?[..], "x")?
+    assert e.children[0].metadata("note") == .Some("a & b")
+}
+
+test "the repair does not change a file with correct XML" {
+    let f = repair_example()?
+    assert f.bytes("3D/a.model")? == std.bytes.of_str("<model/>")
+}
+
+test "the repair does not change a file that is not an XML file" {
+    let f = repair_example()?
+    assert f.bytes("b.txt")? == std.bytes.of_str("<")
+}
+
+test "the repair removes the object settings that repeat the project settings" {
+    let f = trim_example()?
+    f.repair()?
+    assert parse_xml(f.bytes(MODEL_SETTINGS)?[..], "x")?.children[0].metadata("wall_loops") is .None
+}
+
+test "the repair adds the plate pictures" {
+    let f = test_cli_file()?
+    f.repair()?
+    assert f.has("Metadata/plate_1.png")
+}
+
+test "the repair refuses a file whose XML elements do not match" {
+    let worse = test_print_file([("a.config", "<config><b></config>")])?
+    let .Err(e) = try worse.repair() else { assert false }
+    assert e.message == "a.config: the XML elements do not match"
+}
+
+test "a file that starts with spaces and < is XML" { assert is_xml([' ', '\n', '<']) }
+
+test "a file that starts with { is not XML" { assert !is_xml(['{']) }
+
+test "an empty file is not XML" { assert !is_xml([]) }

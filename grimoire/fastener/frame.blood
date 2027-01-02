@@ -1,0 +1,107 @@
+/// The frame of an item that goes into a face: +z points out of the face.
+namespace grimoire
+
+/// The direction from the seat to the head.
+priv fn outward(direction: (f64, f64, f64)) -> (f64, f64, f64) { (0.0 - direction.0, 0.0 - direction.1, 0.0 - direction.2) }
+
+/// The x axis of the frame before it is square to the direction. A reagent of the ritual has the same x axis, so the hole
+/// and the reagent agree.
+priv fn roll(direction: (f64, f64, f64)) -> (f64, f64, f64) { if std.f64.abs(direction.2) > 0.9 { (1.0, 0.0, 0.0) } else { UP } }
+
+/// Put a solid from the frame at its place in the model.
+priv fn into_face(s: badbloodcad.Solid, at: (f64, f64, f64), direction: (f64, f64, f64)) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    s.orient(outward(direction), origin: at, x_axis: .Some(roll(direction)))?
+}
+
+/// The up direction of the model in the frame.
+priv fn up_in_frame(direction: (f64, f64, f64)) -> (f64, f64, f64) fails { Error } {
+    let z = unit(outward(direction))?
+    let r = roll(direction)
+    let x = unit(moved(r, z, -dot(r, z)))?
+    (x.2, cross(z, x).2, z.2)
+}
+
+/// An entrapped item must be vertical or horizontal, because the model has the orientation of the print.
+priv fn check_upright(direction: (f64, f64, f64), name: str) fails { Error } {
+    let z = std.f64.abs(up_in_frame(direction)?.2)
+    if z > 1e-6 && z < 1.0 - 1e-6 {
+        fail Error { message: "$name: an entrapped item must be vertical or horizontal in the model, because the print has the orientation of the model" }
+    }
+}
+
+/// The union of the solids, one after the other.
+priv fn fused(list: Vec<badbloodcad.Solid>) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    if list.is_empty() { return badbloodcad.empty()? }
+    let out = list[0]
+    for s in list[1..] { out = out.add(s)? }
+    out
+}
+
+/// A hole from the distance `from` to the distance `to` below the face.
+priv fn bore(d: f64, from: f64, to: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    badbloodcad.cylinder(h: to - from, d: d, segments: ROUND)?.translate(z: -to)?
+}
+
+test "the outward direction is opposite to the direction of the hole" { assert outward((1.0, -2.0, 3.0)) == (-1.0, 2.0, -3.0) }
+
+test "the outward direction of a hole that goes down is up" { assert outward((0.0, 0.0, -1.0)) == UP }
+
+test "the x axis of a vertical hole is x" { assert roll((0.0, 0.0, -1.0)) == (1.0, 0.0, 0.0) }
+
+test "the x axis of a horizontal hole is up" { assert roll((1.0, 0.0, 0.0)) == UP }
+
+test "up is the z axis in the frame of a vertical hole" { assert up_in_frame((0.0, 0.0, -1.0))? == (0.0, 0.0, 1.0) }
+
+test "up is the x axis in the frame of a horizontal hole" { assert up_in_frame((1.0, 0.0, 0.0))? == (1.0, 0.0, 0.0) }
+
+test "up is between the x axis and the z axis in the frame of a slanted hole" {
+    let up = up_in_frame((0.6, 0.0, -0.8))?
+    assert is_near(up.0, 0.6) && is_near(up.1, 0.0) && is_near(up.2, 0.8)
+}
+
+test "check_upright accepts a vertical direction" { assert message_of(try check_upright((0.0, 0.0, 1.0), "a")) == "ok" }
+
+test "check_upright accepts a horizontal direction" { assert message_of(try check_upright((0.0, 1.0, 0.0), "a")) == "ok" }
+
+test "check_upright refuses a slanted direction with the name of the item" {
+    let .Err(e) = try check_upright((0.0, 1.0, -1.0), "a nut") else { assert false }
+    assert e.message.starts_with("a nut: an entrapped item must be vertical or horizontal in the model")
+}
+
+test "into_face puts a hole along x at its point" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(into_face(bore(2.0, 0.0, 5.0)?, (10.0, 0.0, 0.0), (1.0, 0.0, 0.0))?, std.f64.PI * 5.0, [10.0, -1.0, -1.0, 15.0, 1.0, 1.0])?
+    }
+}
+
+test "into_face puts a hole along y at its point" {
+    provide { badbloodcad.Kernel.Exact } {
+        let hole = into_face(bore(2.0, 0.0, 5.0)?, (10.0, 20.0, 30.0), (0.0, 1.0, 0.0))?
+        assert is_like(hole, std.f64.PI * 5.0, [9.0, 20.0, 29.0, 11.0, 25.0, 31.0])?
+    }
+}
+
+test "into_face puts the x axis of a horizontal item up" {
+    provide { badbloodcad.Kernel.Exact } {
+        let bar = badbloodcad.cube(5.0, 2.0, 1.0)?
+        assert is_like(into_face(bar, ORIGIN, (0.0, 1.0, 0.0))?, 10.0, [-2.0, -1.0, 0.0, 0.0, 0.0, 5.0])?
+    }
+}
+
+test "fused gives the union of two solids" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(fused([bore(2.0, 0.0, 5.0)?, bore(2.0, 4.0, 9.0)?])?, std.f64.PI * 9.0, [-1.0, -1.0, -9.0, 1.0, 1.0, 0.0])?
+    }
+}
+
+test "fused gives an empty solid for an empty list" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert fused([])?.is_empty()?
+    }
+}
+
+test "a bore with a diameter of 4 mm goes from 2 mm to 5 mm below the face" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(bore(4.0, 2.0, 5.0)?, std.f64.PI * 12.0, [-2.0, -2.0, -5.0, 2.0, 2.0, -2.0])?
+    }
+}

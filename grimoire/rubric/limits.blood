@@ -1,0 +1,99 @@
+/// The values of [scrying] that give no picture, and the errors of its tables.
+namespace grimoire
+
+/// The largest picture that this version makes, in pixels before it becomes smaller.
+priv const MOST_PIXELS: f64 = 16384.0
+
+/// The values that give no picture.
+priv fn check_scrying(row: Vec<toml.Entry>, at: Place) fails { Error } {
+    for name in ["size", "sigil_size", "supersample"] {
+        if number_or(row, name, 1.0) < 1.0 { fail at.key(name).error("must be 1 or more") }
+    }
+    let largest = std.f64.max(number_or(row, "size", 1200.0), number_or(row, "sigil_size", 600.0))
+    if largest * number_or(row, "supersample", 2.0) > MOST_PIXELS { fail at.error("size × supersample must be ${general(MOST_PIXELS)} or less") }
+    if numbers(row, "dash").any({ d => d <= 0.0 }) { fail at.key("dash").error("must have only numbers more than 0") }
+    let background = text_or(row, "background", "transparent")
+    if background != "transparent" && !is_color(background) { fail at.key("background").error("must be 'transparent' or a colour \"#rrggbb\", not ${quoted(background)}") }
+}
+
+/// The error for the tables of [scrying] in this text.
+priv fn scrying_error(text: str) -> str fails { toml.Error } { error_message(try read_scrying(entries_of(text)?, "r.toml")) }
+
+test "[scrying] with an unknown key is an error" {
+    assert scrying_error("[scrying]\nzom = 1")? == "r.toml: [scrying] has an unknown key \"zom\" (did you mean \"zoom\"?)"
+}
+
+test "[scrying.sigil] can not have the key `explode`" {
+    assert scrying_error("[scrying.sigil]\nexplode = 1")? == "r.toml: [scrying.sigil] has an unknown key \"explode\""
+}
+
+test "[scrying.unveiling] with a text for its zoom is an error" {
+    assert scrying_error("[scrying.unveiling]\nzoom = 'x'")? == "r.toml: [scrying.unveiling] zoom must be a number, not 'x'"
+}
+
+test "[scrying] with a number for `talismans` is an error" {
+    assert scrying_error("[scrying]\ntalismans = 3")? == "r.toml: [scrying.talismans] must be a table"
+}
+
+test "[scrying.talismans] with a number for a talisman is an error" {
+    assert scrying_error("[scrying.talismans]\nlid = 3")? == "r.toml: [scrying.talismans.\"lid\"] must be a table"
+}
+
+test "a talisman in [scrying.talismans] with an unknown key is an error" {
+    assert scrying_error("[scrying.talismans.lid]\nangle = 3")? == "r.toml: [scrying.talismans.\"lid\"] has an unknown key \"angle\""
+}
+
+test "[scrying] with a size of 0 is an error" { assert scrying_error("[scrying]\nsize = 0")? == "r.toml: [scrying] size must be 1 or more" }
+
+test "[scrying] with a sigil size of 0 is an error" {
+    assert scrying_error("[scrying]\nsigil_size = 0")? == "r.toml: [scrying] sigil_size must be 1 or more"
+}
+
+test "[scrying] with a negative supersample is an error" {
+    assert scrying_error("[scrying]\nsupersample = -1")? == "r.toml: [scrying] supersample must be 1 or more"
+}
+
+test "[scrying] with an exploded view of more than 16384 pixels is an error" {
+    assert scrying_error("[scrying]\nsize = 9000")? == "r.toml: [scrying] size × supersample must be 16384 or less"
+}
+
+test "[scrying] with a sigil of more than 16384 pixels is an error" {
+    assert scrying_error("[scrying]\nsigil_size = 9000")? == "r.toml: [scrying] size × supersample must be 16384 or less"
+}
+
+test "[scrying] with an exploded view of 16384 pixels is correct" { assert scrying_error("[scrying]\nsize = 8192")? == "ok" }
+
+test "[scrying] with a dash of 0 is an error" {
+    assert scrying_error("[scrying]\ndash = [5, 0]")? == "r.toml: [scrying] dash must have only numbers more than 0"
+}
+
+test "[scrying] with the name of a color for its background is an error" {
+    let message = scrying_error("[scrying]\nbackground = 'white'")?
+    assert message == "r.toml: [scrying] background must be 'transparent' or a colour \"#rrggbb\", not 'white'"
+}
+
+test "[scrying] with a transparent background is correct" { assert scrying_error("[scrying]\nbackground = 'transparent'")? == "ok" }
+
+test "a rubric with a text for the size of an exploded view is an error" {
+    assert rubric_error("[scrying]\nsize = \"big\"") == "rubric.toml: [scrying] size must be a whole number, not 'big'"
+}
+
+test "a rubric with `true` for the zoom of the pictures is an error" {
+    assert rubric_error("[scrying]\nzoom = true") == "rubric.toml: [scrying] zoom must be a number, not True"
+}
+
+test "a rubric with one number for the camera of the pictures is an error" {
+    assert rubric_error("[scrying]\ncamera = [1]") == "rubric.toml: [scrying] camera must be [azimuth, elevation], not [1]"
+}
+
+test "a rubric with an unknown camera search is an error" {
+    assert rubric_error("[scrying]\nauto = \"magic\"") == "rubric.toml: [scrying] auto must be one of 'off', 'fit', 'jev', not 'magic'"
+}
+
+test "a rubric with the name of a color for the edges is an error" {
+    assert rubric_error("[scrying]\nedge_color = \"red\"") == "rubric.toml: [scrying] edge_color must be a colour \"#rrggbb\", not 'red'"
+}
+
+test "a rubric with two numbers for the center of the sigil is an error" {
+    assert rubric_error("[scrying.sigil]\ncenter = [1, 2]") == "rubric.toml: [scrying.sigil] center must be [x, y, z], not [1, 2]"
+}

@@ -1,0 +1,104 @@
+/// The splines of a DXF drawing that have only fit points: points on the curve, and no control points.
+namespace grimoire
+
+/// A smooth curve through the points: a cubic polynomial between two points. The parameter is the length of the lines between
+/// the points. `start` and `end` are the directions at the two ends. Without a direction, the curve has no bend at that end.
+priv fn fit_points(points: Vec<(f64, f64)>, start: Option<(f64, f64)>, end: Option<(f64, f64)>) -> Vec<(f64, f64)> {
+    let steps = [distance(points[i - 1], points[i]) for i in 1..points.len()]
+    let bends = bends_at(points, steps, start, end)
+    let out: Vec<(f64, f64)> = [points[0]]
+    for i in 0..steps.len() {
+        let (a, b, h) = (points[i], points[i + 1], steps[i])
+        let (p, q) = (bends[i], bends[i + 1])
+        let n = line_count(h, std.num.max(distance((0.0, 0.0), p), distance((0.0, 0.0), q)))
+        for k in 1..n + 1 {
+            let v = k.to_f64() / n.to_f64()
+            let u = 1.0 - v
+            let (c, d) = ((u * u * u - u) * h * h / 6.0, (v * v * v - v) * h * h / 6.0)
+            out.push((u * a.0 + v * b.0 + c * p.0 + d * q.0, u * a.1 + v * b.1 + c * p.1 + d * q.1))
+        }
+    }
+    out
+}
+
+/// The second derivative of the curve at each point. Each one depends only on its two neighbors, so the equations are solved
+/// from the start to the end, and then back.
+priv fn bends_at(points: Vec<(f64, f64)>, steps: Vec<f64>, start: Option<(f64, f64)>, end: Option<(f64, f64)>) -> Vec<(f64, f64)> {
+    let last = points.len() - 1
+    // the slope of each line, and the directions of the two ends before and after them
+    let slopes: Vec<(f64, f64)> = [((points[i + 1].0 - points[i].0) / steps[i], (points[i + 1].1 - points[i].1) / steps[i]) for i in 0..last]
+    let ratio: Vec<f64> = []
+    let value: Vec<(f64, f64)> = []
+    for i in 0..last + 1 {
+        let before: f64 = if i == 0 { 0.0 } else { steps[i - 1] }
+        let after: f64 = if i == last { 0.0 } else { steps[i] }
+        let direction: Option<(f64, f64)> = if i == 0 { start } else if i == last { end } else { .None }
+        if (i == 0 || i == last) && direction.is_none() {
+            ratio.push(0.0)
+            value.push((0.0, 0.0))
+            continue
+        }
+        let low = if i == 0 { unit_of(direction ?? (1.0, 0.0)) } else { slopes[i - 1] }
+        let high = if i == last { unit_of(direction ?? (1.0, 0.0)) } else { slopes[i] }
+        let r: f64 = if i == 0 { 0.0 } else { ratio[i - 1] }
+        let v: (f64, f64) = if i == 0 { (0.0, 0.0) } else { value[i - 1] }
+        let scale = 2.0 * (before + after) - before * r
+        ratio.push(after / scale)
+        value.push(((6.0 * (high.0 - low.0) - before * v.0) / scale, (6.0 * (high.1 - low.1) - before * v.1) / scale))
+    }
+    for back in 1..last + 1 {
+        let i = last - back
+        value[i] = (value[i].0 - ratio[i] * value[i + 1].0, value[i].1 - ratio[i] * value[i + 1].1)
+    }
+    value
+}
+
+/// The direction with the length 1.
+priv fn unit_of(v: (f64, f64)) -> (f64, f64) {
+    let n = distance((0.0, 0.0), v)
+    if n == 0.0 { v } else { (v.0 / n, v.1 / n) }
+}
+
+/// The points of a wave. Python (ezdxf 1.4.3) gives the numbers of the tests for it.
+priv fn wave() -> Vec<(f64, f64)> { [(0.0, 0.0), (10.0, 10.0), (20.0, 0.0), (30.0, 10.0)] }
+
+/// The distance of `near` from the lines of the curve through the wave. For the tests.
+priv fn wave_gap(start: Option<(f64, f64)>, end: Option<(f64, f64)>, near: (f64, f64)) -> f64 {
+    let points = fit_points(wave(), start, end)
+    let least = std.f64.INFINITY
+    for i in 1..points.len() {
+        let (a, b) = (points[i - 1], points[i])
+        let (x, y) = (b.0 - a.0, b.1 - a.1)
+        let t = std.num.clamp(((near.0 - a.0) * x + (near.1 - a.1) * y) / (x * x + y * y), 0.0, 1.0)
+        least = std.num.min(least, distance(near, (a.0 + x * t, a.1 + y * t)))
+    }
+    least
+}
+
+test "a curve through fit points has each fit point" {
+    for p in wave() { assert wave_gap(.None, .None, p) < 1e-9 }
+}
+
+test "the first side of a curve through fit points has the middle of the Python version" { assert wave_gap(.None, .None, (5.0, 7.5)) <= CURVE_STEP }
+
+test "the second side of a curve through fit points has the middle of the Python version" { assert wave_gap(.None, .None, (15.0, 5.0)) <= CURVE_STEP }
+
+test "a start direction of a curve through fit points gives the curve of the Python version" {
+    assert wave_gap(.Some((1.0, 0.0)), .Some((0.0, 2.0)), (5.739171474, 4.88214887)) <= CURVE_STEP
+}
+
+test "an end direction of a curve through fit points gives the curve of the Python version" {
+    assert wave_gap(.Some((1.0, 0.0)), .Some((0.0, 2.0)), (26.61785113, 2.760828526)) <= CURVE_STEP
+}
+
+test "a curve through two fit points is a line" { assert fit_points([(0.0, 0.0), (3.0, 4.0)], .None, .None) == [(0.0, 0.0), (3.0, 4.0)] }
+
+test "a curve through fit points without directions has no bend at its ends" {
+    let steps = [distance(wave()[i - 1], wave()[i]) for i in 1..4u64]
+    let bends = bends_at(wave(), steps, .None, .None)
+    assert bends[0] == (0.0, 0.0) && bends[3] == (0.0, 0.0)
+}
+
+test "the direction of a zero vector stays zero" { assert unit_of((0.0, 0.0)) == (0.0, 0.0) }
+
+test "a direction has the length 1" { assert unit_of((3.0, 4.0)) == (0.6, 0.8) }

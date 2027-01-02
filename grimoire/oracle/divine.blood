@@ -1,0 +1,94 @@
+/// Find cameras for a view.
+namespace grimoire
+
+/// The number of cameras in the answer to `divine`.
+priv const FOUND_CAMERAS: u64 = 6
+
+/// The answer to `divine`: the best cameras of the search for this view.
+pub fn Oracle.divine(o: Oracle, f: Fields, search: Search) -> str fails { Error } {
+    let key = o.key_of(f)?
+    let change = read_change(f, key)?
+    let spec = sight_of(o.rubric, key, o.own_camera(key)).view
+    if has_value(f, "camera") { spec.camera = .Some(camera_of(f)?) }
+    let found = fit(o.album.figures, o.scene(key, change), spec, o.rubric.scrying.style.margin, key.starts_with("rite:"), search)?
+    json_object([("candidates", json_list([score_text(s) for s in found[..std.num.min(found.len(), FOUND_CAMERAS)]]))])
+}
+
+priv fn score_text(s: Score) -> str {
+    json_object([
+        ("camera", json_numbers([s.camera.0, s.camera.1])), ("score", std.json.encode(rounded(s.value, 3))), ("min_visible", std.json.encode(rounded(s.least, 3))),
+        ("mean_visible", std.json.encode(rounded(s.mean, 3))), ("fill", std.json.encode(rounded(s.fill, 3))),
+    ])
+}
+
+/// The answer to `divine` with a search that has few cameras. For the tests.
+priv fn divine_few(request: str) -> str needs { badbloodcad.Kernel, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error, std.sys.IoError } { box_oracle("")?.divine(test_fields(request)?, few())? }
+
+/// The number of cameras in the answer to `divine` for the rite `lid`, and the first camera. For the tests.
+priv fn divine_first() -> (u64, std.json.Value) needs { badbloodcad.Kernel, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error, std.sys.IoError, std.json.Bad } {
+    let answer = std.json.Value.parse(divine_few("{\"key\": \"rite:lid\", \"explode\": 8}")?)?
+    let list = answer.get_view("candidates") ?? answer
+    (list.len(), std.json.Value.parse((list.at_view(0) ?? list).encode())?)
+}
+
+test "the search for a rite gives the 6 best cameras" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let (count, _) = divine_first()?
+        assert count == 6
+    }
+}
+
+test "each camera of the search has its two angles" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let (_, first) = divine_first()?
+        assert first.get_view("camera") is .Some(c) && c.len() == 2
+    }
+}
+
+test "each camera of the search has the mean of the visible parts" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let (_, first) = divine_first()?
+        assert first.get_view("mean_visible") is .Some(_)
+    }
+}
+
+test "the search starts with the camera of the request" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let part = divine_few("{\"key\": \"sigil\", \"camera\": [0, 10]}")?
+        assert part.contains("\"camera\":[0.0,30.0]") && part.contains("\"camera\":[90.0,30.0]")
+    }
+}
+
+test "the search starts with the camera of the rubric if the request has none" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let part = divine_few("{\"key\": \"sigil\"}")?
+        assert part.contains("\"camera\":[-50.0,30.0]") && part.contains("\"camera\":[40.0,30.0]")
+    }
+}
+
+test "the search for the sigil has no cameras from below" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let part = divine_few("{\"key\": \"sigil\", \"camera\": [0, 10]}")?
+        assert !part.contains("-40.0")
+    }
+}
+
+test "the distance of the request changes the scores of the cameras of a rite" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let far = divine_few("{\"key\": \"rite:lid\", \"explode\": 30}")?
+        assert divine_few("{\"key\": \"rite:lid\", \"explode\": 0}")? != far
+    }
+}
+
+test "the row of a camera has its angles and its scores with 3 digits" {
+    let s = Score { camera: (1.0, 2.0), value: 1.23456, least: 0.5, mean: 0.66666, fill: 0.25 }
+    assert score_text(s) == "{\"camera\":[1.0,2.0],\"score\":1.235,\"min_visible\":0.5,\"mean_visible\":0.667,\"fill\":0.25}"
+}
+
+test "a search with one turn and one elevation gives one camera" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let one = Search { turns: [10.0], elevations: [15.0] }
+        let found = box_oracle("")?.divine(test_fields("{\"key\": \"sigil\", \"camera\": [0, 10]}")?, one)?
+        assert found.starts_with("{\"candidates\":[{\"camera\":[10.0,15.0],") && !found.contains("},{")
+    }
+}

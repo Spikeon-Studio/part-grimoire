@@ -1,0 +1,163 @@
+/// The values of the parameters in a request for an MCP tool.
+namespace grimoire_cli
+
+/// A value in a request.
+pub enum Given { None, Text { value: str }, Texts { list: Vec<str> }, Pairs { list: Vec<(str, str)> }, Flag { value: bool }, Number { value: u64 } }
+
+/// The values of all the parameters of a tool.
+pub struct Arguments {
+    pub values: Vec<(str, Given)>
+}
+
+/// Read the values of a request. A value with a wrong type is an error, and an unknown name is not.
+priv fn read_arguments(list: Vec<Parameter>, given: std.json.Value) -> Arguments fails { grimoire.Error } {
+    let values: Vec<(str, Given)> = []
+    for p in list {
+        let .Ok(usual) = try std.json.Value.parse(if p.usual.is_empty() { "null" } else { p.usual }) else { continue }
+        let found = value_in(given, p.name) ?? usual
+        if found.is_null() && p.usual.is_empty() { fail grimoire.Error { message: "${p.name}: this parameter must have a value" } }
+        values.push((p.name.clone(), read_value(p, found)?))
+    }
+    Arguments { values }
+}
+
+/// The value of a member of an object, if the object has it.
+priv fn value_in(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    let found: Option<std.json.Value> = try v.get(key)
+    found
+}
+
+/// A client can send a number or `true` as a text.
+priv fn read_value(p: Parameter, v: std.json.Value) -> Given fails { grimoire.Error } {
+    match p.want {
+        .Text => .Text { value: v.as_str() ?? fail wrong_type(p, "a text") },
+        .TextOrNone => if v.is_null() { .None } else { .Text { value: v.as_str() ?? fail wrong_type(p, "a text") } },
+        .Texts => {
+            if v.is_null() { return .None }
+            let .List { items } = v else { fail wrong_type(p, "a list of texts") }
+            .Texts { list: [items[i].as_str() ?? fail wrong_type(p, "a list of texts") for i in 0..items.len()] }
+        }
+        .Pairs => {
+            if v.is_null() { return .None }
+            let .Object { keys, values } = v else { fail wrong_type(p, "an object with texts") }
+            .Pairs { list: [(keys[i].clone(), values[i].as_str() ?? fail wrong_type(p, "an object with texts")) for i in 0..keys.len()] }
+        }
+        .Flag => .Flag { value: v.as_bool() ?? true_or_false(v.as_str() ?? "") ?? fail wrong_type(p, "true or false") },
+        .Number => .Number { value: v.as_u64() ?? whole_number(v.as_str() ?? "") ?? fail wrong_type(p, "a whole number") },
+    }
+}
+
+priv fn wrong_type(p: Parameter, want: str) -> grimoire.Error { grimoire.Error { message: "${p.name}: use $want" } }
+
+priv fn true_or_false(text: str) -> Option<bool> { if text == "true" { .Some(true) } else if text == "false" { .Some(false) } else { .None } }
+
+priv fn whole_number(text: str) -> Option<u64> {
+    let n: Option<u64> = try std.num.parse_u64(text)
+    n
+}
+
+priv fn Arguments.value(a: Arguments, name: str) -> Given {
+    for (key, value) in a.values { if key == name { return value.clone() } }
+    .None
+}
+
+/// The text of a parameter. An empty text is no value.
+pub fn Arguments.text(a: Arguments, name: str) -> str { if a.value(name) is .Text { value } { value } else { "" } }
+
+pub fn Arguments.texts(a: Arguments, name: str) -> Vec<str> { if a.value(name) is .Texts { list } { list } else { [] } }
+
+/// The filters for the aspects, for example `size=10`.
+pub fn Arguments.filters(a: Arguments, name: str) -> Vec<str> { if a.value(name) is .Pairs { list } { ["${p.0}=${p.1}" for p in list] } else { [] } }
+
+pub fn Arguments.flag(a: Arguments, name: str) -> bool { a.value(name) is .Flag { value } && value }
+
+pub fn Arguments.number(a: Arguments, name: str) -> u64 { if a.value(name) is .Number { value } { value } else { 0 } }
+
+test "the text `true` is true" { assert true_or_false("true") == .Some(true) }
+
+test "the text `false` is false" { assert true_or_false("false") == .Some(false) }
+
+test "a different text is not true and not false" {
+    assert true_or_false("") is .None
+    assert true_or_false("True") is .None
+}
+
+/// The values of a request for a tool with the `test_parameters`.
+priv fn arguments_of(text: str) -> Arguments fails { grimoire.Error, std.json.Bad } { read_arguments(test_parameters(), std.json.Value.parse(text)?)? }
+
+test "a request gives the value of a text" { assert arguments_of("{\"page\":\"p\"}")?.text("page") == "p" }
+
+test "a request gives the value of an optional text" { assert arguments_of("{\"page\":\"p\",\"name\":\"n\"}")?.text("name") == "n" }
+
+test "a request gives a list of texts" { assert arguments_of("{\"page\":\"p\",\"parts\":[\"a\",\"b\"]}")?.texts("parts") == ["a", "b"] }
+
+test "a request gives an object with texts as filters" { assert arguments_of("{\"page\":\"p\",\"aspects\":{\"size\":\"10\"}}")?.filters("aspects") == ["size=10"] }
+
+test "a request can give a flag as a truth value" { assert arguments_of("{\"page\":\"p\",\"force\":true}")?.flag("force") }
+
+test "a request can give a flag as a text" { assert arguments_of("{\"page\":\"p\",\"force\":\"true\"}")?.flag("force") }
+
+test "a request can give a number" { assert arguments_of("{\"page\":\"p\",\"max_px\":3}")?.number("max_px") == 3 }
+
+test "a request can give a number as a text" { assert arguments_of("{\"page\":\"p\",\"max_px\":\"64\"}")?.number("max_px") == 64 }
+
+test "a request can have a name that the tool does not know" { assert arguments_of("{\"page\":\"p\",\"other\":1}")?.text("page") == "p" }
+
+test "a parameter without a value in the request has its default" {
+    let a = arguments_of("{\"page\":\"p\"}")?
+    assert a.text("kind") == "a"
+    assert a.number("max_px") == 512
+    assert !a.flag("force")
+}
+
+test "an optional parameter with the value null is empty" { assert arguments_of("{\"page\":\"p\",\"name\":null}")?.text("name").is_empty() }
+
+test "an optional list without a value is empty" {
+    let a = arguments_of("{\"page\":\"p\"}")?
+    assert a.texts("parts").is_empty()
+    assert a.filters("aspects").is_empty()
+}
+
+test "a parameter that the tool does not have gives an empty text" { assert arguments_of("{\"page\":\"p\"}")?.text("other").is_empty() }
+
+test "a text gives no list and no filters" {
+    let a = arguments_of("{\"page\":\"p\"}")?
+    assert a.texts("page").is_empty()
+    assert a.filters("page").is_empty()
+}
+
+test "a text gives the flag false and the number 0" {
+    let a = arguments_of("{\"page\":\"p\"}")?
+    assert !a.flag("page")
+    assert a.number("page") == 0
+}
+
+/// The message of the error for a request for a tool with the `test_parameters`.
+priv fn arguments_error(text: str) -> str fails { std.json.Bad } {
+    match try read_arguments(test_parameters(), std.json.Value.parse(text)?) {
+        .Ok(_) => "",
+        .Err(e) => e.message,
+    }
+}
+
+test "a request without a necessary parameter is an error" { assert arguments_error("{}")? == "page: this parameter must have a value" }
+
+test "a number for a text is an error" { assert arguments_error("{\"page\":1}")? == "page: use a text" }
+
+test "null for a text with a default is an error" { assert arguments_error("{\"page\":\"p\",\"kind\":null}")? == "kind: use a text" }
+
+test "a number for an optional text is an error" { assert arguments_error("{\"page\":\"p\",\"name\":1}")? == "name: use a text" }
+
+test "a text for a list of texts is an error" { assert arguments_error("{\"page\":\"p\",\"parts\":\"a\"}")? == "parts: use a list of texts" }
+
+test "a list with a number for a list of texts is an error" { assert arguments_error("{\"page\":\"p\",\"parts\":[1]}")? == "parts: use a list of texts" }
+
+test "a list for an object with texts is an error" { assert arguments_error("{\"page\":\"p\",\"aspects\":[]}")? == "aspects: use an object with texts" }
+
+test "an object with a number for an object with texts is an error" { assert arguments_error("{\"page\":\"p\",\"aspects\":{\"a\":1}}")? == "aspects: use an object with texts" }
+
+test "a different text for a flag is an error" { assert arguments_error("{\"page\":\"p\",\"force\":\"x\"}")? == "force: use true or false" }
+
+test "a negative number for a number is an error" { assert arguments_error("{\"page\":\"p\",\"max_px\":-1}")? == "max_px: use a whole number" }
+
+test "a text without digits for a number is an error" { assert arguments_error("{\"page\":\"p\",\"max_px\":\"x\"}")? == "max_px: use a whole number" }

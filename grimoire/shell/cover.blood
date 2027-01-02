@@ -1,0 +1,108 @@
+/// The back cover of a shell.
+namespace grimoire
+
+/// A back cover in a recess in the back face.
+pub struct Cover {
+    pub thickness: f64 = 3.0
+    /// The depth of the recess. If it is equal to the thickness, the cover is flat with the back face.
+    pub recess: f64 = 3.0
+    /// How far the cover goes past the edge of the pocket, onto the walls.
+    pub reach: f64 = 2.0
+    /// The clearance around the cover in the recess.
+    pub gap: f64 = 0.2
+    /// Hinge lugs and a latch hold the cover, with no screws.
+    pub clip: Option<Clip> = .None
+}
+
+/// The flat shape of the back cover.
+pub fn Shell.cover_outline(s: Shell) -> badbloodcad.Shape needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let .Some(c) = s.cover else { fail Error { message: "the shell has no cover" } }
+    s.pocket.offset(c.reach, join: .Round)?
+}
+
+/// The back cover in its recess.
+pub fn Shell.cover_plate(s: Shell) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let .Some(c) = s.cover else { fail Error { message: "the shell has no cover" } }
+    let outline = s.cover_outline()?
+    if c.clip is .Some(clip) { clip_cover(outline, clip, c.recess - c.thickness, c.recess)? } else { slab(outline, c.recess - c.thickness, c.recess)? }
+}
+
+test "the cover of a shell agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(shell_covered()?.cover_plate()?, 21990.796447372, [-54.0, -34.0, 0.0, 54.0, 34.0, 3.0])?
+    }
+}
+
+test "the area of the cover of a shell agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(shell_covered()?.cover_outline()?.area()?, 7330.265482457)
+    }
+}
+
+test "the cover of a shell does not touch the shell" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = shell_covered()?
+        assert s.solid()?.common(s.cover_plate()?)?.volume()? < 1e-3
+    }
+}
+
+test "the clip cover of a shell agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(shell_clipped()?.cover_plate()?, 21857.462033685, [-54.0, -34.8, 0.0, 54.0, 35.5, 3.0])?
+    }
+}
+
+test "the clip cover of a shell does not touch the shell" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = shell_clipped()?
+        assert s.solid()?.common(s.cover_plate()?)?.volume()? < 1e-3
+    }
+}
+
+test "the cover of a shell goes past the pocket by its reach" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = shell(test_plan()?, height: 20.0, cover: .Some(Cover { reach: 1.0 }))?
+        assert is_near(s.cover_plate()?.bounds()?.x1, 53.0)
+    }
+}
+
+test "the cover of a shell goes from the recess to its thickness below the recess" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = shell(test_plan()?, height: 20.0, cover: .Some(Cover { thickness: 2.0, recess: 5.0 }))?.cover_plate()?.bounds()?
+        assert is_near(b.z0, 3.0) && is_near(b.z1, 5.0)
+    }
+}
+
+/// The message of the error of a cover function of a shell with no cover. For the tests.
+priv fn cover_error(is_plate: bool) -> str needs { badbloodcad.Kernel } {
+    try {
+        let s = shell(test_plan()?, height: 20.0)?
+        if is_plate { let _ = s.cover_plate()? } else { let _ = s.cover_outline()? }
+        "no error"
+    } catch {
+        Error { message } => message
+        badbloodcad.Error { .. } => "an error of badbloodcad"
+    }
+}
+
+test "the plate of a shell with no cover is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert cover_error(true) == "the shell has no cover"
+    }
+}
+
+test "the cover outline of a shell with no cover is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert cover_error(false) == "the shell has no cover"
+    }
+}
+
+test "the usual cover is 3 mm thick" { assert Cover {}.thickness == 3.0 }
+
+test "the usual recess for a cover is 3 mm deep" { assert Cover {}.recess == 3.0 }
+
+test "the usual cover goes 2 mm past the edge of the pocket" { assert Cover {}.reach == 2.0 }
+
+test "the usual gap around a cover is 0.2 mm" { assert Cover {}.gap == 0.2 }
+
+test "a cover usually has no clip" { assert Cover {}.clip is .None }

@@ -1,0 +1,64 @@
+/// The section of the page text for the pauses of the print.
+namespace grimoire
+
+priv fn pauses_text(pauses: Vec<Pause>, files: Vec<PageFile>) -> str {
+    if pauses.is_empty() { return "" }
+    let out = "## During the print\n\nEach entrapped item goes into a closed pocket. The print stops before the layer that covers the pocket. Put in the items, then continue the print.\n"
+    for i in 0..pauses.len() {
+        let p = pauses[i].clone()
+        out.push("\n### Pause ${i + 1}: ${p.talisman} at ${general(p.z)} mm\n")
+        let picture = pause_picture(i, p.talisman)
+        if has_file(files, picture) { out.push("\n![Pause ${i + 1}]($picture)\n") }
+        out.push("\nPut in:\n\n${item_list(p.items)}")
+    }
+    out
+}
+
+/// One line for each name, in the order of the names: `- 2 × M3 hex nut`.
+priv fn item_list(names: Vec<str>) -> str {
+    let list = names.clone()
+    list.sort()
+    let out = ""
+    let i: u64 = 0
+    while i < list.len() {
+        let count: u64 = 1
+        while i + count < list.len() && list[i + count] == list[i] { count += 1 }
+        out.push("- $count × ${list[i]}\n")
+        i += count
+    }
+    out
+}
+
+test "the page text has a section with the items and the picture of each pause" {
+    let p = Pause { talisman: "Big Lid", z: 6.6, top: 6.6, items: ["b", "a", "b"], parts: [] }
+    let text = pauses_text([p.clone(), Pause { z: 7.0, items: ["c"], ..p }], [test_file("images/pauses/02-big-lid.png")])
+    assert text == """
+        ## During the print
+
+        Each entrapped item goes into a closed pocket. The print stops before the layer that covers the pocket. Put in the items, then continue the print.
+
+        ### Pause 1: Big Lid at 6.6 mm
+
+        Put in:
+
+        - 1 × a
+        - 2 × b
+
+        ### Pause 2: Big Lid at 7 mm
+
+        ![Pause 2](images/pauses/02-big-lid.png)
+
+        Put in:
+
+        - 1 × c
+
+        """
+}
+
+test "a print with no pauses has no section in the page text" { assert pauses_text([], []) == "" }
+
+test "a list of no items is an empty text" { assert item_list([]) == "" }
+
+test "a list of items is in the order of the names" { assert item_list(["b", "a"]) == "- 1 × a\n- 1 × b\n" }
+
+test "a list of items has one line for the items with the same name" { assert item_list(["b", "a", "b"]) == "- 1 × a\n- 2 × b\n" }

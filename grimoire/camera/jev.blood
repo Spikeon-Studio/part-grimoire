@@ -1,0 +1,197 @@
+/// Jev, a decision model, selects one of the best cameras of the search.
+namespace grimoire
+
+/// A rule that a picture of a rite must follow. Jev gives the probability that it is true.
+pub struct JevRule {
+    pub key: str
+    pub text: str
+}
+
+pub fn jev_rules() -> Vec<JevRule> {
+    [
+        JevRule { key: "objects", text: "Every part and every hardware item that the step moves is clearly visible, and no part is fully covered by another part." },
+        JevRule { key: "destination", text: "The hole, slot or face where each moved item goes is visible from the side where the item goes in." },
+        JevRule { key: "lines", text: "Each dash-dot line runs from its item to the place where the item goes, and no two lines lie on one another." },
+    ]
+}
+
+/// The pictures of the best cameras. The page program can not start a program, so it sends them to its parent.
+@derive(std.Json)
+pub struct JevOrder {
+    /// What the pictures show.
+    pub text: str
+    /// PNG files in base64. The first one has the best camera of the search.
+    pub pictures: Vec<str>
+}
+
+@derive(std.Json)
+pub struct JevAnswer {
+    /// The number of the picture that Jev selected. `null`: Jev selected none.
+    pub picture: Option<u64>
+    /// The line for the log.
+    pub note: str
+}
+
+/// The longer side of the pictures for Jev in pixels.
+priv const JEV_SIZE: f64 = 480.0
+
+/// Only the pictures of the assembly have rules.
+priv fn has_rules(key: str) -> bool { key.starts_with("rite:") || key == "unveiling" }
+
+/// Ask Jev for one of the best cameras. If Jev does not answer, the best camera of the search stays.
+priv fn ask_jev(figures: Vec<Body>, scene: Scene, ranked: Vec<Score>, scrying: Scrying, text: str) -> (f64, f64) needs { std.sys.Stdio } fails { Error, badbloodcad.Error } {
+    let count = std.num.min(ranked.len(), std.num.max(scrying.candidates, 2))
+    let points = scene_points(figures, [scene.clone()])
+    let pictures: Vec<str> = []
+    for s in ranked[..count] {
+        let view = view_of(points, s.camera, size: JEV_SIZE, margin: scrying.style.margin)
+        pictures.push(std.enc.base64_str(render(figures, scene, view, scrying.style)?[..], .Standard))
+    }
+    let .Ok(answer) = try std.json.decode<JevAnswer>(ask("jev", std.json.encode(JevOrder { text: text.clone(), pictures }))?) else { fail Error { message: "wrong answer of jev" } }
+    say("  jev: ${answer.note}\n")
+    let place = answer.picture ?? 0
+    ranked[if place < count { place } else { 0 }].camera
+}
+
+/// The cameras of a short search around a block, with the best camera first. For the tests.
+priv fn jev_test_cameras() -> Vec<Score> fails { Error } { fit(test_figures(), Scene { items: [Placed { figure: 0 }] }, ViewSpec {}, 0.06, true, few())? }
+
+/// Ask Jev for one of these cameras. `data` is the answer of Jev. For the tests.
+priv fn jev_test_ask(data: str, tables: str, text: str) -> (f64, f64) needs { std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { Error, badbloodcad.Error } {
+    std.sys.Stdio.CaptureControl.feed_text("${good_answer(data)}\n")
+    let scrying = test_rubric("[scrying]\nsupersample = 1\n$tables")?.scrying
+    ask_jev(test_figures(), Scene { items: [Placed { figure: 0 }] }, jev_test_cameras()?, scrying, text)?
+}
+
+test "Jev selects a camera by the number of its picture" {
+    provide { std.sys.Stdio.Capture } {
+        assert jev_test_ask("{\"picture\":2,\"note\":\"view 3 of 3 (score 0.73)\"}", "candidates = 3", "")? == jev_test_cameras()?[2].camera
+    }
+}
+
+test "the best camera of the search stays if Jev selects no picture" {
+    provide { std.sys.Stdio.Capture } {
+        assert jev_test_ask("{\"picture\":null,\"note\":\"no\"}", "candidates = 3", "")? == jev_test_cameras()?[0].camera
+    }
+}
+
+test "the best camera of the search stays if Jev selects a picture that it did not get" {
+    provide { std.sys.Stdio.Capture } {
+        assert jev_test_ask("{\"picture\":3,\"note\":\"\"}", "candidates = 3", "")? == jev_test_cameras()?[0].camera
+    }
+}
+
+/// The question for Jev, and the lines of the log of this question only. For the tests.
+priv fn jev_test_lines(note: str, tables: str, text: str) -> Vec<str> needs { std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { Error, badbloodcad.Error, std.Malformed } {
+    std.sys.Stdio.CaptureControl.clear_stdout()
+    let _ = jev_test_ask("{\"picture\":0,\"note\":\"$note\"}", tables, text)?
+    [l.clone() for l in std.sys.Stdio.CaptureControl.stdout_text()?.split("\n")]
+}
+
+test "a question for Jev has the type jev" {
+    provide { std.sys.Stdio.Capture } {
+        let q = std.json.Value.parse(jev_test_lines("", "candidates = 3", "")?[0][1..])?
+        assert q.get("ask")?.as_str() == .Some("jev")
+    }
+}
+
+test "the note of Jev is in the log" {
+    provide { std.sys.Stdio.Capture } { assert jev_test_lines("view 3 of 3 (score 0.73)", "candidates = 3", "")?[1] == "  jev: view 3 of 3 (score 0.73)" }
+}
+
+test "an empty note of Jev gives a line in the log" {
+    provide { std.sys.Stdio.Capture } {
+        let lines = jev_test_lines("", "candidates = 3", "")?
+        assert lines[1] == "  jev: "
+    }
+}
+
+/// The data of the question for Jev. For the tests.
+priv fn jev_test_order(tables: str, text: str) -> JevOrder needs { std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { Error, badbloodcad.Error, std.json.Bad, std.Malformed, std.NotFound } {
+    let q = std.json.Value.parse(jev_test_lines("", tables, text)?[0][1..])?
+    std.json.decode<JevOrder>(q.get("data")?.encode())?
+}
+
+test "Jev gets the text of the step" {
+    provide { std.sys.Stdio.Capture } {
+        let order = jev_test_order("candidates = 3", "Lid. Put on the lid.")?
+        assert order.text == "Lid. Put on the lid."
+    }
+}
+
+test "Jev gets the number of pictures that the rubric gives" {
+    provide { std.sys.Stdio.Capture } {
+        let order = jev_test_order("candidates = 3", "")?
+        assert order.pictures.len() == 3
+    }
+}
+
+test "Jev gets two pictures if the rubric gives one" {
+    provide { std.sys.Stdio.Capture } { assert jev_test_order("candidates = 1", "")?.pictures.len() == 2 }
+}
+
+test "Jev gets no more pictures than the search has cameras" {
+    provide { std.sys.Stdio.Capture } { assert jev_test_order("candidates = 99", "")?.pictures.len() == jev_test_cameras()?.len() }
+}
+
+test "Jev gets its pictures as PNG files in base64" {
+    provide { std.sys.Stdio.Capture } {
+        let order = jev_test_order("candidates = 3", "")?
+        assert order.pictures[0].starts_with("iVBORw0KGgo")
+    }
+}
+
+test "a picture for Jev from below the block is different from a picture from above it" {
+    provide { std.sys.Stdio.Capture } {
+        let order = jev_test_order("candidates = 99", "")?
+        let ranked = jev_test_cameras()?
+        let (above, below) = (ranked.find_index({ s => s.camera.1 > 0.0 }).get()?, ranked.find_index({ s => s.camera.1 < 0.0 }).get()?)
+        assert order.pictures[above] != order.pictures[below]
+    }
+}
+
+test "the longer side of a picture for Jev has 480 pixels" {
+    provide { std.sys.Stdio.Capture } {
+        let png = std.enc.base64_decode_vec(jev_test_order("candidates = 3", "")?.pictures[0], .Standard)?
+        // the width and the height of a PNG file are two numbers with the largest byte first
+        let (width, height) = (png[18].to_u64() * 256 + png[19].to_u64(), png[22].to_u64() * 256 + png[23].to_u64())
+        assert std.num.max(width, height) == 480
+    }
+}
+
+test "a picture for Jev has the margin of the rubric" {
+    provide { std.sys.Stdio.Capture } { assert jev_test_order("margin = 0", "")?.pictures[0] != jev_test_order("margin = 0.5", "")?.pictures[0] }
+}
+
+test "a picture for Jev has the background of the rubric" {
+    provide { std.sys.Stdio.Capture } { assert jev_test_order("", "")?.pictures[0] != jev_test_order("background = '#ff0000'", "")?.pictures[0] }
+}
+
+test "Jev gets pictures of the scene of the caller" {
+    provide { std.sys.Stdio.Capture } {
+        let scrying = test_rubric("[scrying]\nsupersample = 1")?.scrying
+        for figure in 0..2 {
+            std.sys.Stdio.CaptureControl.feed_text("${good_answer("{\"picture\":0,\"note\":\"\"}")}\n")
+            let _ = ask_jev(test_figures(), Scene { items: [Placed { figure }] }, jev_test_cameras()?, scrying, "")?
+        }
+        let questions = [l.clone() for l in std.sys.Stdio.CaptureControl.stdout_text()?.split("\n") if l.contains("\"pictures\"")]
+        assert questions.len() == 2 && questions[0] != questions[1]
+    }
+}
+
+test "an answer of Jev that is not an object is an error" {
+    provide { std.sys.Stdio.Capture } {
+        let camera: Option<(f64, f64)> = try jev_test_ask("1", "candidates = 3", "")
+        assert camera is .None
+    }
+}
+
+test "the picture of a rite has rules" { assert has_rules("rite:lid") }
+
+test "the picture of the unveiling has rules" { assert has_rules("unveiling") }
+
+test "the picture of the part has no rules" { assert !has_rules("sigil") }
+
+test "the picture of a talisman has no rules" { assert !has_rules("talisman:lid") }
+
+test "the rules for Jev are about the items, their places, and the lines" { assert [r.key.clone() for r in jev_rules()] == ["objects", "destination", "lines"] }

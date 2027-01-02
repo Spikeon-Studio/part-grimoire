@@ -1,0 +1,30 @@
+/// The flat roof of a closed pocket that is on its side.
+namespace grimoire
+
+/// The point that is `up` along the direction `u`, and `side` along the direction square to it.
+priv fn beside(u: (f64, f64), side: f64, up: f64) -> (f64, f64) { (up * u.0 - side * u.1, up * u.1 + side * u.0) }
+
+/// The points, and the same points at the height of the highest point. The direction `up` has the length 1.
+priv fn with_roof(points: Vec<(f64, f64)>, up: (f64, f64)) -> Vec<(f64, f64)> {
+    let top = -std.f64.INFINITY
+    for p in points { top = std.f64.max(top, p.0 * up.0 + p.1 * up.1) }
+    let out = points.clone()
+    for p in points {
+        let lift = top - (p.0 * up.0 + p.1 * up.1)
+        out.push((p.0 + lift * up.0, p.1 + lift * up.1))
+    }
+    out
+}
+
+test "with_roof adds each point again at the height of the highest point" {
+    let p = with_roof([(0.0, 0.0), (1.0, 2.0)], (0.0, 1.0))
+    assert p == [(0.0, 0.0), (1.0, 2.0), (0.0, 2.0), (1.0, 2.0)]
+}
+
+test "with_roof measures the height along x if up is x" {
+    assert with_roof([(0.0, 0.0), (1.0, 2.0)], (1.0, 0.0)) == [(0.0, 0.0), (1.0, 2.0), (1.0, 0.0), (1.0, 2.0)]
+}
+
+test "beside gives the side at -x if up is y" { assert beside((0.0, 1.0), 2.0, 3.0) == (-2.0, 3.0) }
+
+test "beside gives the side at y if up is x" { assert beside((1.0, 0.0), 2.0, 3.0) == (3.0, 2.0) }

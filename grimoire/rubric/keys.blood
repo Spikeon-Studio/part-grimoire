@@ -1,0 +1,170 @@
+/// The keys of each table of the rubric. The page `docs/rubric.md` has the same tables and keys.
+namespace grimoire
+
+priv const OUTPUTS: [str; 13] = [
+    "stl", "step", "glyphs", "bound", "sigil", "illuminations", "rites", "unveiling", "manifestation", "reagents", "text", "guide", "spell",
+]
+
+priv fn keys(list: Vec<(str, Kind)>) -> Vec<Key> { [Key { name: k.0.clone(), kind: k.1 } for k in list] }
+
+/// The lists together, in the same order.
+priv fn joined(a: Vec<Key>, b: Vec<Key>) -> Vec<Key> {
+    let out = a.clone()
+    for k in b { out.push(k.clone()) }
+    out
+}
+
+/// The tables of the rubric.
+priv fn table_names() -> Vec<str> {
+    ["chapter", "materia", "scrying", "page", "guide", "glyphs", "manifestation", "aspects", "tinctures", "reagents", "rites"]
+}
+
+priv fn chapter_keys() -> Vec<Key> {
+    joined(
+        [
+            Key { name: "name", kind: .Text, needed: true },
+            Key { name: "version", kind: .Text, needed: true },
+            Key { name: "incantation", kind: .Text, needed: true },
+            Key { name: "engine", kind: .Choice, choices: ["occt", "manifold"] },
+        ],
+        keys([("title", .Text), ("description", .Text), ("author", .Text), ("license", .Text), ("url", .Text)]),
+    )
+}
+
+priv fn materia_keys() -> Vec<Key> { keys([("name", .Text), ("density", .Number), ("price_per_kg", .Number)]) }
+
+priv fn view_keys() -> Vec<Key> { keys([("camera", .Camera), ("zoom", .Number), ("center", .Point)]) }
+
+priv fn unveiling_keys() -> Vec<Key> { joined(view_keys(), keys([("explode", .Number)])) }
+
+priv fn rite_keys() -> Vec<Key> {
+    joined(unveiling_keys(), keys([("title", .Text), ("text", .Text), ("after", .Text), ("hide", .Texts), ("items", .Factors), ("warnings", .Texts), ("cautions", .Texts)]))
+}
+
+priv fn scrying_keys() -> Vec<Key> {
+    let numbers = keys([
+        ("candidates", .Whole), ("size", .Whole), ("sigil_size", .Whole), ("supersample", .Whole), ("margin", .Number),
+        ("crease_angle", .Number), ("line_width", .Number), ("dash", .Numbers),
+    ])
+    let others = joined(
+        [
+            Key { name: "auto", kind: .Choice, choices: ["off", "fit", "jev"] },
+            Key { name: "renderer", kind: .Choice, choices: ["auto", "gl", "soft"] },
+        ],
+        keys([("jev", .Text), ("background", .Text), ("edge_color", .Color), ("line_color", .Color), ("lines", .Flag)]),
+    )
+    joined(unveiling_keys(), joined(numbers, others))
+}
+
+priv fn page_keys() -> Vec<Key> {
+    [Key { name: "outputs", kind: .Choices, choices: [o.clone() for o in OUTPUTS] }, Key { name: "folder", kind: .Text }, Key { name: "numbers", kind: .Flag }]
+}
+
+priv fn guide_keys() -> Vec<Key> {
+    joined(
+        [Key { name: "paper", kind: .Choice, choices: ["letter", "a4"] }],
+        keys([
+            ("enabled", .Flag), ("subtitle", .Text), ("cover", .Text), ("facts", .Pairs), ("tools", .Texts), ("material", .Pairs),
+            ("checks", .Triples), ("checks_text", .Text), ("notes", .Text), ("pages", .GuidePages),
+        ]),
+    )
+}
+
+/// The keys of a table `[[guide.pages]]`.
+priv fn guide_page_keys() -> Vec<Key> {
+    joined(
+        [Key { name: "title", kind: .Text, needed: true }, Key { name: "place", kind: .Choice, choices: ["start", "end"] }],
+        keys([("blocks", .GuideBlocks)]),
+    )
+}
+
+/// The keys of a table `[[guide.pages.blocks]]`.
+priv fn guide_block_keys() -> Vec<Key> { keys([("figure", .Text), ("text", .Text), ("beside", .Flag)]) }
+
+/// The keys of a reagent that are not its price, its color, or its dimensions.
+priv fn part_keys() -> Vec<Key> {
+    joined(keys([("label", .Text), ("same_as", .Text), ("fastener", .Flag)]), [Key { name: "row", kind: .Choice, choices: ["top", "bottom"] }])
+}
+
+priv fn glyph_keys() -> Vec<Key> { keys([("bed_lift", .Number)]) }
+
+priv fn manifestation_keys() -> Vec<Key> {
+    joined(
+        [Key { name: "familiar", kind: .Choice, choices: ["bambu", "anycubic"] }],
+        keys([
+            ("enabled", .Flag), ("printer", .Text), ("process", .Text), ("filament", .Text), ("tincture", .Color),
+            ("bed_type", .Text), ("arrange", .Flag), ("orient", .Flag), ("slice", .Flag), ("timeout", .Whole), ("settings", .Group),
+            ("plates", .Plates), ("gap", .Number),
+        ]),
+    )
+}
+
+test "two lists of keys together keep their order" {
+    let all = joined(keys([("a", .Text)]), keys([("b", .Flag), ("c", .Whole)]))
+    assert [k.name.clone() for k in all] == ["a", "b", "c"]
+}
+
+test "a key in a list of keys keeps its kind" {
+    let all = joined(keys([("a", .Text)]), keys([("b", .Flag), ("c", .Whole)]))
+    assert all[1].kind == .Flag
+}
+
+test "a key from a list of names and kinds is not needed, and it has no choices" {
+    let all = joined(keys([("a", .Text)]), keys([("b", .Flag), ("c", .Whole)]))
+    assert !all[1].needed && all[1].choices.is_empty()
+}
+
+/// The names of the keys in the order of the alphabet, as `sorted(SCHEMA[table])`, `VIEW_KEYS`, and `RITE_KEYS` of rubric.py.
+priv fn keys_text(list: Vec<Key>) -> str {
+    let names = [k.name.clone() for k in list]
+    names.sort()
+    std.text.join(names, " ")
+}
+
+test "the keys of [chapter] agree with the Python version" {
+    assert keys_text(chapter_keys()) == "author description engine incantation license name title url version"
+}
+
+test "the keys of [materia] agree with the Python version" { assert keys_text(materia_keys()) == "density name price_per_kg" }
+
+test "the keys of [scrying] agree with the Python version" {
+    let want = "auto background camera candidates center crease_angle dash edge_color explode jev line_color line_width lines margin renderer sigil_size size supersample zoom"
+    assert keys_text(scrying_keys()) == want
+}
+
+test "the keys of [page] agree with the Python version" { assert keys_text(page_keys()) == "folder numbers outputs" }
+
+test "the keys of [guide] agree with the Python version" {
+    assert keys_text(guide_keys()) == "checks checks_text cover enabled facts material notes pages paper subtitle tools"
+}
+
+test "the keys of a page of the guide agree with the Python version" { assert keys_text(guide_page_keys()) == "blocks place title" }
+
+test "the keys of a block of the guide agree with the Python version" { assert keys_text(guide_block_keys()) == "beside figure text" }
+
+test "the keys of a part of the guide agree with the Python version" { assert keys_text(part_keys()) == "fastener label row same_as" }
+
+test "a page of the guide needs a title" { assert [k.name.clone() for k in guide_page_keys() if k.needed] == ["title"] }
+
+test "the keys of [glyphs] agree with the Python version" { assert keys_text(glyph_keys()) == "bed_lift" }
+
+test "the keys of [manifestation] agree with the Python version" {
+    let want = "arrange bed_type enabled familiar filament gap orient plates printer process settings slice timeout tincture"
+    assert keys_text(manifestation_keys()) == want
+}
+
+test "the keys of a view agree with the Python version" { assert keys_text(view_keys()) == "camera center zoom" }
+
+test "the keys of the view `unveiling` agree with the Python version" { assert keys_text(unveiling_keys()) == "camera center explode zoom" }
+
+test "the keys of a rite agree with the Python version" { assert keys_text(rite_keys()) == "after camera cautions center explode hide items text title warnings zoom" }
+
+test "the rubric can have 11 tables" { assert table_names().len() == 11 }
+
+test "a chapter needs a name, a version, and an incantation" {
+    assert [k.name.clone() for k in chapter_keys() if k.needed] == ["name", "version", "incantation"]
+}
+
+test "a page can select 13 outputs" { assert page_keys()[0].choices.len() == 13 }
+
+test "the last output that a page can select is the spell" { assert page_keys()[0].choices[12] == "spell" }

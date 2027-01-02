@@ -1,0 +1,11 @@
+[chapter]
+name = "ring"
+version = "0.1"
+incantation = "ring.blood"
+engine = "manifold"
+
+[glyphs]
+bed_lift = 1.5
+
+[page]
+outputs = ["stl", "step", "glyphs", "bound", "reagents", "text"]

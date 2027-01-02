@@ -1,5 +1,8 @@
 $ part-grimoire scry sensor-box
-Sensor Box v1.0 (occt engine), incantation sensor_box.py
+compile the incantation — done
+[1/2] talismans — 0.5 s  base, lid
+[2/2] ritual — 0.2 s  10 items, 3 rites
+Sensor Box v1.0 (occt engine), incantation box.blood
 
 aspect (default)
   talisman base: exact, 22.5 cm³

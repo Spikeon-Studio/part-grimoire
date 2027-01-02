@@ -1,0 +1,187 @@
+/// The rules for a fastener.
+namespace grimoire
+
+priv fn check_fastener(f: Fastener) fails { Error } {
+    let (size, name, past) = (f.screw.size.clone(), f.screw.name(), f.tip() - f.recess - grip_of(f.end))
+    if f.recess < 0.0 || end_recess(f.end) < 0.0 { fail Error { message: "$name: a recess can not be less than 0" } }
+    f.gaps.check(name)?
+    if grip_of(f.end) < 0.0 { fail Error { message: "$name: the grip can not be less than 0" } }
+    if has_seat_on_top(f.screw.head) && f.has_washer { fail Error { message: "$name: a ${head_name(f.screw.head)} has no washer" } }
+    if f.screw.head == .Countersunk && f.screw.length.mm <= size.countersunk.h {
+        fail Error { message: "$name: the length must be more than the height of the head" }
+    }
+    if f.screw.tip == .SelfTapping && !(f.end is .Threaded { .. }) {
+        fail Error { message: "$name: a self-tapping screw cuts its thread in plastic; use the end .Threaded" }
+    }
+    match f.end {
+        .Threaded { .. } => if past <= size.d {
+            fail Error { message: "$name: the screw ends ${fixed(past, 2)} mm past the grip; it must be more than ${general(size.d)} mm past the grip, so that it holds" }
+        }
+        .Through { .. } => if past <= 0.0 {
+            fail Error { message: "$name: the screw does not go through the grip; it must be longer than ${general(f.screw.length.mm - past)} mm" }
+        }
+        .RailNut { series, .. } => check_rail(f, rail_series(series)?, past)?,
+        .HeatSetInsert { mount, .. } => {
+            let length = size.insert.1
+            if mount == .Front && past < 0.6 * length {
+                fail Error { message: "$name: the screw does not go far enough into the insert; make it ${fixed(0.6 * length - past, 1)} mm longer" }
+            }
+            if mount == .Back && f.tip() - length < f.recess { fail Error { message: "$name: the screw is shorter than the insert; use a longer screw" } }
+        }
+        .Nut { shape, recess, entrapped } => {
+            if f.tip() - nut_size(size, shape).1 < f.recess { fail Error { message: "$name: the screw is shorter than the nut; use a longer screw" } }
+            if entrapped && recess != 0.0 { fail Error { message: "$name: an entrapped nut has no recess; its pocket is closed" } }
+            if entrapped { check_upright(f.direction, name)? }
+        }
+    }
+}
+
+/// The screw must hold in the nut, and it must not go to the bottom of the slot. `past` is its length after the grip.
+priv fn check_rail(f: Fastener, s: RailSeries, past: f64) fails { Error } {
+    let (name, least) = (f.screw.name(), s.lip + 1.0)
+    // this makes sure that the series has a nut of this size
+    nut_thread(f.screw.size.name, s)?
+    if past < least { fail Error { message: "$name: the screw does not go into the nut; make it ${fixed(least - past, 1)} mm longer" } }
+    if past > s.depth { fail Error { message: "$name: the screw goes past the bottom of the slot; make it ${fixed(past - s.depth, 1)} mm shorter" } }
+}
+
+/// The message of `install` with these options for M3. For the tests.
+priv fn install_error(how: Install) -> str { message_of(match try install("M3", how) { .Ok(_) => .Ok(()), .Err(e) => .Err(e) }) }
+
+/// The options of a good fastener. For the tests.
+priv fn good_install() -> Install { Install { at: ORIGIN, direction: (0.0, 0.0, -1.0), length: 10.0, end: .Threaded { grip: 3.0 } } }
+
+test "a threaded screw that goes 7 mm past its grip is correct" { assert install_error(good_install()) == "ok" }
+
+test "a fastener with a recess less than 0 is an error" {
+    assert install_error(Install { recess: -1.0, ..good_install() }) == "M3x10 socket head screw: a recess can not be less than 0"
+}
+
+test "a nut with a recess less than 0 is an error" {
+    assert install_error(Install { end: .Nut { recess: -1.0 }, ..good_install() }) == "M3x10 socket head screw: a recess can not be less than 0"
+}
+
+test "a fastener with a grip less than 0 is an error" {
+    assert install_error(Install { end: .Threaded { grip: -1.0 }, ..good_install() }) == "M3x10 socket head screw: the grip can not be less than 0"
+}
+
+test "a countersunk screw with a washer is an error" {
+    let how = Install { head: .Countersunk, washer: true, ..good_install() }
+    assert install_error(how) == "M3x10 countersunk screw: a countersunk screw has no washer"
+}
+
+test "a grub screw with a washer is an error" {
+    assert install_error(Install { head: .Grub, washer: true, ..good_install() }) == "M3x10 grub screw: a grub screw has no washer"
+}
+
+test "a countersunk screw that is a small distance longer than its head is correct" {
+    let how = Install { head: .Countersunk, length: 2.0, thread: .Fine, end: .Through {}, system: .Metric, ..good_install() }
+    assert install_error(how) == "ok"
+}
+
+test "a self-tapping screw in a nut is an error" {
+    let want = "M3x10 socket head screw, self-tapping: a self-tapping screw cuts its thread in plastic; use the end .Threaded"
+    assert install_error(Install { tip: .SelfTapping, end: .Nut {}, ..good_install() }) == want
+}
+
+test "a self-tapping screw with a threaded end is correct" { assert install_error(Install { tip: .SelfTapping, ..good_install() }) == "ok" }
+
+test "a threaded screw that goes only 1 mm past its grip is an error" {
+    let want = "M3x4 socket head screw: the screw ends 1.00 mm past the grip; it must be more than 3 mm past the grip, so that it holds"
+    assert install_error(Install { length: 4.0, ..good_install() }) == want
+}
+
+test "a screw that is not longer than its grip is an error for a through end" {
+    let want = "M3x10 socket head screw: the screw does not go through the grip; it must be longer than 10 mm"
+    assert install_error(Install { end: .Through { grip: 10.0 }, ..good_install() }) == want
+}
+
+test "a washer adds its thickness to the length that a screw needs" {
+    let want = "M3x10 socket head screw: the screw does not go through the grip; it must be longer than 10.5 mm"
+    assert install_error(Install { end: .Through { grip: 10.0 }, washer: true, ..good_install() }) == want
+}
+
+test "a screw that goes only 2 mm into a front insert is an error" {
+    let want = "M3x5 socket head screw: the screw does not go far enough into the insert; make it 1.4 mm longer"
+    assert install_error(Install { end: .HeatSetInsert { grip: 3.0 }, length: 5.0, ..good_install() }) == want
+}
+
+test "a screw that is shorter than its back insert is an error" {
+    let want = "M3x4 socket head screw: the screw is shorter than the insert; use a longer screw"
+    assert install_error(Install { end: .HeatSetInsert { mount: .Back }, length: 4.0, ..good_install() }) == want
+}
+
+test "a screw that is shorter than its nut is an error" {
+    let want = "M3x2 socket head screw: the screw is shorter than the nut; use a longer screw"
+    assert install_error(Install { end: .Nut {}, length: 2.0, ..good_install() }) == want
+}
+
+test "an entrapped nut with a recess is an error" {
+    let want = "M3x10 socket head screw: an entrapped nut has no recess; its pocket is closed"
+    assert install_error(Install { end: .Nut { recess: 1.0, entrapped: true }, ..good_install() }) == want
+}
+
+test "a screw that does not go into its rail nut is an error" {
+    let want = "M3x10 socket head screw: the screw does not go into the nut; make it 1.8 mm longer"
+    assert install_error(Install { end: .RailNut { grip: 9.0 }, ..good_install() }) == want
+}
+
+test "a screw that goes past the bottom of the slot of its rail is an error" {
+    let want = "M3x10 socket head screw: the screw goes past the bottom of the slot; make it 2.9 mm shorter"
+    assert install_error(Install { end: .RailNut { grip: 1.0 }, ..good_install() }) == want
+}
+
+test "a fastener for an unknown rail series is an error" {
+    assert install_error(Install { end: .RailNut { series: "3030" }, ..good_install() }) == "there is no rail series '3030'; use one of 2020"
+}
+
+test "a fastener with no direction is an error" {
+    assert install_error(Install { direction: ORIGIN, ..good_install() }) == "a direction or axis can not be (0, 0, 0)"
+}
+
+test "an entrapped nut that is not vertical or horizontal is an error" {
+    let how = Install { direction: (0.0, 1.0, -1.0), end: .Nut { entrapped: true }, ..good_install() }
+    assert install_error(how).contains("must be vertical or horizontal")
+}
+
+test "an entrapped nut on a vertical screw is correct" { assert install_error(Install { end: .Nut { entrapped: true }, ..good_install() }) == "ok" }
+
+test "an entrapped nut on a horizontal screw is correct" {
+    assert install_error(Install { direction: (0.0, 1.0, 0.0), end: .Nut { entrapped: true }, ..good_install() }) == "ok"
+}
+
+test "a countersunk screw that is shorter than its head is an error" {
+    let .Err(e) = try install("M8", at: ORIGIN, direction: UP, length: 4.0, head: .Countersunk, end: .Through {}) else { assert false }
+    assert e.message == "M8x4 countersunk screw: the length must be more than the height of the head"
+}
+
+/// The message of `check_rail` for an M3x10 screw that goes this far past the grip. For the tests.
+priv fn check_rail_error(s: RailSeries, past: f64) -> str fails { Error } {
+    let f = install("M3", at: ORIGIN, direction: UP, length: 10.0, end: .RailNut { grip: 6.0 })?
+    message_of(try check_rail(f, s, past))
+}
+
+test "a screw that goes 4 mm past the grip is correct for the rail 2020" { assert check_rail_error(rail_series("2020")?, 4.0)? == "ok" }
+
+test "a screw that goes 1 mm past the lips of a rail is correct" {
+    let s = rail_series("2020")?
+    assert check_rail_error(s, s.lip + 1.0)? == "ok"
+}
+
+test "a screw that goes to the bottom of the slot of a rail is correct" {
+    let s = rail_series("2020")?
+    assert check_rail_error(s, s.depth)? == "ok"
+}
+
+test "a screw that goes 2 mm past the grip is too short for the rail 2020" {
+    assert check_rail_error(rail_series("2020")?, 2.0)? == "M3x10 socket head screw: the screw does not go into the nut; make it 0.8 mm longer"
+}
+
+test "a screw that goes 7 mm past the grip is too long for the rail 2020" {
+    let want = "M3x10 socket head screw: the screw goes past the bottom of the slot; make it 0.9 mm shorter"
+    assert check_rail_error(rail_series("2020")?, 7.0)? == want
+}
+
+test "the rail 2020 has no nut for an M6 screw" {
+    assert error_message(try install("M6", at: ORIGIN, direction: UP, length: 10.0, end: .RailNut { grip: 6.0 })) == "there is no T-nut 'M6'; the nuts of the 2020 series are M3, M4, M5"
+}

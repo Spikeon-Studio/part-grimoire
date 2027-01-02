@@ -1,0 +1,168 @@
+/// A machine screw of a standard size: its values, its solid, and its name.
+namespace grimoire
+
+pub struct ScrewOptions {
+    /// The standard length: below the head, or the full length of a countersunk screw or a grub screw. It is in mm for a
+    /// metric screw, and in inches for an imperial screw.
+    pub length: f64
+    pub head: Head = .Socket
+    pub bit: Bit = .Hex
+    pub tip: Tip = .Flat
+    pub thread: Thread = .Coarse
+    /// The length of the thread from the tip. No value is a full thread.
+    pub thread_length: Option<f64> = .None
+    pub system: System = .Metric
+}
+
+pub struct ScrewSpec {
+    pub size: Size
+    pub system: System
+    pub length: Length
+    pub head: Head
+    pub bit: Bit
+    pub tip: Tip
+    pub thread: Thread
+    pub thread_length: Option<Length>
+}
+
+pub fn screw_spec(size: str, options: ScrewOptions) -> ScrewSpec fails { Error } {
+    let (system, length) = (options.system, options.system.length(options.length)?)
+    let thread_length: Option<Length> = .None
+    if options.thread_length is .Some(t) {
+        let short = system.length(t)?
+        if short.mm >= length.mm { fail Error { message: "the thread length ${short.label} must be less than the screw length ${length.label}" } }
+        thread_length = .Some(short)
+    }
+    ScrewSpec { size: system.size(size)?, system, length, head: options.head, bit: options.bit, tip: options.tip, thread: options.thread, thread_length }
+}
+
+/// A machine screw. Its seat is at the origin, and its head is above the seat. The seat of a countersunk screw and of a
+/// grub screw is their top.
+pub fn machine_screw(size: str, options: ScrewOptions) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let spec = screw_spec(size, options)?
+    spec.solid()?
+}
+
+pub fn ScrewSpec.solid(s: ScrewSpec) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let (length, head) = (s.length.mm, s.size.head(s.head))
+    let thread: Option<f64> = if s.thread_length is .Some(t) { .Some(t.mm) } else { .None }
+    let shank = Shank { d: s.size.d, length, pitch: s.size.pitch(s.thread), tip: s.tip, thread_length: thread }
+    match s.head {
+        .Grub => turned(shank_profile(shank))?.cut(recess(s.bit, head, std.f64.min(0.5 * length, 1.2 * s.size.d), 0.0)?)?,
+        .Countersunk => {
+            let k = (head.d - s.size.d) / 2.0 / tan_half(countersink(s.system))
+            let body = turned([(0.0, -k), (s.size.d / 2.0, -k), (head.d / 2.0, 0.0), (0.0, 0.0)])?
+            let below = Shank { length: length - k, thread_length: if thread is .Some(t) { .Some(std.f64.min(t, length - k)) } else { .None }, ..shank }
+            body.cut(recess(s.bit, head, 0.6 * k, 0.0)?)?.add(turned(shank_profile(below))?.translate(z: -k)?)?
+        }
+        .Button => turned(button(head))?.cut(recess(s.bit, head, 0.55 * head.h, head.h)?)?.add(turned(shank_profile(shank))?)?,
+        .Socket | .ShortSocket => {
+            let (r, k, c) = (head.d / 2.0, head.h, 0.08 * head.d)
+            let body = turned([(0.0, 0.0), (r, 0.0), (r, k - c), (r - c, k), (0.0, k)])?
+            body.cut(recess(s.bit, head, 0.6 * k, k)?)?.add(turned(shank_profile(shank))?)?
+        }
+    }
+}
+
+test "an M3x10 socket head screw agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(machine_screw("M3", length: 10.0)?, 118.521127840, [-2.75, -2.75, -10.0, 2.75, 2.75, 3.0])?
+    }
+}
+
+test "an M3x10 short socket head screw agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(machine_screw("M3", length: 10.0, head: .ShortSocket)?, 100.348697252, [-2.75, -2.75, -10.0, 2.75, 2.75, 2.0])?
+    }
+}
+
+test "an M3x10 button head screw agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(machine_screw("M3", length: 10.0, head: .Button)?, 91.179661579, [-2.85, -2.85, -10.0, 2.85, 2.85, 1.65])?
+    }
+}
+
+test "an M3x10 countersunk screw agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(machine_screw("M3", length: 10.0, head: .Countersunk)?, 80.181444026, [-3.36, -3.36, -10.0, 3.36, 3.36, 0.0])?
+    }
+}
+
+test "an M3x10 grub screw agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(machine_screw("M3", length: 10.0, head: .Grub)?, 51.557603987, [-1.5, -1.5, -10.0, 1.5, 1.5, 0.0])?
+    }
+}
+
+test "an M3x10 self-tapping screw agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(machine_screw("M3", length: 10.0, tip: .SelfTapping)?, 110.187333378, [-2.75, -2.75, -10.0, 2.75, 2.75, 3.0])?
+    }
+}
+
+test "an M3x10 screw with a fine thread agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(machine_screw("M3", length: 10.0, thread: .Fine)?, 121.721962259, [-2.75, -2.75, -10.0, 2.75, 2.75, 3.0])?
+    }
+}
+
+test "an M4x30 screw with 12 mm of thread agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(machine_screw("M4", length: 30.0, thread_length: .Some(12.0))?, 481.568328798, [-3.5, -3.5, -30.0, 3.5, 3.5, 4.0])?
+    }
+}
+
+test "an M5x20 screw with a hex bit agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(machine_screw("M5", length: 20.0, bit: .Hex)?, 563.877613087, [-4.25, -4.25, -20.0, 4.25, 4.25, 5.0])?
+    }
+}
+
+test "an M5x20 screw with a Phillips bit agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(machine_screw("M5", length: 20.0, bit: .Phillips)?, 585.048977656, [-4.25, -4.25, -20.0, 4.25, 4.25, 5.0])?
+    }
+}
+
+test "an M5x20 screw with a flathead bit agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(machine_screw("M5", length: 20.0, bit: .Flathead)?, 571.547286528, [-4.25, -4.25, -20.0, 4.25, 4.25, 5.0])?
+    }
+}
+
+test "an M5x20 screw with a Torx bit agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(machine_screw("M5", length: 20.0, bit: .Torx)?, 547.126832468, [-4.25, -4.25, -20.0, 4.25, 4.25, 5.0])?
+    }
+}
+
+test "an M5x20 screw with a security Torx bit agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(machine_screw("M5", length: 20.0, bit: .SecurityTorx)?, 553.158690363, [-4.25, -4.25, -20.0, 4.25, 4.25, 5.0])?
+    }
+}
+
+test "an imperial #6 countersunk screw agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        let a = machine_screw("#6", length: 0.5, system: .Imperial, head: .Countersunk)?
+        assert is_like(a, 122.338439193, [-3.5435, -3.5435, -12.7, 3.5435, 3.5435, 0.0])?
+    }
+}
+
+test "an imperial 1/4 button head screw with a Torx bit agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = machine_screw("1/4", length: 1.25, system: .Imperial, head: .Button, bit: .Torx)?
+        assert is_like(b, 1044.999869063, [-5.55, -5.55, -31.75, 5.55, 5.55, 3.353])?
+    }
+}
+
+test "a thread that is as long as the screw is an error" {
+    let .Err(e) = try screw_spec("M3", length: 10.0, thread_length: .Some(10.0)) else { assert false }
+    assert e.message == "the thread length 10 must be less than the screw length 10"
+}
+
+test "a screw of an unknown size is an error" { assert error_message(try screw_spec("M7", length: 10.0)) == "\"M7\" is not a size of the metric system. Use one of M2, M2.5, M3, M4, M5, M6, M8" }
+
+test "a screw with a length that is not standard is an error" { assert error_message(try screw_spec("M3", length: 11.0)) == "\"11\" is not a standard metric screw length (mm); the nearest are 8, 10, 12" }
+
+test "a thread length that is not a standard length is an error" { assert error_message(try screw_spec("M3", length: 10.0, thread_length: .Some(9.0))) == "\"9\" is not a standard metric screw length (mm); the nearest are 6, 8, 10" }

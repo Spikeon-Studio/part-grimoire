@@ -1,0 +1,174 @@
+/// The MCP tools `cast` and `divine`.
+namespace grimoire_cli
+
+/// The lines of the log that go into the reply of a cast.
+priv const LOG_LINES: u64 = 40
+
+priv fn log_lines(text: str) -> Vec<str> { [l.clone() for l in text.split("\n") if !l.is_empty()] }
+
+priv fn cast_tool(a: Arguments, work: str) -> ToolReply needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock } fails { grimoire.Error } {
+    let usual = usual_options(full_path(a.text("chapter")), a.filters("aspects"), a.text("renderer"), USUAL, work)?
+    let o = Options { force: a.flag("force"), allow_mesh: a.flag("allow_mesh"), print: a.flag("manifest"), auto: a.text("auto"), ..usual }
+    let (pages, log) = provide { ToNotes } {
+        let done = cast(o)?
+        (done, log_lines(Notes.text()))
+    }
+    let summaries: Vec<str> = []
+    for page in pages { summaries.push(grimoire.json_object(summary_of(page, picture_keys(page))?)) }
+    let last: Vec<str> = [log[i].clone() for i in log.len() - std.num.min(log.len(), LOG_LINES)..log.len()]
+    let reply = json_reply(grimoire.json_object([("pages", grimoire.json_list(summaries)), ("log", std.json.encode(last))]), 1)
+    for page in pages {
+        let sigil = "$page/images/thumbnail.png"
+        if !grimoire.is_file(sigil) { continue }
+        reply.content.push(text_item("sigil of ${name_of(page)}:"))
+        reply.content.push(picture_item(small_copy(sigil, a.number("sigil_px"))?))
+    }
+    reply
+}
+
+priv fn divine_tool(a: Arguments, work: str) -> ToolReply needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock } fails { grimoire.Error } {
+    let chapter = full_path(a.text("chapter"))
+    let o = Options { auto: search_name(a.flag("jev")), ..usual_options(chapter, a.filters("aspect"), a.text("renderer"), USUAL, work)? }
+    let log = provide { ToNotes } {
+        divine(o, a.flag("all"))?
+        log_lines(Notes.text())
+    }
+    let file = "${grimoire.folder_of(grimoire.find_rubric(chapter)?)}/visions.toml"
+    json_reply(grimoire.json_object([("visions", std.json.encode(file)), ("text", std.json.encode(grimoire.read_text(file)?)), ("log", std.json.encode(log))]), 2)
+}
+
+/// The reply of the tool cast for the chapter `/c`, or a reply with the message of the error. The page of the aspect
+/// `n=2` is done with the camera search `auto`, and there is no home folder.
+priv fn cast_tool_again(given: str, auto: str) -> ToolReply fails { grimoire.Error, std.sys.IoError, std.Malformed, std.json.Bad } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.Process.Test, std.sim.SimClockStore(), std.sim.SimClock, std.sys.Stdio.Capture } {
+        std.sys.Env.TestControl.set("GRIMOIRE_HOME", "/g")
+        write_test_pages()?
+        write_small_chapter("/c", "namespace x\n\npub fn talismans() {}\n")?
+        let c = read_chapter("/c")?
+        let seal = grimoire.chapter_seal(c.file, c.rubric, c.sources, auto)?
+        write_test_file("/c/pages/x--n-2/build.json", "{\"build_hash\": \"$seal\"}")?
+        match try cast_tool(test_arguments("cast", given)?, "/w") {
+            .Ok(r) => r,
+            .Err(e) => ToolReply { content: [text_item(e.message)] },
+        }
+    }
+}
+
+test "the tool cast gives the page of the aspect in the request" {
+    let result = std.json.Value.parse(item_text(cast_tool_again("{\"chapter\":\"/c\",\"aspects\":{\"n\":\"2\"}}", "off")?, 0))?
+    assert result.get("pages")?.len() == 1
+    assert result.get("pages")?.at(0)?.get("page")?.as_str() == .Some("/c/pages/x--n-2")
+}
+
+test "the tool cast casts all the aspects if the request has none" { assert item_text(cast_tool_again("{\"chapter\":\"/c\"}", "off")?, 0) == NO_HOME }
+
+test "the tool cast makes a page that is done again if the request forces it" {
+    assert item_text(cast_tool_again("{\"chapter\":\"/c\",\"aspects\":{\"n\":\"2\"},\"force\":true}", "off")?, 0) == NO_HOME
+}
+
+test "the tool cast uses the camera search of the request" {
+    assert item_text(cast_tool_again("{\"chapter\":\"/c\",\"aspects\":{\"n\":\"2\"},\"auto\":\"fit\"}", "fit")?, 0).contains("the spell is already cast")
+}
+
+test "the tool cast uses the renderer of the request" {
+    assert item_text(cast_tool_again("{\"chapter\":\"/c\",\"renderer\":\"cpu\"}", "off")?, 0) == "--renderer cpu: use auto, gl, soft"
+}
+
+test "the tool cast makes the sigil as small as the request says" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_test_pages()?
+        let small = picture_item(small_copy("/c/pages/x/images/thumbnail.png", 4)?)
+        assert cast_tool_again("{\"chapter\":\"/c\",\"aspects\":{\"n\":\"2\"},\"sigil_px\":4}", "off")?.content[2] == small
+    }
+}
+
+/// The error of a tool for the chapter `/c`. The home folder has no packages, and the workspace is `/w`.
+priv fn cast_tool_error(tool: str, given: str) -> str fails { std.sys.IoError, std.json.Bad } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.Process.Test, std.sim.SimClockStore(), std.sim.SimClock, std.sys.Stdio.Capture } {
+        std.sys.Env.TestControl.set("GRIMOIRE_HOME", "/g")
+        write_small_chapter("/c", "namespace x\n\npub fn talismans() {}\n")?
+        write_test_file("/g/package.lock", "")?
+        match try run_tool(tool, test_arguments(tool, given)?, "/w") {
+            .Ok(_) => "",
+            .Err(e) => e.message,
+        }
+    }
+}
+
+test "the tool divine uses the renderer of the request" { assert cast_tool_error("divine", "{\"chapter\":\"/c\",\"renderer\":\"cpu\"}")? == "--renderer cpu: use auto, gl, soft" }
+
+test "the tool cast makes its workspace in the folder of its call" {
+    assert cast_tool_error("cast", "{\"chapter\":\"/c\"}")?.starts_with("can not make the workspace /w: ")
+}
+
+test "the tool divine makes its workspace in the folder of its call" {
+    assert cast_tool_error("divine", "{\"chapter\":\"/c\"}")?.starts_with("can not make the workspace /w: ")
+}
+
+/// The reply of a tool for the chapter in the small home folder, with `F` in place of the name of the folder. The words
+/// after it are the arguments of the page program. `more` is JSON text for the request.
+priv fn cast_tool_small(tool: str, more: str, numbers: Vec<u64>) -> (str, Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Env.TestControl, std.sys.Clock } fails { grimoire.Error, std.sys.IoError, std.json.Bad } {
+    let folder = work_folder("/tmp")
+    write_small_home(folder, 0)?
+    // the small page program makes no page and no cameras
+    for n in ["1", "2"] { write_test_file("$folder/c/pages/x--n-$n/build.json", "{}")? }
+    write_test_file("$folder/c/visions.toml", "# a\n")?
+    let r = run_tool(tool, test_arguments(tool, "{\"chapter\":\"$folder/c\"$more}")?, "$folder/w")?
+    remove_folder(folder)?
+    let text = item_text(r, 0).replace(folder, "F")
+    let words: Vec<str> = []
+    for line in text.split("\n") { if line.contains("|") { words = small_home_words(line, numbers) } }
+    (text, words)
+}
+
+test "the tool cast gives the values of the request to the page program" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let (_, words) = cast_tool_small("cast", ",\"aspects\":{\"n\":\"2\"},\"allow_mesh\":true,\"manifest\":false", [1, 2, 4, 5, 7])?
+        assert words == ["F/c/pages/x--n-2", "1", "allow-mesh", "page", "no-print"]
+    }
+}
+
+test "the tool cast permits no mesh and makes print files if the request does not change this" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let (_, words) = cast_tool_small("cast", ",\"aspects\":{\"n\":\"1\"}", [1, 2, 4, 7, 8])?
+        assert words == ["F/c/pages/x--n-1", "0", "exact", "print", "off"]
+    }
+}
+
+test "the tool divine gives the values of the request to the page program" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let (_, words) = cast_tool_small("divine", ",\"aspect\":{\"n\":\"2\"},\"jev\":true,\"all\":true", [2, 5, 8])?
+        assert words == ["1", "all-cameras", "jev"]
+    }
+}
+
+test "the tool divine finds the missing cameras of the first aspect with the search fit, and gives the file with the cameras" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let (text, words) = cast_tool_small("divine", "", [2, 5, 8])?
+        assert words == ["0", "cameras", "fit"]
+        assert text.starts_with("{\n  \"visions\": \"F/c/visions.toml\",\n  \"text\": \"# a\\n\",\n  \"log\": [\n    \"compile the incantation — done\",\n")
+    }
+}
+
+test "the lines of a log have no empty lines" { assert log_lines("a — \nb\n\nc") == ["a — ", "b", "c"] }
+
+test "the tool cast gives a summary of the page, the log, and a small sigil" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        let _ = write_new_chapter(folder, "my-box")?
+        let r = run_tool("cast", test_arguments("cast", "{\"chapter\":\"$folder\",\"manifest\":false,\"sigil_px\":32}")?, "$folder.work")?
+        let result = std.json.Value.parse(item_text(r, 0))?
+        let page = result.get("pages")?.at(0)?
+        assert page.get("page")?.as_str() == .Some("$folder/pages/my-box")
+        assert page.get("reagent_total")?.as_f64() == .Some(1.15)
+        // the cast does not start the slicer
+        assert page.get("slice")?.is_null()
+        assert page.get("pictures")?.encode() == "[\"sigil\",\"unveiling\",\"talisman:base\",\"talisman:cap\",\"rite:inserts\",\"rite:screws\"]"
+        assert result.get("log")?.at(0)?.as_str() == .Some("compile the incantation — done")
+        assert r.content.len() == 3
+        assert item_text(r, 1) == "sigil of my-box:"
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.is_empty()
+        remove_folder(folder)?
+        remove_folder("$folder.work")?
+    }
+}

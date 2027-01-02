@@ -8,9 +8,9 @@ The version has three parts: `major.minor.revision`.
 
 | Part | Increases for |
 | --- | --- |
-| major | A breaking change. A user must change a config, a command, or an import. |
-| minor | A new feature. Old configs, commands, and imports work as before. |
-| revision | Bug fixes and internal changes to the package code. |
+| major | A breaking change. A user must change a rubric, an incantation, or a command. |
+| minor | A new feature. Old rubrics, incantations, and commands work as before. |
+| revision | Bug fixes and internal changes to the code. |
 | none | Only documentation, tests, CI, examples, or code comments. There is no release. |
 
 ## What the pipeline does
@@ -20,10 +20,10 @@ The version has three parts: `major.minor.revision`.
 3. `scripts/release.py` reads the commits since the last `v*` tag.
 4. Jev reads the commits and selects the part of the version that increases.
 5. If the level is none, the workflow stops. The next release includes these commits.
-6. The workflow writes the version to `pyproject.toml`, `src/partgrimoire/__init__.py`, and `claude/.claude-plugin/plugin.json`. The Claude Code plugin always has the version of the package.
+6. The workflow writes the version to `grimoire/version.blood` and `claude/.claude-plugin/plugin.json`. The Claude Code plugin always has the version of the command.
 7. The workflow pushes a `Release X.Y.Z` commit to a temporary `release/vX.Y.Z` branch, and the Test workflow operates on it.
 8. When the tests are correct, the workflow pushes the commit and a `vX.Y.Z` tag to `main` with a deploy key. It does not open a pull request.
-9. The tag starts the Publish workflow, which sends the package to PyPI. The workflow also makes a GitHub release.
+9. The tag starts the Publish workflow. It builds the archive `part-grimoire-linux-x86_64.tar.gz`, installs it, and casts a part with it. Then it makes the GitHub release with the archive.
 
 If `main` moved during the tests, the workflow stops. The tests of the newer commit start the release.
 
@@ -37,7 +37,7 @@ Release-Level: minor
 
 The values are `major`, `minor`, `revision`, and `none`. Use `none` to skip the release. The highest level in the commits wins. Then the workflow does not use Jev. The words in the body text do not set the level.
 
-If you change the version in `pyproject.toml`, the workflow keeps your version. It only adds the tag.
+If you change the version in `grimoire/version.blood`, the workflow keeps your version. It only adds the tag.
 
 ## When Jev can not select a level
 
@@ -48,6 +48,16 @@ A change always gets a release if Jev can not select a level:
 - If Jev selects major with a confidence below 0.6, the level is minor.
 
 The release commit records the source of the decision and the confidence.
+
+## The native libraries
+
+The workflows need the native libraries of badbloodcad. The first run compiles them, and GitHub keeps them in its cache. A change of their source starts a new build, which can take an hour.
+
+To use a new version of badbloodcad, write its commit to `container/badbloodcad.commit`.
+
+## PyPI
+
+PyPI has version 1.3.0, the last version in Python. Version 2 is not a Python package, so the workflow sends nothing to PyPI.
 
 ## Setup
 

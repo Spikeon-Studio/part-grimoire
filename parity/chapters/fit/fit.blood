@@ -1,0 +1,17 @@
+/// A box that hides a block. The camera search must find a camera that shows it.
+namespace fit
+
+pub fn talismans() -> grimoire.Talismans needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let box = badbloodcad.cube(30.0, 20.0, 16.0, center: true)?.translate(z: 8.0)?
+    box = box.cut(badbloodcad.cube(24.0, 14.0, 16.0, center: true)?.translate(z: 10.0)?)?
+    grimoire.Talismans.of([("box", box.cut(badbloodcad.cube(8.0, 10.0, 6.0, center: true)?.translate(y: 10.0, z: 9.0)?)?)])
+}
+
+pub fn ritual(parts: grimoire.Talismans) -> grimoire.Ritual needs { badbloodcad.Kernel } fails { badbloodcad.Error, grimoire.Error } {
+    let r = grimoire.Ritual.new()
+    r.rite("fill")?
+    r.talisman("box", parts.solid("box")?)?
+    r.reagent("block", at: (4.0, 0.0, 2.0), rite: "fill", solid: .Some(badbloodcad.cube(6.0, 6.0, 5.0, center: true)?.translate(z: 2.5)?))?
+    r.reagent("foot", at: (-10.0, 0.0, 0.0), axis: (0.0, 0.0, -1.0), rite: "fill", direction: .Some((-1.0, 0.0, 0.0)), solid: .Some(badbloodcad.cube(5.0, 12.0, 3.0, center: true)?.translate(z: 1.5)?))?
+    r
+}

@@ -105,7 +105,7 @@ The seal is a digest of:
 - the `auto` mode,
 - the rubric,
 - `visions.toml`,
-- each `.py` file in the chapter (not in the pages folder).
+- each file in the chapter (not in the pages folder) that is a `.blood` file or that the incantation can use: a drawing, a font, or a solid.
 
 If the seal of the inputs did not change, the cast does not cast the page again. Use `--force` to cast it again. For example, use it after a change of `~/.config/part-grimoire/settings.toml`, because the seal does not include that file.
 

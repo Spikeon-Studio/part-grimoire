@@ -3,7 +3,7 @@ name = "sensor-box"
 title = "Sensor Box"
 version = "1.0"
 description = "A box for a small sensor board, with openings for the air."
-incantation = "sensor_box.py"
+incantation = "box.blood"
 
 [tinctures]
 base = "#59636f"

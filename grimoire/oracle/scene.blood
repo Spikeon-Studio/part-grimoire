@@ -1,0 +1,143 @@
+/// The scenes of the views of a chapter.
+namespace grimoire
+
+/// The scene of a view.
+pub fn Oracle.scene(o: Oracle, key: str, c: Change) -> Scene {
+    if key == "sigil" { return bound_scene(o.bound) }
+    if key == "unveiling" { return unveiling_scene(o.bound, c.explode ?? o.explode(key), o.rubric) }
+    if key.starts_with("rite:") {
+        let stored = rite_view(o.rubric, key["rite:".len()..].clone(), o.distance)
+        let view = ViewSpec { factors: c.factors.clone() }.over(stored.view)
+        let hide = if c.hide is .Some(names) { names.clone() } else { stored.hide.clone() }
+        return rite_scene(o.bound, o.rite_number(key), RiteView { explode: c.explode ?? stored.explode, view, hide })
+    }
+    let name = key["talisman:".len()..].clone()
+    one_scene(o.album, o.album.talismans + (o.talismans.list.find_index({ t => t.name == name }) ?? 0))
+}
+
+/// The explode distance of a rite or of the exploded view.
+pub fn Oracle.explode(o: Oracle, key: str) -> f64 { o.rubric.stored_view(key).explode ?? o.distance }
+
+/// The camera of the incantation for a view.
+pub fn Oracle.own_camera(o: Oracle, key: str) -> Option<(f64, f64)> { if key.starts_with("rite:") { o.bound.rites[o.rite_number(key)].camera } else { .None } }
+
+test "the scene of the sigil shows all the items" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert o.scene("sigil", Change {}).items.len() == 6
+    }
+}
+
+test "the scene of the unveiling has its key" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert o.scene("unveiling", Change {}).key == "unveiling"
+    }
+}
+
+test "the scene of a talisman shows its figure after the figures of the ritual" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert o.scene("talisman:lid", Change {}).items[0].figure == 7
+    }
+}
+
+test "the scene of a talisman has the name of the talisman" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert o.scene("talisman:shell", Change {}).title == "shell"
+    }
+}
+
+test "the scene of a rite has the distance of the rubric if the request gives none" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        let stored = o.scene("rite:lid", Change {})
+        assert stored.items[1].shift == (0.0, 0.0, 5.0)
+    }
+}
+
+test "the scene of a rite has the factor of the incantation if the request gives none" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        let stored = o.scene("rite:lid", Change {})
+        assert stored.items[2].shift == (0.0, 0.0, 10.0)
+    }
+}
+
+test "the distance of a request changes the scene of a rite" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        let moved = o.scene("rite:lid", Change { explode: .Some(2.0) })
+        assert moved.items[1].shift == (0.0, 0.0, 2.0) && moved.items[2].shift == (0.0, 0.0, 4.0)
+    }
+}
+
+test "a factor of a request changes the scene of a rite" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        let moved = o.scene("rite:lid", Change { explode: .Some(2.0), factors: [("lid", 3.0)] })
+        assert moved.items[1].shift == (0.0, 0.0, 6.0)
+    }
+}
+
+test "the hidden items of a request are not in the scene of a rite" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        let moved = o.scene("rite:lid", Change { hide: .Some(["shell"]) })
+        assert moved.items.len() == 5 && moved.items[0].figure == 1
+    }
+}
+
+test "the hidden items of the rubric are not in the scene of a rite if the request gives none" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("[rites.lid]\nhide = [\"shell\"]\n")?
+        assert o.scene("rite:lid", Change {}).items.len() == 5
+    }
+}
+
+test "an empty list of hidden items in a request shows all the items" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("[rites.lid]\nhide = [\"shell\"]\n")?
+        assert o.scene("rite:lid", Change { hide: .Some([]) }).items.len() == 6
+    }
+}
+
+test "the distance of a request changes the scene of the unveiling" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert o.scene("unveiling", Change { explode: .Some(1.0) }).items[1].shift == (0.0, 0.0, 1.0)
+    }
+}
+
+test "a rite has the distance of the rubric for all the views" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert box_oracle("")?.explode("rite:lid") == 5.0
+    }
+}
+
+test "a rite has its own distance of the rubric" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert box_oracle("[rites.lid]\nexplode = 3\n")?.explode("rite:lid") == 3.0
+    }
+}
+
+test "a rite without a camera in the incantation has no own camera" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert box_oracle("")?.own_camera("rite:lid") is .None
+    }
+}
+
+test "a rite with a camera in the incantation has that camera" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        o.bound.rites[0].camera = .Some((10.0, 20.0))
+        assert o.own_camera("rite:lid") == .Some((10.0, 20.0))
+    }
+}
+
+test "the sigil has no camera in the incantation" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert box_oracle("")?.own_camera("sigil") is .None
+    }
+}

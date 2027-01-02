@@ -1,0 +1,168 @@
+/// The plate pictures of a print file.
+///
+/// The command line of Bambu Studio draws these pictures with OpenGL. Without OpenGL it writes the links to the
+/// pictures, but not the pictures. Bambu Studio opens such a file, but MakerWorld refuses it.
+namespace grimoire
+
+/// The key of each picture in the settings of a plate, and the start of the name of its file.
+priv const PLATE_PICTURES: [(str, str); 4] = [
+    ("thumbnail_file", "plate_"), ("thumbnail_no_light_file", "plate_no_light_"), ("top_file", "top_"), ("pick_file", "pick_"),
+]
+
+/// Add the missing pictures of each plate. Return the names of the new files.
+pub fn PrintFile.add_plate_pictures(mut f: PrintFile) -> Vec<str> fails { Error, badbloodcad.Error } {
+    let added: Vec<str> = []
+    if !f.has(MODEL_SETTINGS) || !f.has(MAIN_MODEL) { return added }
+    let root = parse_xml(f.bytes(MODEL_SETTINGS)?[..], MODEL_SETTINGS)?
+    let meshes: Vec<(str, badbloodcad.Mesh)> = []
+    let count: u64 = 0
+    for i in 0..root.children.len() {
+        if root.children[i].name != "plate" { continue }
+        count += 1
+        let plate = root.children[i].clone()
+        let number = plate.metadata("plater_id") ?? "$count"
+        if !f.needs_pictures(plate, number) { continue }
+        if meshes.is_empty() { meshes = f.meshes()? }
+        let chosen = plate_meshes(plate, meshes)
+        if chosen.is_empty() { continue }
+        for (path, bytes) in plate_pictures(chosen, f.filament_color(), number)? {
+            if f.has(path) { continue }
+            f.put(path, bytes[..])?
+            added.push(path.clone())
+        }
+        root.children[i] = with_links(plate, number)
+    }
+    if !added.is_empty() { f.put(MODEL_SETTINGS, std.bytes.of_str(root.file())[..])? }
+    added
+}
+
+priv fn picture_path(name: str, number: str) -> str { "Metadata/$name$number.png" }
+
+priv fn small_path(number: str) -> str { "Metadata/plate_${number}_small.png" }
+
+/// True if a picture of the plate is not in the file, or if the settings have no link to it.
+priv fn PrintFile.needs_pictures(f: PrintFile, plate: Element, number: str) -> bool {
+    !f.has(small_path(number)) || PLATE_PICTURES.any({ p => !f.has(picture_path(p.1, number)) || plate.metadata(p.0) is .None })
+}
+
+/// The meshes of the objects on the plate. If the settings do not name them, all the meshes.
+priv fn plate_meshes(plate: Element, all: Vec<(str, badbloodcad.Mesh)>) -> Vec<badbloodcad.Mesh> {
+    let out: Vec<badbloodcad.Mesh> = []
+    for c in plate.children {
+        if c.name != "model_instance" { continue }
+        for (id, mesh) in all { if (c.metadata("object_id") ?? "") == id { out.push(mesh.clone()) } }
+    }
+    if out.is_empty() { [m.1.clone() for m in all] } else { out }
+}
+
+/// The color of the first filament.
+priv fn PrintFile.filament_color(f: PrintFile) -> str {
+    let gray = "#8f9296"
+    let .Ok(settings) = try print_settings(f) else { return gray }
+    let color = settings.text_of("filament_colour") ?? ""
+    if (color.len() == 7 || color.len() == 9) && (try badbloodcad.color_values(color[..7])) is .Ok(_) { color[..7].clone() } else { gray }
+}
+
+/// Write the link of each picture. A new link comes after the link before it, as Bambu Studio writes them.
+priv fn with_links(plate: Element, number: str) -> Element {
+    let out = plate.clone()
+    let before = "gcode_file"
+    for (key, name) in PLATE_PICTURES {
+        let link = Element { name: "metadata", attributes: [("key", key.clone()), ("value", picture_path(name, number))] }
+        if out.children.find_index({ c => c.is_metadata(key) }) is .Some(i) { out.children[i] = link } else {
+            let at: u64 = 0
+            for i in 0..out.children.len() { if out.children[i].name == "metadata" { at = i + 1 } }
+            if out.children.find_index({ c => c.is_metadata(before) }) is .Some(i) { at = i + 1 }
+            let _ = try out.children.insert(at, link)
+        }
+        before = key.clone()
+    }
+    out
+}
+
+test "a plate gets the five pictures that the slicer leaves out" {
+    let f = test_cli_file()?
+    let names = f.add_plate_pictures()?
+    assert names == ["Metadata/plate_1_small.png", "Metadata/plate_1.png", "Metadata/plate_no_light_1.png", "Metadata/top_1.png", "Metadata/pick_1.png"]
+}
+
+test "the settings of a plate get the links to the new pictures after the link to the G-code" {
+    let f = test_cli_file()?
+    let _ = f.add_plate_pictures()?
+    let plate = parse_xml(f.bytes(MODEL_SETTINGS)?[..], "x")?.children[1].clone()
+    let keys = [c.get("key") ?? c.name.clone() for c in plate.children]
+    assert keys == ["plater_id", "gcode_file", "thumbnail_file", "thumbnail_no_light_file", "top_file", "pick_file", "model_instance"]
+    assert plate.metadata("top_file") == .Some("Metadata/top_1.png") && plate.metadata("pick_file") == .Some("Metadata/pick_1.png")
+}
+
+test "a plate does not get its pictures two times" {
+    let f = test_cli_file()?
+    let _ = f.add_plate_pictures()?
+    assert f.add_plate_pictures()?.is_empty()
+}
+
+test "a plate needs pictures only if the files with its number are not there" {
+    let f = test_cli_file()?
+    let _ = f.add_plate_pictures()?
+    let plate = parse_xml(f.bytes(MODEL_SETTINGS)?[..], "x")?.children[1].clone()
+    assert !f.needs_pictures(plate, "1") && f.needs_pictures(plate, "2")
+}
+
+test "a print file without a plate gets no pictures" {
+    let one = test_print_file([(MODEL_SETTINGS, "<config/>")])?
+    assert one.add_plate_pictures()?.is_empty()
+}
+
+test "a plate without a mesh gets no pictures" {
+    let f = test_print_file([(MODEL_SETTINGS, "<config><plate/></config>"), (MAIN_MODEL, "<model/>")])?
+    assert f.add_plate_pictures()?.is_empty()
+}
+
+test "the name of a small plate picture has the number of the plate" { assert small_path("2") == "Metadata/plate_2_small.png" }
+
+/// The meshes of a plate that names the object 2, from a block of 1 mm and a block of 2 mm. For the tests.
+priv fn plate_example() -> Vec<badbloodcad.Mesh> fails { Error } {
+    let all: Vec<(str, badbloodcad.Mesh)> = [("1", test_block(1.0, 0.0)), ("2", test_block(2.0, 0.0))]
+    plate_meshes(test_xml("<plate><model_instance><metadata key=\"object_id\" value=\"2\"/></model_instance></plate>")?, all)
+}
+
+test "a plate has one mesh for the object that it names" { assert plate_example()?.len() == 1 }
+
+test "the mesh of a plate is the mesh of the object that it names" {
+    let meshes = plate_example()?
+    assert meshes[0].points[3] == 2.0 && meshes[0].points[4] == 0.0
+}
+
+test "a plate that names no object has all the meshes" {
+    let all: Vec<(str, badbloodcad.Mesh)> = [("1", test_block(1.0, 0.0)), ("2", test_block(2.0, 0.0))]
+    assert plate_meshes(Element { name: "plate" }, all).len() == 2
+}
+
+/// A plate with only one old link, after it gets all the links. For the tests.
+priv fn plate_links() -> Element fails { Error } {
+    let plate = test_xml("<plate><metadata key=\"top_file\" value=\"old\"/><model_instance/></plate>")?
+    with_links(plate, "3")
+}
+
+test "the new links of a plate go after the links that are there" {
+    let out = plate_links()?
+    assert [c.get("key") ?? c.name.clone() for c in out.children] == ["top_file", "pick_file", "thumbnail_file", "thumbnail_no_light_file", "model_instance"]
+}
+
+test "a new link replaces the old link of a plate" {
+    let out = plate_links()?
+    assert out.metadata("top_file") == .Some("Metadata/top_3.png")
+}
+
+/// The color of the filament for these project settings. For the tests.
+priv fn plate_color(settings: str) -> str fails { Error } { test_print_file([(PROJECT_SETTINGS, settings.clone())])?.filament_color() }
+
+test "the color of the filament has no alpha value" { assert plate_color("{\"filament_colour\": [\"#1E1E1EFF\"]}")? == "#1E1E1E" }
+
+test "the color of the filament can be a text and not a list" { assert plate_color("{\"filament_colour\": \"#102030\"}")? == "#102030" }
+
+test "a filament with the name of a color is gray" { assert plate_color("{\"filament_colour\": [\"red\"]}")? == "#8f9296" }
+
+test "a filament without a color is gray" { assert plate_color("{}")? == "#8f9296" }
+
+test "a filament is gray if the project settings are not valid" { assert plate_color("[")? == "#8f9296" }

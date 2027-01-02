@@ -1,0 +1,100 @@
+/// The model and the color of an item.
+namespace grimoire
+
+/// The model of a reagent. The same reagent has one model.
+priv fn model_of(name: str, rubric: Rubric, mut models: Vec<(str, badbloodcad.Solid)>) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    for (known, solid) in models { if known == name { return solid } }
+    let .Some(reagent) = rubric.reagent(name) else { fail no_model(name) }
+    if reagent.model.is_empty() { fail no_model(name) }
+    let solid = reagent_model(reagent)?
+    models.push((name.clone(), solid))
+    solid
+}
+
+priv fn no_model(name: str) -> Error {
+    Error { message: "reagent \"$name\" has no kind in [reagents.\"$name\"] of the rubric and no solid: in the incantation" }
+}
+
+/// The color of the incantation, or the color of the rubric.
+priv fn color_of(item: Item, rubric: Rubric) -> str fails { Error } {
+    if !item.color.is_empty() { return item.color.clone() }
+    if item.is_printed { return rubric.tincture(item.name) }
+    if rubric.reagent(item.name) is .Some(r) {
+        if item.solid is .None { return model_color(r)? }
+        if !r.color.is_empty() { return r.color.clone() }
+    }
+    STEEL.clone()
+}
+
+test "the model of a reagent has the dimensions of the rubric" {
+    provide { badbloodcad.Kernel.Exact } {
+        let models: Vec<(str, badbloodcad.Solid)> = []
+        let a = model_of("pin", test_rubric(PIN)?, mut models)?
+        assert std.f64.abs(a.bounds()?.z0 + 4.0) < 1e-6
+    }
+}
+
+test "two reagents with the same name have one model" {
+    provide { badbloodcad.Kernel.Exact } {
+        let models: Vec<(str, badbloodcad.Solid)> = []
+        let rubric = test_rubric(PIN)?
+        model_of("pin", rubric, mut models)?
+        model_of("pin", rubric, mut models)?
+        assert models.len() == 1
+    }
+}
+
+/// The color of a talisman with the name `a`. For the tests.
+priv fn model_talisman_color(color: str) -> str needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let r = Ritual.new()
+    r.talisman("a", badbloodcad.cube(1.0, 1.0, 1.0)?, color: color.clone())?
+    color_of(r.items[0], test_rubric(PIN)?)?
+}
+
+/// The color of a reagent that has a solid. For the tests.
+priv fn model_solid_color(name: str, color: str) -> str needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let r = Ritual.new()
+    r.reagent(name, at: (0.0, 0.0, 0.0), solid: .Some(badbloodcad.cube(1.0, 1.0, 1.0)?), color: color.clone())?
+    color_of(r.items[0], test_rubric(PIN)?)?
+}
+
+/// The color of the reagent `pin` with the model of the rubric. For the tests.
+priv fn model_pin_color(tables: str) -> str fails { Error } {
+    let r = Ritual.new()
+    r.reagent("pin", at: (0.0, 0.0, 0.0))?
+    color_of(r.items[0], test_rubric(tables)?)?
+}
+
+test "a talisman without a color has the default tincture of the rubric" {
+    provide { badbloodcad.Kernel.Exact } { assert model_talisman_color("")? == "#111111" }
+}
+
+test "a talisman with a color in the incantation has that color" {
+    provide { badbloodcad.Kernel.Exact } { assert model_talisman_color("#333333")? == "#333333" }
+}
+
+test "a reagent with a solid has the tincture of the rubric" {
+    provide { badbloodcad.Kernel.Exact } { assert model_solid_color("nut", "")? == "#222222" }
+}
+
+test "a reagent with a color in the incantation has that color" {
+    provide { badbloodcad.Kernel.Exact } { assert model_solid_color("nut", "#444444")? == "#444444" }
+}
+
+test "a reagent with a solid that is not in the rubric has the color of steel" {
+    provide { badbloodcad.Kernel.Exact } { assert model_solid_color("bar", "")? == STEEL }
+}
+
+test "a screw of the rubric without a tincture has the color of steel" { assert model_pin_color(PIN)? == STEEL }
+
+test "a magnet of the rubric without a tincture has the color of its kind" { assert model_pin_color("[reagents.pin]\nkind = 'magnet'\nd = 1\nh = 1")? == "#6f747c" }
+
+test "the error for a reagent without a model has the name of the reagent" { assert no_model("rod").message == "reagent \"rod\" has no kind in [reagents.\"rod\"] of the rubric and no solid: in the incantation" }
+
+test "a magnet of the rubric with a solid in the incantation has the color of steel" {
+    provide { badbloodcad.Kernel.Exact } {
+        let r = Ritual.new()
+        r.reagent("pin", at: (0.0, 0.0, 0.0), solid: .Some(badbloodcad.cube(1.0, 1.0, 1.0)?))?
+        assert color_of(r.items[0], test_rubric("[reagents.pin]\nkind = 'magnet'\nd = 1\nh = 1")?)? == STEEL
+    }
+}

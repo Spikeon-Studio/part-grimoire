@@ -1,0 +1,81 @@
+/// Find the backend that this computer has.
+namespace grimoire_cli
+
+/// The first backend that this computer has.
+priv fn detect(s: grimoire.Slicer, image: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if s.has_docker && works("docker", ["image", "inspect", image.clone()]) { return "docker" }
+    if works("flatpak", ["info", s.flatpak.clone()]) { return "flatpak" }
+    if has_program(s.command) { "native" } else { "none" }
+}
+
+priv fn has_program(name: str) -> bool needs { std.sys.Env, std.sys.Fs } { std.sys.which(name, .AllowScripts) is .Some(_) }
+
+/// True if this computer has the program, and the program ends with no error.
+priv fn works(name: str, args: Vec<str>) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let .Some(program) = std.sys.which(name, .AllowScripts) else { return false }
+    let words: Vec<str> = [program]
+    for a in args { words.push(a.clone()) }
+    (try run_words(words, "", 60)) is .Ok(r) && r.is_good()
+}
+
+/// The backends of the two slicers on a computer that has only these programs. Each program ends with an exit code. For the tests.
+priv fn backends(folder: str, programs: Vec<(str, u64)>) -> (str, str) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Env.TestControl } fails { std.sys.IoError, grimoire.Error } {
+    std.sys.Env.TestControl.set("PATH", "$folder/bin")
+    for (name, code) in programs { write_script("$folder/bin/$name", "exit $code")? }
+    (detect(grimoire.slicer_of("bambu")?, "img"), detect(grimoire.slicer_of("anycubic")?, "img"))
+}
+
+test "programs that do not have the slicer give the native backend" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        assert backends("$folder/1", [("docker", 1), ("flatpak", 1), ("bambu-studio", 0), ("AnycubicSlicerNext", 0)])? == ("native", "native")
+        remove_folder(folder)?
+    }
+}
+
+test "Docker comes before Flatpak, but only for Bambu Studio" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        assert backends("$folder/2", [("docker", 0), ("flatpak", 0)])? == ("docker", "flatpak")
+        remove_folder(folder)?
+    }
+}
+
+test "a computer with only Flatpak has the Flatpak backend for the two slicers" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        assert backends("$folder/3", [("flatpak", 0)])? == ("flatpak", "flatpak")
+        remove_folder(folder)?
+    }
+}
+
+test "a computer with only Docker has no backend for Anycubic Slicer Next" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        assert backends("$folder/4", [("docker", 0)])? == ("docker", "none")
+        remove_folder(folder)?
+    }
+}
+
+/// The backend of Bambu Studio on a computer with one program that accepts only these arguments. For the tests.
+priv fn detect_with(folder: str, name: str, arguments: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Env.TestControl } fails { std.sys.IoError, grimoire.Error } {
+    std.sys.Env.TestControl.set("PATH", "$folder/bin")
+    write_script("$folder/bin/$name", "[ \"$$*\" = \"$arguments\" ]")?
+    detect(grimoire.slicer_of("bambu")?, "img")
+}
+
+test "the search for the Docker backend asks for the image of the slicer" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        assert detect_with(folder, "docker", "image inspect img")? == "docker"
+        remove_folder(folder)?
+    }
+}
+
+test "the search for the Flatpak backend asks for the Flatpak of the slicer" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        assert detect_with(folder, "flatpak", "info com.bambulab.BambuStudio")? == "flatpak"
+        remove_folder(folder)?
+    }
+}

@@ -1,0 +1,197 @@
+/// The keys and the values of a JSON object. A slicer keeps its settings in such objects.
+namespace grimoire
+
+@derive(std.Json)
+pub struct Fields {
+    priv map: std.Map<str, std.json.Value>
+}
+
+pub fn Fields.new() -> Fields { Fields { map: std.Map.new() } }
+
+/// Read a JSON object. `what` is the name of the text in the error message.
+pub fn Fields.parse(bytes: [u8], what: str) -> Fields fails { Error } {
+    let v = match try std.json.Value.parse_bytes(bytes) {
+        .Ok(v) => v,
+        .Err(e) => fail Error { message: "$what: ${e.format_in(bytes)}" },
+    }
+    let out = Fields.new()
+    match v {
+        .Object { keys, values } => { for i in 0..keys.len() { out.set(keys[i], values[i]) } }
+        _ => fail Error { message: "$what: the text is not a JSON object" },
+    }
+    out
+}
+
+pub fn Fields.set(mut f: Fields, key: str, value: std.json.Value) { let _ = f.map.put(key.clone(), value.clone()) }
+
+pub fn Fields.set_text(mut f: Fields, key: str, value: str) { f.set(key, .Str { value: value.clone() }) }
+
+/// Set a list of texts.
+pub fn Fields.set_texts(mut f: Fields, key: str, list: Vec<str>) { f.set(key, json_texts(list)) }
+
+priv fn json_texts(list: Vec<str>) -> std.json.Value {
+    std.json.Value.parse(std.json.encode(list)) ?? .Null
+}
+
+pub fn Fields.remove(mut f: Fields, key: str) { f.map.retain({ k, _ => k != key }) }
+
+pub fn Fields.get(f: Fields, key: str) -> Option<std.json.Value> { f.map.get_cloned_str(key) }
+
+/// A text, or the first text of a list.
+pub fn Fields.text_of(f: Fields, key: str) -> Option<str> {
+    match f.get(key) {
+        .Some(v) => if v.is_array() { if v.at_view(0) is .Some(first) { first.as_str() } else { .None } } else { v.as_str() },
+        .None => .None,
+    }
+}
+
+/// The texts of a list.
+pub fn Fields.texts_of(f: Fields, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if f.get(key) is .Some(v) {
+        for i in 0..v.len() { if v.at_view(i) is .Some(item) { if item.as_str() is .Some(text) { out.push(text) } } }
+    }
+    out
+}
+
+/// Put all the values of `other` over the values of `f`.
+pub fn Fields.update(mut f: Fields, other: Fields) {
+    for key in other.map.keys() { if other.get(key) is .Some(v) { f.set(key, v) } }
+}
+
+pub fn Fields.keys(f: Fields) -> Vec<str> { f.map.keys() }
+
+/// The object as JSON text.
+pub fn Fields.text(f: Fields) -> str {
+    json_object([(key.clone(), if f.get(key) is .Some(v) { v.encode() } else { "null" }) for key in f.map.keys()])
+}
+
+/// True if two values are the same.
+priv fn is_same(a: Option<std.json.Value>, b: std.json.Value) -> bool { a is .Some(v) && v.encode() == b.encode() }
+
+/// A value in an error message, as in the Python version.
+priv fn shown_json(value: Option<std.json.Value>) -> str {
+    match value {
+        .None => "None",
+        .Some(v) => if v.is_null() { "None" } else if v.as_str() is .Some(text) { quoted(text) } else { v.encode() },
+    }
+}
+
+/// The fields of a JSON text. For the tests.
+priv fn test_fields(text: str) -> Fields fails { Error } { Fields.parse(std.bytes.of_str(text)[..], "test")? }
+
+/// An object with a text, a list, a number, and a null. For the tests.
+priv fn fields_example() -> Fields fails { Error } { test_fields("{\"b\": \"1\", \"a\": [\"x\", \"y\"], \"n\": 3, \"z\": null}")? }
+
+test "the JSON text of the fields has each value of the object" {
+    let f = fields_example()?
+    assert f.text() == "{\"b\":\"1\",\"a\":[\"x\",\"y\"],\"n\":3,\"z\":null}"
+}
+
+test "the keys of the fields have the order of the object" {
+    let f = fields_example()?
+    assert f.keys() == ["b", "a", "n", "z"]
+}
+
+test "the text of a field is its JSON text value" {
+    let f = fields_example()?
+    assert f.text_of("b") == .Some("1")
+}
+
+test "the text of a field with a list is the first text of the list" {
+    let f = fields_example()?
+    assert f.text_of("a") == .Some("x")
+}
+
+test "a field with a number has no text" {
+    let f = fields_example()?
+    assert f.text_of("n") is .None
+}
+
+test "a field that is not in the object has no text" {
+    let f = fields_example()?
+    assert f.text_of("no") is .None
+}
+
+test "a field with an empty list has no text" { assert test_fields("{\"a\": []}")?.text_of("a") is .None }
+
+test "a field with a list gives all its texts" {
+    let f = fields_example()?
+    assert f.texts_of("a") == ["x", "y"]
+}
+
+test "a field with one text gives no list of texts" {
+    let f = fields_example()?
+    assert f.texts_of("b").is_empty()
+}
+
+test "a field that is not in the object gives no list of texts" {
+    let f = fields_example()?
+    assert f.texts_of("no").is_empty()
+}
+
+test "a field that a program removes has no value" {
+    let f = fields_example()?
+    f.remove("b")
+    assert f.get("b") is .None
+}
+
+test "the other fields stay when a program removes a field" {
+    let f = fields_example()?
+    f.remove("b")
+    assert f.text() == "{\"a\":[\"x\",\"y\"],\"n\":3,\"z\":null}"
+}
+
+test "all the fields stay when a program removes a field that is not in the object" {
+    let f = fields_example()?
+    f.remove("no")
+    assert f.text() == "{\"b\":\"1\",\"a\":[\"x\",\"y\"],\"n\":3,\"z\":null}"
+}
+
+test "a new text for a field replaces its value at the same position" {
+    let f = fields_example()?
+    f.set_text("a", "\"q\"")
+    assert f.text() == "{\"b\":\"1\",\"a\":\"\\\"q\\\"\",\"n\":3,\"z\":null}"
+}
+
+test "a new list of texts goes after the other fields" {
+    let f = fields_example()?
+    f.set_texts("l", ["1", "é"])
+    assert f.text() == "{\"b\":\"1\",\"a\":[\"x\",\"y\"],\"n\":3,\"z\":null,\"l\":[\"1\",\"é\"]}"
+}
+
+test "a JSON list has no fields" {
+    let .Err(e) = try test_fields("[1]") else { assert false }
+    assert e.message == "test: the text is not a JSON object"
+}
+
+test "the error of a JSON object without an end starts with the name of the text" {
+    let .Err(bad) = try test_fields("{") else { assert false }
+    assert bad.message.starts_with("test: ")
+}
+
+test "an update replaces the old values of the fields and adds the new fields" {
+    let f = test_fields("{\"a\": \"1\", \"b\": \"2\"}")?
+    f.update(test_fields("{\"b\": \"3\", \"c\": \"4\"}")?)
+    assert f.text() == "{\"a\":\"1\",\"b\":\"3\",\"c\":\"4\"}"
+}
+
+test "two equal JSON texts are the same value" {
+    let f = test_fields("{\"a\": \"1\"}")?
+    assert is_same(f.get("a"), json_texts(["1"]).at_view(0) ?? .Null)
+}
+
+test "two different JSON texts are not the same value" {
+    let f = test_fields("{\"b\": \"3\"}")?
+    assert !is_same(f.get("b"), .Str { value: "2" })
+}
+
+test "a missing value is not the same as null" { assert !is_same(.None, .Null) }
+
+test "a message shows a text between quote marks" { assert shown_json(test_fields("{\"a\": \"classic\"}")?.get("a")) == "'classic'" }
+
+test "a message shows null as None" { assert shown_json(test_fields("{\"b\": null}")?.get("b")) == "None" }
+
+test "a message shows a missing value as None" { assert shown_json(test_fields("{}")?.get("no")) == "None" }
+
+test "a message shows a number without quote marks" { assert shown_json(test_fields("{\"c\": 3}")?.get("c")) == "3" }

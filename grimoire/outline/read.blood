@@ -1,0 +1,178 @@
+/// Read the closed loops of a DXF drawing.
+namespace grimoire
+
+/// Two ends that are nearer than this in mm are the same point.
+priv const JOIN: f64 = 1e-3
+
+/// The points of one entity of a drawing.
+priv struct Chain {
+    priv layer: str
+    priv points: Vec<(f64, f64)>
+    priv is_closed: bool
+}
+
+pub struct DxfOptions {
+    /// Keep only the entities of this layer.
+    pub layer: str = ""
+}
+
+/// The closed loops of the text of a DXF file, in mm. The lines, the arcs, and the open polylines join end to end.
+pub fn read_dxf(text: str, options: DxfOptions = DxfOptions {}) -> Vec<Vec<(f64, f64)>> fails { Error } {
+    let layer = options.layer
+    let all = read_chains(text)?
+    let chains = [c.clone() for c in all if layer.is_empty() || c.layer == layer]
+    let loops = [c.points.clone() for c in chains if c.is_closed]
+    for l in join_chains([c.points.clone() for c in chains if !c.is_closed && c.points.len() >= 2]) { loops.push(l.clone()) }
+    let out = [open_loop(l) for l in loops if l.len() >= 3]
+    if out.is_empty() {
+        let names = dxf_layers(text)?
+        let place = if layer.is_empty() { "" } else { " on the layer \"$layer\"${hint(layer, names)}" }
+        fail Error { message: "the drawing has no closed loop$place" }
+    }
+    out
+}
+
+/// The names of the layers that have entities.
+pub fn dxf_layers(text: str) -> Vec<str> fails { Error } {
+    let out: Vec<str> = []
+    for c in read_chains(text)? { if !out.contains(c.layer) { out.push(c.layer.clone()) } }
+    out.sort()
+    out
+}
+
+/// A loop with no second copy of its first point at the end.
+priv fn open_loop(points: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    let out = points.clone()
+    if out.len() > 1 && distance(out[0], out[out.len() - 1]) <= JOIN { out.truncate(out.len() - 1) }
+    out
+}
+
+/// Join the chains end to end. A chain that does not close gives no loop.
+priv fn join_chains(chains: Vec<Vec<(f64, f64)>>) -> Vec<Vec<(f64, f64)>> {
+    let rest = chains.clone()
+    let loops: Vec<Vec<(f64, f64)>> = []
+    while !rest.is_empty() {
+        let last = rest.len() - 1
+        let now = rest[last].clone()
+        rest.truncate(last)
+        while distance(now[0], now[now.len() - 1]) > JOIN {
+            let end = now[now.len() - 1]
+            let at = rest.find_index({ c => distance(end, c[0]) <= JOIN || distance(end, c[c.len() - 1]) <= JOIN })
+            let .Some(k) = at else { break }
+            let next = if distance(end, rest[k][0]) <= JOIN { rest[k].clone() } else { reversed(rest[k]) }
+            for p in next[1..] { now.push(p) }
+            rest = [rest[i].clone() for i in 0..rest.len() if i != k]
+        }
+        if distance(now[0], now[now.len() - 1]) <= JOIN { loops.push(now) }
+    }
+    loops
+}
+
+priv fn reversed(points: Vec<(f64, f64)>) -> Vec<(f64, f64)> { [points[points.len() - 1 - i] for i in 0..points.len()] }
+
+/// The text of a drawing with one closed polyline for each layer. For the tests.
+priv fn test_drawing(loops: Vec<(str, Vec<(f64, f64)>)>) -> str {
+    let out = "0\nSECTION\n2\nENTITIES\n"
+    for (layer, points) in loops {
+        out.push("0\nLWPOLYLINE\n8\n$layer\n90\n${points.len()}\n70\n1\n")
+        for (x, y) in points { out.push("10\n$x\n20\n$y\n") }
+    }
+    "${out}0\nENDSEC\n0\nEOF\n"
+}
+
+priv const RECT: [(f64, f64); 4] = [(0.0, 0.0), (40.0, 0.0), (40.0, 30.0), (0.0, 30.0)]
+
+/// A drawing with a rectangle on the layer `body` and a triangle on the layer `hole`. For the tests.
+priv fn drawing_test_layers() -> str { test_drawing([("body", [p for p in RECT]), ("hole", [(10.0, 10.0), (20.0, 10.0), (20.0, 20.0)])]) }
+
+test "the layers of a drawing are in the order of their names" {
+    let text = drawing_test_layers()
+    assert dxf_layers(text)? == ["body", "hole"]
+}
+
+test "the drawing reader gives the loops of all the layers" {
+    let text = drawing_test_layers()
+    assert read_dxf(text)?.len() == 2
+}
+
+test "the drawing reader keeps the points of the layer that the caller selects" {
+    let text = drawing_test_layers()
+    assert read_dxf(text, layer: "body")? == [[p for p in RECT]]
+}
+
+test "the drawing reader can select the second layer" {
+    let text = drawing_test_layers()
+    assert read_dxf(text, layer: "hole")?[0].len() == 3
+}
+
+test "an unknown layer of a drawing is an error with a suggestion" {
+    let text = drawing_test_layers()
+    let .Err(e) = try read_dxf(text, layer: "bodi") else { assert false }
+    assert e.message == "the drawing has no closed loop on the layer \"bodi\" (did you mean \"body\"?)"
+}
+
+test "a drawing with no closed loop is an error" {
+    let .Err(e) = try read_dxf("0\nEOF\n") else { assert false }
+    assert e.message == "the drawing has no closed loop"
+}
+
+/// The loops of three lines that make a triangle, and of a line that touches no other line. For the tests.
+priv fn joined_test_lines() -> Vec<Vec<(f64, f64)>> {
+    join_chains([
+        [(0.0, 0.0), (4.0, 0.0)], [(4.0, 3.0), (4.0, 0.0)], [(9.0, 9.0), (8.0, 8.0)], [(4.0, 3.0), (0.0, 0.0005)],
+    ])
+}
+
+test "a line that touches no other line gives no loop" {
+    let loops = joined_test_lines()
+    assert loops.len() == 1
+}
+
+test "three lines that join end to end make a triangle" {
+    let loops = joined_test_lines()
+    assert open_loop(loops[0]).len() == 3
+}
+
+test "an open loop keeps a last point that is 0.002 mm from the first point" {
+    assert open_loop([(1.0, 1.0), (2.0, 1.0), (1.0, 1.002)]).len() == 3
+}
+
+test "an open loop of one point keeps the point" { assert open_loop([(1.0, 1.0)]).len() == 1 }
+
+test "a reversed line starts at its end" { assert reversed([(1.0, 0.0), (2.0, 0.0)]) == [(2.0, 0.0), (1.0, 0.0)] }
+
+test "a drawing with no lines has no joined loops" { assert join_chains([]).is_empty() }
+
+/// The loops of a closed polyline and of three lines that start and end at its corner. For the tests.
+priv fn touching_test_loops() -> Vec<Vec<(f64, f64)>> fails { Error } {
+    let text = "0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n8\na\n70\n1\n10\n0\n20\n0\n10\n10\n20\n0\n10\n10\n20\n10\n"
+    for (x1, y1, x2, y2) in [("0", "0", "0", "-5"), ("0", "-5", "-5", "0"), ("-5", "0", "0", "0")] {
+        text = "${text}0\nLINE\n8\na\n10\n$x1\n20\n$y1\n11\n$x2\n21\n$y2\n"
+    }
+    read_dxf("${text}0\nENDSEC\n0\nEOF\n")?
+}
+
+test "a closed polyline and three lines at its corner are two loops" {
+    let loops = touching_test_loops()?
+    assert loops.len() == 2
+}
+
+test "a closed polyline does not join a line that touches it" {
+    let loops = touching_test_loops()?
+    assert loops[0] == [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)]
+}
+
+test "three lines at the corner of a closed polyline make a triangle" {
+    let loops = touching_test_loops()?
+    assert loops[1].len() == 3
+}
+
+test "an open loop has no copy of its first point at its end" {
+    assert open_loop([(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 0.0)]) == [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0)]
+}
+
+test "a loop without a copy of its first point does not change" {
+    assert open_loop([(0.0, 0.0), (4.0, 0.0), (4.0, 3.0)]) == [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0)]
+}
+
+test "an open loop of two equal points has one point" { assert open_loop([(1.0, 2.0), (1.0, 2.0)]) == [(1.0, 2.0)] }

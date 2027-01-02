@@ -1,0 +1,151 @@
+/// The command `divine`: find a camera for each picture, and keep the cameras in the file `visions.toml`.
+namespace grimoire
+
+/// Find the cameras, and write the file. `everything` also replaces the cameras that a person selected.
+priv fn divine(j: Job, bound: Bound, talismans: Talismans, everything: bool) needs { badbloodcad.Kernel, std.sys.Fs, std.sys.Stdio } fails { Error, badbloodcad.Error } {
+    let rubric = j.page.build.rubric.clone()
+    say("${rubric.chapter.title}${j.page.build.aspect.tag()}: divining with ${rubric.scrying.auto}\n")
+    let album = new_album(bound, talismans, rubric)?
+    let scenes = all_scenes(album, bound, rubric, explode_distance(rubric, box_of([i.solid for i in bound.items])?))
+    let path = "${j.source}/$VISIONS"
+    let text = visions_text(found_views(album.figures, scenes, bound, rubric, everything, Search {})?)
+    match try std.sys.Fs.write(path, std.bytes.of_str(text)) {
+        .Ok(_) => say("wrote $path\n"),
+        .Err(e) => fail Error { message: "can not write $path: $e" },
+    }
+}
+
+/// The views of the file `visions.toml` with the new cameras.
+priv fn found_views(figures: Vec<Body>, scenes: Vec<(str, Scene)>, bound: Bound, rubric: Rubric, everything: bool, search: Search) -> Vec<(str, ViewSpec)> needs { std.sys.Stdio } fails { Error } {
+    let out = rubric.visions.clone()
+    for (key, scene) in scenes {
+        let sight = sight_of(rubric, key, scene.camera)
+        let old = sight.view.camera ?? DEFAULT_CAMERA
+        if sight.is_stored && !everything {
+            say("  $key: stored camera [${general(old.0)}, ${general(old.1)}] stays\n")
+            continue
+        }
+        // a search for all the cameras does not use the zoom and the center of a person
+        let view = if everything { ViewSpec { camera: .Some(old) }.over(rubric.scrying.view) } else { sight.view }
+        let next = ViewSpec { camera: .Some(best_camera(figures, scene, view, rubric.scrying, key, step_text(bound, rubric, key), search)?) }.over(find_view(out, key))
+        match out.find_index({ v => v.0 == key }) {
+            .Some(i) => { out[i].1 = next }
+            .None => out.push((key.clone(), next)),
+        }
+    }
+    out
+}
+
+/// A file system with the folder `/c`, and the work of the command `divine` for it. For the tests.
+priv fn divine_test(tables: str, everything: bool) -> str needs { badbloodcad.Kernel, std.sys.Fs, std.sys.Stdio } fails { Error, badbloodcad.Error, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/c")?
+    let page = test_page("[scrying]\nauto = 'fit'\n[scrying.talismans.lid]\ncamera = [30, 5]\n$tables")?
+    let t = Talismans.of([("lid", badbloodcad.cube(3.0, 2.0, 1.0)?)])
+    let bound = Ritual.of(t)?.bind(page.build.rubric)?
+    divine(Job { page, folder: "", progress: Progress { total: 2 }, source: "/c", file: "", work: .Cameras }, bound, t, everything)?
+    read_text("/c/visions.toml")?
+}
+
+test "the command divine writes the cameras in the folder of the chapter" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, badbloodcad.Kernel.Exact } {
+        let views = read_visions(divine_test("", false)?, "v")?
+        assert [v.0.clone() for v in views] == ["sigil"]
+    }
+}
+
+test "the command divine for all the cameras also writes a camera that a person selected" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, badbloodcad.Kernel.Exact } {
+        let views = read_visions(divine_test("", true)?, "v")?
+        assert [v.0.clone() for v in views] == ["sigil", "talisman:lid"]
+    }
+}
+
+test "the command divine shows the title of the chapter and the search" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, badbloodcad.Kernel.Exact } {
+        let _ = divine_test("", false)?
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.starts_with("x: divining with fit\n")
+    }
+}
+
+test "the command divine shows the file that it writes" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, badbloodcad.Kernel.Exact } {
+        let _ = divine_test("", false)?
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.ends_with("wrote /c/visions.toml\n")
+    }
+}
+
+/// The views after a short search. The rubric has a camera for the rite `one`, and the incantation has a camera for the rite `two`. For the tests.
+priv fn found_test_views(everything: bool) -> Vec<(str, ViewSpec)> needs { badbloodcad.Kernel, std.sys.Stdio } fails { Error, badbloodcad.Error } {
+    let (b, bound, album) = test_album("[rites.one]\ncamera = [-90, 45]\nzoom = 2")?
+    b.rubric.visions = [("sigil", ViewSpec { zoom: .Some(3.0) }), ("rite:gone", ViewSpec { explode: .Some(1.0) })]
+    found_views(album.figures, all_scenes(album, bound, b.rubric, 10.0), bound, b.rubric, everything, few())?
+}
+
+test "the camera search adds only the views that have no camera" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let found = found_test_views(false)?
+        assert [v.0.clone() for v in found] == ["sigil", "rite:gone", "talisman:base", "talisman:top", "unveiling"]
+    }
+}
+
+test "the camera search keeps the zoom of the file visions.toml" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let found = found_test_views(false)?
+        assert found[0].1.zoom == .Some(3.0)
+    }
+}
+
+test "the camera search adds a camera to a view of the file visions.toml" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let found = found_test_views(false)?
+        assert found[0].1.camera is .Some(_)
+    }
+}
+
+test "the camera search does not change the view of a rite that is gone" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let found = found_test_views(false)?
+        assert found[1].1.camera is .None
+    }
+}
+
+/// The text that the camera search shows. For the tests.
+priv fn found_test_log(everything: bool) -> str needs { badbloodcad.Kernel, std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { Error, badbloodcad.Error, std.Malformed } {
+    let _ = found_test_views(everything)?
+    std.sys.Stdio.CaptureControl.stdout_text()?
+}
+
+test "the camera search keeps the camera of the rubric" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let log = found_test_log(false)?
+        assert log.contains("  rite:one: stored camera [-90, 45] stays\n")
+    }
+}
+
+test "the camera search keeps the camera of the incantation" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let log = found_test_log(false)?
+        assert log.contains("  rite:two: stored camera [10, 20] stays\n")
+    }
+}
+
+test "the camera search shows each camera that it finds" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let log = found_test_log(false)?
+        assert log.contains("  sigil: fit camera [")
+    }
+}
+
+test "a search for all the cameras replaces the cameras of the rubric and of the incantation" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let all = found_test_views(true)?
+        assert all.len() == 7
+    }
+}
+
+test "a search for all the cameras does not use the zoom of the rubric" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let all = found_test_views(true)?
+        assert all.any({ v => v.0 == "rite:one" && v.1.camera is .Some(_) && v.1.zoom is .None })
+    }
+}

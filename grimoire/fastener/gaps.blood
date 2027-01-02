@@ -1,0 +1,53 @@
+/// The clearances of the holes for hardware. A different printer or filament can need different values.
+namespace grimoire
+
+/// All the values are in mm.
+@derive(Copy)
+pub struct Gaps {
+    /// Added to the diameter of a head or a washer, if it has a recess.
+    pub head: f64 = HEAD_GAP
+    /// Added to each side of a nut pocket.
+    pub nut: f64 = NUT_GAP
+    /// The hole continues this far past the tip of the screw.
+    pub tip: f64 = TIP_GAP
+    /// Added to the width and the height of the closed pocket of an entrapped item.
+    pub pocket: f64 = ENTRAP_GAP
+    /// Added to the diameter of the hole for a press-fit magnet: 0.2 for PLA, and about 0.3 for PETG.
+    pub magnet: f64 = PRESS_FIT
+    /// Added to the depth of the hole for a press-fit magnet.
+    pub depth: f64 = PRESS_DEPTH
+    /// The ribs of a press-fit hole go to the diameter of the magnet less this value.
+    pub ribs: f64 = RIB_CRUSH
+}
+
+/// A clearance less than 0 makes an item larger than its hole.
+pub fn Gaps.check(g: Gaps, name: str) fails { Error } {
+    for value in [g.head, g.nut, g.tip, g.pocket, g.magnet, g.depth, g.ribs] {
+        if value < 0.0 { fail Error { message: "$name: a gap can not be less than 0" } }
+    }
+}
+
+/// The message of the check. For the tests.
+priv fn gaps_message(g: Gaps) -> str { message_of(try g.check("M3 screw")) }
+
+test "the default gaps are correct" { assert gaps_message(Gaps {}) == "ok" }
+
+test "a gap of 0 is correct" {
+    assert gaps_message(Gaps { head: 0.0, nut: 0.0, tip: 0.0, pocket: 0.0, magnet: 0.0, depth: 0.0, ribs: 0.0 }) == "ok"
+}
+
+test "each gap less than 0 is an error" {
+    let wrong = [
+        Gaps { head: -0.1 }, Gaps { nut: -0.1 }, Gaps { tip: -0.1 }, Gaps { pocket: -0.1 }, Gaps { magnet: -0.1 }, Gaps { depth: -0.1 }, Gaps { ribs: -0.1 },
+    ]
+    for g in wrong { assert gaps_message(g) == "M3 screw: a gap can not be less than 0" }
+}
+
+test "install refuses a gap less than 0" {
+    let result = try install("M3", at: ORIGIN, direction: UP, length: 10.0, gaps: Gaps { head: -1.0 })
+    assert message_of(match result { .Ok(_) => .Ok(()), .Err(e) => .Err(e) }) == "M3x10 socket head screw: a gap can not be less than 0"
+}
+
+test "install_magnet refuses a gap less than 0" {
+    assert magnet_error("6x3", InstallMagnet { gaps: Gaps { magnet: -1.0 }, ..magnet_down() }) == "6x3 mm magnet: a gap can not be less than 0"
+}

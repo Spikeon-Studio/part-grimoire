@@ -1,0 +1,164 @@
+/// The view of a picture, and the cameras that the search examines.
+namespace grimoire
+
+priv struct Sight {
+    priv view: ViewSpec
+    /// True if the rubric, the file `visions.toml`, or the incantation has the camera. The search does not replace it.
+    priv is_stored: bool
+}
+
+/// The view of the rubric, over the camera of the incantation, over the default view.
+priv fn sight_of(rubric: Rubric, key: str, camera: Option<(f64, f64)>) -> Sight {
+    let stored = rubric.stored_view(key).over(ViewSpec { camera })
+    Sight { is_stored: stored.camera is .Some(_), view: stored.over(rubric.scrying.view) }
+}
+
+/// The angles of the search. Each camera is an angle around the part, and an elevation.
+priv struct Search {
+    priv turns: Vec<f64> = [0.0, 20.0, -20.0, 45.0, -45.0, 70.0, -70.0, 90.0, -90.0, 135.0, -135.0, 180.0]
+    priv elevations: Vec<f64> = [30.0, 15.0, 45.0, 60.0, -20.0, -40.0]
+}
+
+/// The cameras of the search around the camera `base`. Only a rite can have a camera from below.
+priv fn candidates(base: (f64, f64), below: bool, search: Search) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    for el in search.elevations {
+        if el < 0.0 && !below { continue }
+        for turn in search.turns {
+            let angle = base.0 + turn + 180.0
+            let camera = (angle - 360.0 * std.f64.floor(angle / 360.0) - 180.0, el)
+            if !out.contains(camera) { out.push(camera) }
+        }
+    }
+    out
+}
+
+/// The angle between two cameras in degrees.
+priv fn camera_angle(a: (f64, f64), b: (f64, f64)) -> f64 {
+    let c = dot(camera_axes(a).forward, camera_axes(b).forward)
+    std.f64.acos(std.f64.max(-1.0, std.f64.min(1.0, c))) * 180.0 / std.f64.PI
+}
+
+/// The view of a picture. The file `visions.toml` has a camera for the rite `lid`, and a zoom for the sigil. For the tests.
+priv fn sight_test(key: str, camera: Option<(f64, f64)>) -> Sight fails { Error } {
+    let r = test_rubric("[scrying]\nexplode = 5\n[rites.lid]\ncenter = [0, 0, 0]")?
+    r.visions = [("rite:lid", ViewSpec { camera: .Some((1.0, 2.0)) }), ("sigil", ViewSpec { zoom: .Some(3.0) })]
+    sight_of(r, key, camera)
+}
+
+test "a camera of the file visions.toml is a stored camera" {
+    let a = sight_test("rite:lid", .Some((9.0, 9.0)))?
+    assert a.is_stored
+}
+
+test "a camera of the file visions.toml replaces the camera of the incantation" {
+    let a = sight_test("rite:lid", .Some((9.0, 9.0)))?
+    assert a.view.camera == .Some((1.0, 2.0))
+}
+
+test "a view with no zoom has the usual zoom 1" {
+    let a = sight_test("rite:lid", .Some((9.0, 9.0)))?
+    assert a.view.zoom == .Some(1.0)
+}
+
+test "a view has the center of the rubric" {
+    let a = sight_test("rite:lid", .Some((9.0, 9.0)))?
+    assert a.view.center == .Some(ORIGIN)
+}
+
+test "a view with no distance has the distance of the table [scrying]" {
+    let a = sight_test("rite:lid", .Some((9.0, 9.0)))?
+    assert a.view.explode == .Some(5.0)
+}
+
+test "a camera of the incantation is a stored camera" {
+    let b = sight_test("talisman:shell", .Some((9.0, 9.0)))?
+    assert b.is_stored
+}
+
+test "a view with no stored camera has the camera of the incantation" {
+    let b = sight_test("talisman:shell", .Some((9.0, 9.0)))?
+    assert b.view.camera == .Some((9.0, 9.0))
+}
+
+test "a view with only a zoom has no stored camera" {
+    let c = sight_test("sigil", .None)?
+    assert !c.is_stored
+}
+
+test "a view with no camera has the default camera" {
+    let c = sight_test("sigil", .None)?
+    assert c.view.camera == .Some((-50.0, 30.0))
+}
+
+test "a view has the zoom of the file visions.toml" {
+    let c = sight_test("sigil", .None)?
+    assert c.view.zoom == .Some(3.0)
+}
+
+test "a view with no center uses the middle of the scene" {
+    let c = sight_test("sigil", .None)?
+    assert c.view.center is .None
+}
+
+test "the usual search with cameras from below has 72 cameras" {
+    let all = candidates((-50.0, 30.0), true, Search {})
+    assert all.len() == 72
+}
+
+test "the first camera of the usual search is its start" {
+    let all = candidates((-50.0, 30.0), true, Search {})
+    assert all[0] == (-50.0, 30.0)
+}
+
+test "each camera of the search has an angle from -180 to 180 degrees" {
+    let all = candidates((-50.0, 30.0), true, Search {})
+    assert all.all({ c => c.0 >= -180.0 && c.0 < 180.0 })
+}
+
+test "the usual search with no cameras from below has 48 cameras" {
+    let above = candidates((-50.0, 30.0), false, Search {})
+    assert above.len() == 48
+}
+
+test "a search with no cameras from below has only cameras from above" {
+    let above = candidates((-50.0, 30.0), false, Search {})
+    assert above.all({ c => c.1 > 0.0 })
+}
+
+test "a turn of 135 degrees goes from -50 to 85 degrees" {
+    let above = candidates((-50.0, 30.0), false, Search {})
+    assert above[9] == (85.0, 30.0)
+}
+
+test "a turn of -135 degrees goes from -50 to 175 degrees" {
+    let above = candidates((-50.0, 30.0), false, Search {})
+    assert above[10] == (175.0, 30.0)
+}
+
+test "a turn of 180 degrees goes from -50 to 130 degrees" {
+    let above = candidates((-50.0, 30.0), false, Search {})
+    assert above[11] == (130.0, 30.0)
+}
+
+test "the search has each camera only one time" {
+    assert candidates((0.0, 0.0), true, Search { turns: [180.0, -180.0], elevations: [30.0] }) == [(-180.0, 30.0)]
+}
+
+test "the turns of the usual search are the turns of the Python version" {
+    let s = Search {}
+    assert s.turns == [0.0, 20.0, -20.0, 45.0, -45.0, 70.0, -70.0, 90.0, -90.0, 135.0, -135.0, 180.0]
+}
+
+test "the elevations of the usual search are the elevations of the Python version" {
+    let s = Search {}
+    assert s.elevations == [30.0, 15.0, 45.0, 60.0, -20.0, -40.0]
+}
+
+test "the angle between the front and the side is 90 degrees" { assert std.f64.abs(camera_angle((0.0, 0.0), (90.0, 0.0)) - 90.0) < 1e-9 }
+
+test "the angle between two equal cameras is 0 degrees" { assert camera_angle((10.0, 20.0), (10.0, 20.0)) < 1e-5 }
+
+test "the angle between two cameras with the same turn is the difference of their elevations" {
+    assert std.f64.abs(camera_angle((30.0, 10.0), (30.0, 55.0)) - 45.0) < 1e-9
+}

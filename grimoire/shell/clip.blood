@@ -1,0 +1,174 @@
+/// A back cover with no screws: hinge lugs at one edge, and a latch with a tooth at the opposite edge.
+///
+/// To attach the cover, put the lugs into their slots, turn the cover down, and push the latch edge until it clicks. To
+/// remove it, push the latch strip in with a screwdriver, then lift the latch edge.
+namespace grimoire
+
+priv const RELEASE: (f64, f64) = (6.0, 1.5)
+priv const LATCH_SLOT: (f64, f64) = (50.0, 1.5)
+
+pub struct Clip {
+    /// Points near the edge of the cover. A hinge lug goes out from the edge at each point, into a slot of the recess.
+    pub lugs: Vec<(f64, f64)>
+    /// A point near the opposite edge. A tooth goes out from the edge there, and it clicks into a notch.
+    pub latch: (f64, f64)
+    /// The length and the depth of a notch next to the latch, for a small flat screwdriver.
+    pub release: (f64, f64) = RELEASE
+    /// The length and the width of the slot that makes the latch strip flexible.
+    pub slot: (f64, f64) = LATCH_SLOT
+}
+
+/// The clearance around the lugs and the tooth.
+priv const CLIP_FIT: f64 = 0.2
+
+/// The cover plate with its lugs and its tooth, less the slot of the latch strip. `face` is the height of its outer face,
+/// and `top` is the height of its inner face.
+priv fn clip_cover(outline: badbloodcad.Shape, clip: Clip, face: f64, top: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let adds = at_lugs(outline, clip.lugs, lug(face, top, 0.0)?)?
+    adds.push(at_edge(tooth(face)?, edge_point(outline, clip.latch)?)?)
+    let slot = slab(latch_slot(outline, clip.latch, clip.slot)?, face - 1.0, top + 1.0)?
+    slab(outline, face, top)?.add(badbloodcad.compose(adds)?)?.cut(slot)?
+}
+
+/// The cuts in the part: a slot for each lug, a notch for the tooth, and the notch for the screwdriver.
+priv fn clip_room(recess: badbloodcad.Shape, clip: Clip, face: f64, top: f64) -> Vec<badbloodcad.Solid> needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let tools = at_lugs(recess, clip.lugs, lug(face, top, CLIP_FIT)?)?
+    tools.push(at_edge(notch(face)?, edge_point(recess, clip.latch)?)?)
+    let (long, depth) = clip.release
+    let beside = along_edge(recess, clip.latch, [TOOTH_LENGTH / 2.0 + 2.0 + long / 2.0])?[0]
+    let release = badbloodcad.cube(depth + 1.0, long, top - face + 1.0)?.translate(x: -depth, y: -long / 2.0, z: face - 1.0)?
+    tools.push(at_edge(release, EdgePoint { at: beside.at, normal: (-beside.normal.0, -beside.normal.1) })?)
+    tools
+}
+
+/// A lug at the edge point of each point.
+priv fn at_lugs(outline: badbloodcad.Shape, points: Vec<(f64, f64)>, lug: badbloodcad.Solid) -> Vec<badbloodcad.Solid> needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let out: Vec<badbloodcad.Solid> = []
+    for p in points { out.push(at_edge(lug, edge_point(outline, p)?)?) }
+    out
+}
+
+/// Put a solid at an edge point. The inside of the shape is at +x of the solid, and the edge is along y.
+priv fn at_edge(s: badbloodcad.Solid, e: EdgePoint) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    s.rotate(z: std.f64.atan2(-e.normal.1, -e.normal.0) * 180.0 / std.f64.PI)?.translate(x: e.at.0, y: e.at.1)?
+}
+
+test "at_edge turns the x axis of a solid into the shape" {
+    provide { badbloodcad.Kernel.Exact } {
+        let bar = badbloodcad.cube(3.0, 1.0, 1.0)?
+        assert is_like(at_edge(bar, EdgePoint { at: (10.0, 5.0), normal: (0.0, -1.0) })?, 3.0, [9.0, 5.0, 0.0, 10.0, 8.0, 1.0])?
+    }
+}
+
+/// A lug of 3 x 1 x 1 mm at the left edge and at the right edge of the test plan. For the tests.
+priv fn clip_two_lugs() -> Vec<badbloodcad.Solid> needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    at_lugs(test_plan()?, [(-60.0, 0.0), (60.0, 0.0)], badbloodcad.cube(3.0, 1.0, 1.0)?)?
+}
+
+test "at_lugs makes one lug for each point" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert clip_two_lugs()?.len() == 2
+    }
+}
+
+test "a lug of at_lugs goes into the shape from the edge" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(clip_two_lugs()?[0], 3.0, [-55.0, 0.0, 0.0, -52.0, 1.0, 1.0])?
+    }
+}
+
+test "at_lugs puts a lug at the edge that is the nearest to its point" {
+    provide { badbloodcad.Kernel.Exact } {
+        let two = clip_two_lugs()?
+        assert is_near(two[0].bounds()?.x0, -55.0) && is_near(two[1].bounds()?.x1, 55.0)
+    }
+}
+
+test "the usual notch for the screwdriver is 6 mm long and 1.5 mm deep" { assert Clip { lugs: [], latch: (0.0, 0.0) }.release == (6.0, 1.5) }
+
+test "the usual slot of the latch is 50 mm long and 1.5 mm wide" { assert Clip { lugs: [], latch: (0.0, 0.0) }.slot == (50.0, 1.5) }
+
+test "the clearance around the lugs and the tooth is 0.2 mm" { assert CLIP_FIT == 0.2 }
+
+/// Two lugs at the edge y = 35, and a latch at the edge y = -35. For the tests.
+priv fn clip_test() -> Clip { Clip { lugs: [(-30.0, 35.0), (30.0, 35.0)], latch: (0.0, -35.0) } }
+
+test "a clip with two lugs has a cut for each lug, for the tooth, and for the screwdriver" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert clip_room(test_plan()?, clip_test(), 0.0, 3.0)?.len() == 4
+    }
+}
+
+/// The parts of a clip cover that go past the outline. For the tests.
+priv fn clip_past_edge() -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let outline = test_plan()?
+    clip_cover(outline, clip_test(), 0.0, 3.0)?.cut(slab(outline, -1.0, 4.0)?)?
+}
+
+test "the lugs and the tooth of a clip cover go past its outline" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert clip_past_edge()?.volume()? > 10.0
+    }
+}
+
+test "the lugs and the tooth of a clip cover fit in their cuts" {
+    provide { badbloodcad.Kernel.Exact } {
+        let tools = clip_room(test_plan()?, clip_test(), 0.0, 3.0)?
+        assert clip_past_edge()?.cut(badbloodcad.compose(tools)?)?.volume()? < 1e-6
+    }
+}
+
+test "a clip cover goes from the height of its outer face to the height of its inner face" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = clip_cover(test_plan()?, clip_test(), 2.0, 6.0)?.bounds()?
+        assert is_near(b.z0, 2.0) && is_near(b.z1, 6.0)
+    }
+}
+
+test "the slot of a clip cover has the length and the width that the clip gives" {
+    provide { badbloodcad.Kernel.Exact } {
+        let outline = test_plan()?
+        let slot = slab(outline, 0.0, 3.0)?.cut(clip_cover(outline, Clip { slot: (30.0, 2.0), ..clip_test() }, 0.0, 3.0)?)?.bounds()?
+        assert is_near(slot.x1 - slot.x0, 30.0) && is_near(slot.y1 - slot.y0, 2.0)
+    }
+}
+
+/// The box of the notch for a screwdriver of 10 x 2 mm, for a cover from the height 1 to the height 4. For the tests.
+priv fn clip_release() -> badbloodcad.Bounds needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    clip_room(test_plan()?, Clip { release: (10.0, 2.0), ..clip_test() }, 1.0, 4.0)?[3].bounds()?
+}
+
+test "the notch for the screwdriver has the length that the clip gives" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = clip_release()?
+        assert is_near(b.x1 - b.x0, 10.0)
+    }
+}
+
+test "the notch for the screwdriver goes out of the recess by the depth that the clip gives" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(clip_release()?.y0, -37.0)
+    }
+}
+
+test "the notch for the screwdriver goes from 1 mm below the outer face to the inner face" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = clip_release()?
+        assert is_near(b.z0, 0.0) && is_near(b.z1, 4.0)
+    }
+}
+
+test "the slot of a clip cover goes through the cover" {
+    provide { badbloodcad.Kernel.Exact } {
+        let outline = test_plan()?
+        let slot = slab(outline, 0.0, 3.0)?.cut(clip_cover(outline, clip_test(), 0.0, 3.0)?)?.bounds()?
+        assert is_near(slot.z0, 0.0) && is_near(slot.z1, 3.0)
+    }
+}
+
+test "the notch for the screwdriver is 2 mm from the tooth" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = clip_release()?
+        assert is_near(std.f64.abs(b.x0 + b.x1) / 2.0, TOOTH_LENGTH / 2.0 + 2.0 + 5.0)
+    }
+}
