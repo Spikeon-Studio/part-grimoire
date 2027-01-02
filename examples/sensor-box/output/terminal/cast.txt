@@ -8,7 +8,7 @@ Sensor Box v1.0 → sensor-box/pages/sensor-box
 [5/12] the bound form — 0.1 s
 [6/12] sigil and illuminations — 0.2 s  scrying soft
 [7/12] rites (exploded views) — 1.5 s  3 rites
-[8/12] manifestation with the familiar (Bambu Studio) — 3.1 s  docker, 0 h 49 min, 31.3 g
+[8/12] manifestation with the familiar (Bambu Studio) — 3.1 s  docker, 0 h 54 min, 31.3 g
 [9/12] reagents (BOM) — 0.0 s  $1.06, no price: M2x6 screw, Sensor board
 [10/12] the guide — 1.5 s  HTML and PDF
 [11/12] page text and colophon — 0.0 s

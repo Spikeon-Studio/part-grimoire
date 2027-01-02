@@ -2,10 +2,10 @@
   "name": "mantis",
   "version": "1.6",
   "variant": {},
-  "build_hash": "163702ae02102cfc1fb0448fb5cea01cbafe091f14497ee4b539917d91892741",
+  "build_hash": "09b28e056c08c7b5bd9925a0959dc33a22b116d34a18a2338eafefa33119c934",
   "author": "Spikeon Studio",
   "license": "ExoGuitar Free Parts License",
-  "part-grimoire": "2.0.0",
+  "part-grimoire": "2.1.0",
   "auto": "off",
   "cameras": {
     "sigil": {
@@ -130,9 +130,9 @@
   },
   "warnings": [],
   "slice": {
-    "seconds": 41620.0,
-    "time": "11 h 34 min",
-    "grams": 596.74,
+    "seconds": 42515.0,
+    "time": "11 h 49 min",
+    "grams": 596.56,
     "plates": 3,
     "each": [
       {
@@ -140,9 +140,9 @@
           "upper-left.stl",
           "right.stl"
         ],
-        "seconds": 22569.0,
-        "time": "6 h 16 min",
-        "grams": 321.29
+        "seconds": 22874.0,
+        "time": "6 h 21 min",
+        "grams": 321.23
       },
       {
         "files": [
@@ -150,36 +150,36 @@
           "treble-horn.stl",
           "upper-left-cover.stl"
         ],
-        "seconds": 14849.0,
-        "time": "4 h 7 min",
-        "grams": 215.23
+        "seconds": 15144.0,
+        "time": "4 h 12 min",
+        "grams": 215.17
       },
       {
         "files": [
           "right-cover.stl",
           "lower-left-cover.stl"
         ],
-        "seconds": 4202.0,
-        "time": "1 h 10 min",
-        "grams": 60.22
+        "seconds": 4497.0,
+        "time": "1 h 15 min",
+        "grams": 60.16
       }
     ]
   },
   "files": {
     "parts/upper-left.stl": "dcd61b893abc0c479742632c33c2150f",
-    "parts/upper-left.step": "5ac109b8b5db08380d22434b7a95ce38",
+    "parts/upper-left.step": "0342574cf1165c4e79367b642de77dcf",
     "parts/lower-left.stl": "a27d491f62daa989aa3de883b347b383",
-    "parts/lower-left.step": "91bdfc7b7039848e7634fcbb5a859bdc",
+    "parts/lower-left.step": "33f843dcee3219aa4d2dad63c6c7a8ac",
     "parts/right.stl": "d413a67ff3a0dfc341b08ecad61eaaa6",
-    "parts/right.step": "da88cd3f5fff276e514836bdada48df7",
+    "parts/right.step": "786496fa1f3719c965a7357f11f3602a",
     "parts/treble-horn.stl": "d5fd59eea13b1cd58d6647a789622bbd",
-    "parts/treble-horn.step": "e2e35bfc59f8c26c1c3f8c26957e8b86",
+    "parts/treble-horn.step": "22bd763fe98a7f0a8f47e8febceb7b3d",
     "parts/upper-left-cover.stl": "a5170735468ed9aafba5b5c260f5fe3c",
-    "parts/upper-left-cover.step": "74bf0eab67d27353ce444215ccc46418",
+    "parts/upper-left-cover.step": "7cffeff1bbc644142985cd64c219a8f9",
     "parts/lower-left-cover.stl": "70c5b4479d28b5ff3db9f708a777655a",
-    "parts/lower-left-cover.step": "4373bfce73a492fb7dba2836bc1510f2",
+    "parts/lower-left-cover.step": "1b6aea01fd5c9334dc1b92568e526a3d",
     "parts/right-cover.stl": "b9db54aa993d4efe51a6bb806bb4c106",
-    "parts/right-cover.step": "a2d2798855df893c1ea55f04ecf731a7",
+    "parts/right-cover.step": "841e7e14ad7d5566466cb3cbbbacdc68",
     "outlines/upper-left.dxf": "a39f86650c621e460f4914a1d35fc652",
     "outlines/lower-left.dxf": "2568d6ffab6d366c9f07580580d97e51",
     "outlines/right.dxf": "e8d0bd5f4d6761fe87b90fa3590f663e",
@@ -188,8 +188,8 @@
     "outlines/lower-left-cover.dxf": "22ae62aff641deeb7c826dabec791d2d",
     "outlines/right-cover.dxf": "040db88fa46402521ecb5570ac6495d2",
     "assembly/mantis.stl": "297af4d8f91c653248e32822d20871ca",
-    "assembly/mantis.3mf": "ac9e77938304f0344993c33595e1342d",
-    "assembly/mantis.step": "03f90369a10f43ac77d80ac3449b204b",
+    "assembly/mantis.3mf": "f5f4d6774eb0793296d1032605c0b100",
+    "assembly/mantis.step": "01001d8a11b801996ffb4dc36ea8c4d4",
     "images/thumbnail.png": "fb0aada57aace02c1f72e26b83385a74",
     "images/parts/upper-left.png": "3f72e3de4a5a9a2e86f9b0930f093967",
     "images/parts/lower-left.png": "c9542f2d76b3a29cc96641ac1ea3a1ea",
@@ -207,11 +207,11 @@
     "images/steps/07-rails.png": "2960d8be9080e12aa57a38841f2e30a1",
     "images/steps/08-covers.png": "2aefaae02bc7f90b42b4bca89f7a2258",
     "images/exploded.png": "4a9b5435abe3fe4a384cccabba84c4cd",
-    "print/mantis.3mf": "280cf4ec07358cd47d77bcbdc7a32146",
-    "print/mantis.gcode.3mf": "07e50583e647a03c7102f303b4bd8f18",
+    "print/mantis.3mf": "c9c086e832b55a1b74210ea2c7547e0a",
+    "print/mantis.gcode.3mf": "936bfc9ee9c9f9ba8caba66fe45b2cae",
     "bom.csv": "f2db6ca8e83b4313e62f9955c57f5417",
     "bom.json": "b00edb41850cdacc904357abe06f74a7",
     "bom.md": "d39de58cb73ac528d1937d0737fb4f3e",
-    "README.md": "cc6036570b12a01b5fe87c3848b6b283"
+    "README.md": "e92404c0139191f5c93312b409f47933"
   }
 }

@@ -1,8 +1,10 @@
 """Cast a chapter with the Python version for a comparison. The parameters are those of `python -m partgrimoire`.
 
-This program changes two things:
+This program changes three things:
 - The Python version fills a flat face with the color of the edge lines if the camera sees it almost from the side. The
   Blood version does not have this fault. Here Python also gives the face its correct color.
+- The Python version does not read the key `include` of a profile of the slicer, so its print files do not have the start
+  G-code of the printer. Here Python also reads it.
 - Python makes each picture in its own process, because one after the other needs many minutes.
 """
 import math
@@ -15,7 +17,7 @@ os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 
 import numpy as np
 from badcad import Solid
-from partgrimoire import cast, cli, guide, scrying
+from partgrimoire import cast, cli, familiar, guide, scrying
 
 PROCESSES = int(os.environ.get('PARITY_PROCESSES', 6))      # for each chapter
 # the points of a Python mesh have an error of about 0.00001 mm
@@ -52,6 +54,22 @@ def edges(normals, oid, z, depth_step, crease_angle=35.0):
         e[a] |= hit
         e[b] |= hit
     return e
+
+
+def with_templates(flat):
+    """The same as `Presets.flat`, but with the values of the profiles that `include` names. See `presets.blood`."""
+    def run(presets, kind, name):
+        profile = presets.index.get((kind, name), {})
+        if not profile.get('include'):
+            return flat(presets, kind, name)
+        out = run(presets, kind, profile['inherits']) if profile.get('inherits') else {}
+        for template in profile['include']:
+            out.update(flat(presets, kind, template))
+        out.update(profile)
+        for key in ('include', 'inherits'):
+            out.pop(key, None)
+        return out
+    return run
 
 
 def wait(most=0):
@@ -104,6 +122,7 @@ def after_the_pictures(function):
 if __name__ == '__main__':
     scrying._buffers = remember_triangles(scrying._buffers)
     scrying.edges = edges
+    familiar.Presets.flat = with_templates(familiar.Presets.flat)
     Solid.mesh_arrays = keep_mesh(Solid.mesh_arrays)
     cast.Seer.render = in_process(cast.Seer.render, lambda seer, scene, *_: [o.solid for o in scene.objects], 'soft')
     cast.draw_figure = in_process(cast.draw_figure, lambda seer, name, figure, path: [solid for _, solid, _ in figure.objects])

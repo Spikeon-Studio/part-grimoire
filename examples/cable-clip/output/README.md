@@ -15,8 +15,8 @@ A clip that holds one cable under a desk. It attaches with one screw and has a m
 | Filament (PETG, solid volume, 100 % infill) | 6.8 g |
 | Cost of the parts | $0.42 |
 | cable | 6 |
-| Print time (Bambu Lab P1S 0.4 nozzle) | 0 h 14 min |
-| Filament from the slicer | 4.0 g |
+| Print time (Bambu Lab P1S 0.4 nozzle) | 0 h 20 min |
+| Filament from the slicer | 4.1 g |
 
 ## Printed parts
 
@@ -91,4 +91,4 @@ You need:
 | [README.md](README.md) | the page text (documentation) |
 | [build.json](build.json) | the build record: build hash, cameras, warnings, and file checksums |
 
-Made by part-grimoire. Build hash: `a2f55b55191b`.
+Made by part-grimoire. Build hash: `9deafa6ab5a6`.

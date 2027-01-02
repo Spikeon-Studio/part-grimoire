@@ -26,8 +26,8 @@ The cast also writes the instructions. This is part of the page text that it wro
 > | Property | Value |
 > | --- | --- |
 > | Overall size | 26.0 × 14.0 × 19.8 mm |
-> | Print time (Bambu Lab P1S 0.4 nozzle) | 0 h 14 min |
-> | Filament from the slicer | 4.0 g |
+> | Print time (Bambu Lab P1S 0.4 nozzle) | 0 h 20 min |
+> | Filament from the slicer | 4.1 g |
 > | Cost of the parts | $0.42 |
 >
 > **Bill of materials**
@@ -159,7 +159,7 @@ My Box v1.0 → my-box/pages/my-box
 [5/11] the bound form — 0.4 s
 [6/11] sigil and illuminations — 0.3 s  scrying soft
 [7/11] rites (exploded views) — 0.8 s  2 rites
-[8/11] manifestation with the familiar (Bambu Studio) — 3.0 s  docker, 0 h 21 min, 11.9 g
+[8/11] manifestation with the familiar (Bambu Studio) — 3.0 s  docker, 0 h 26 min, 11.9 g
 [9/11] reagents (BOM) — 0.0 s  $1.15
 [10/11] page text and colophon — 0.2 s
 [11/11] the spell (zip of the page) — 0.1 s  my-box.zip
