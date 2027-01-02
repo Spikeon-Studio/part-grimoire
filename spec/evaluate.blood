@@ -28,7 +28,7 @@ pub fn Machine.eval(mut m: Machine, at: u64, frame: u64) -> Value needs { World 
         }
         .All(links) => m.first_with(false, links, frame)?
         .Any(links) => m.first_with(true, links, frame)?
-        .Compare(first, links) => .Flag(m.compare(first, links, frame)?)
+        .Compare(first, links) => m.compare(first, links, frame)?
         .Choice(condition, yes, no) => {
             let is_yes = m.is_true(condition, frame)?
             m.eval(if is_yes { yes } else { no }, frame)?
@@ -90,7 +90,7 @@ priv fn Machine.in_format(mut m: Machine, value: Value, format: Value) -> str fa
 
 pub fn Machine.is_true(mut m: Machine, at: u64, frame: u64) -> bool needs { World } fails { Error, badbloodcad.Error } {
     let value = m.eval(at, frame)?
-    m.heap.is_true(value)
+    m.heap.is_true(value)?
 }
 
 /// The values of a list. `*a` gives each entry of `a`.
@@ -112,24 +112,26 @@ priv fn Machine.first_with(mut m: Machine, want: bool, links: Links, frame: u64)
     let value: Value = .Nothing
     for i in links.start..links.end {
         value = m.eval(m.code.linked(i), frame)?
-        if m.heap.is_true(value) == want { return value }
+        if m.heap.is_true(value)? == want { return value }
     }
     value
 }
 
-/// `a < b < c` is true if each comparison is true.
-pub fn Machine.compare(mut m: Machine, first: u64, links: Links, frame: u64) -> bool
+/// `a < b < c` is true if each comparison is true. The comparison of an array gives an array of truth values.
+pub fn Machine.compare(mut m: Machine, first: u64, links: Links, frame: u64) -> Value
     needs { World } fails { Error, badbloodcad.Error } {
     let left = m.eval(first, frame)?
+    let found: Value = .Flag(true)
     let at = links.start
     while at < links.end {
         let .Operator(op) = m.code.node(m.code.linked(at)) else { fail .Bad { message: "this is not a comparison" } }
         let right = m.eval(m.code.linked(at + 1), frame)?
-        if !m.heap.compare(op, left, right)? { return false }
+        found = m.heap.array_compare(op, left, right)? ?? .Flag(m.heap.compare(op, left, right)?)
         left = right
         at += 2
+        if at < links.end && !m.heap.is_true(found)? { return found }
     }
-    true
+    found
 }
 
 pub fn Machine.table(mut m: Machine, links: Links, frame: u64) -> Value needs { World } fails { Error, badbloodcad.Error } {

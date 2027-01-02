@@ -276,9 +276,13 @@ priv fn answer(mut m: Machine, program: u64, text: str) -> str needs { World } {
 }
 
 /// The expressions of the example that do not have the given values, one on each line.
-priv fn differences(rows: Vec<(str, str)>) -> str needs { World } fails { Error } {
+priv fn differences(rows: Vec<(str, str)>) -> str needs { World } fails { Error } { differences_with([], rows)? }
+
+/// The same as `differences`, for expressions that can also use these arrays.
+priv fn differences_with(arrays: Vec<(str, Vec<f64>)>, rows: Vec<(str, str)>) -> str needs { World } fails { Error } {
     let m = Machine.new()
     let program = load_text(mut m, EXAMPLE_FOLDER, "cat_slot_box", EXAMPLE)?
+    for (name, values) in arrays { m.set(m.programs[program].globals, m.heap.intern(name), m.heap.array(values.clone())) }
     let out = ""
     for (text, want) in rows {
         let found = answer(mut m, program, text)

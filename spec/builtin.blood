@@ -2,12 +2,12 @@
 namespace spec
 
 /// The names of the functions. `Machine.builtin` runs them.
-priv const BUILTINS: [str; 84] = [
+priv const BUILTINS: [str; 87] = [
     "abs", "acos", "all", "along_x", "along_y", "along_z", "any", "asin", "atan", "atan2", "bool", "both_sides", "box2",
-    "ceil", "circle", "copysign", "corner_round", "cos", "degrees", "dict", "dist", "distinct", "dxf", "ends", "engine",
+    "ceil", "circle", "copysign", "corner_round", "cos", "degrees", "dict", "dist", "distinct", "draft_cylinders", "dxf", "edges", "ends", "engine",
     "enumerate", "exists", "filter", "flatten", "float", "floor", "frozenset", "get", "here", "hypot", "index", "int",
     "is_plan", "items", "join", "keys", "kind_of", "len", "list", "map", "max", "merge", "meta", "min", "mirror_x", "part",
-    "partial", "polygon", "ptp", "radians", "range", "read_json", "record", "replace", "repr", "reversed", "round",
+    "partial", "polygon", "ptp", "radians", "range", "read_json", "record", "replace", "repr", "reversed", "round", "round_edges",
     "rounded_rect", "set", "setitem", "sibling", "sin", "slice", "sorted", "split", "sqrt", "starts", "str", "sum", "tan",
     "toward", "tuple", "union_all", "values", "with_engine", "with_params", "without", "z_slab", "zip",
 ]
@@ -64,6 +64,7 @@ priv fn Heap.arithmetic(mut h: Heap, name: str, args: Arguments) -> Option<Value
     match name {
         "abs" => {
             let v = args.one(name)?
+            if v is .Array(at) { return .Some(h.array([std.f64.abs(x) for x in h.arrays[at].values])) }
             if v.as_whole() is .Some(n) { return .Some(.Whole(std.i64.abs(n))) }
             .Some(.Number(std.f64.abs(v.number("the value of abs()")?)))
         }
@@ -191,7 +192,7 @@ pub fn Heap.data(mut h: Heap, name: str, args: Arguments) -> Option<Value> fails
         "float" => h.decimal_number(args.one(name)?)?
         "str" => h.text(h.plain(args.one(name)?))
         "repr" => h.text(h.shown(args.one(name)?))
-        "bool" => .Flag(h.is_true(args.one(name)?))
+        "bool" => .Flag(h.is_true(args.one(name)?)?)
         "range" => h.range(args)?
         "tuple" | "list" | "distinct" | "set" | "frozenset" | "reversed" => {
             let list: Vec<Value> = if args.values.is_empty() { [] } else { h.list_of(args.one(name)?, "the value of $name()")? }
@@ -201,7 +202,7 @@ pub fn Heap.data(mut h: Heap, name: str, args: Arguments) -> Option<Value> fails
         "all" | "any" => {
             let list = h.list_of(args.one(name)?, "the value of $name()")?
             let found = name == "all"
-            for v in list { if h.is_true(v) != found { return .Some(.Flag(!found)) } }
+            for v in list { if h.is_true(v)? != found { return .Some(.Flag(!found)) } }
             .Flag(found)
         }
         "zip" => {
@@ -401,7 +402,7 @@ priv fn Machine.higher(mut m: Machine, name: str, args: Arguments, frame: u64) -
             let b = args.bind(name, ["values", "key", "reverse"])?
             let list = b.list("values", mut m.heap)?
             let keys = m.keys_of(list, b.value("key"), frame)?
-            let ranks = m.heap.ranks(keys, b.flag("reverse", false, m.heap))?
+            let ranks = m.heap.ranks(keys, b.flag("reverse", false, m.heap)?)?
             m.heap.items([list[i] for i in ranks])
         }
         "map" => {
@@ -421,7 +422,7 @@ priv fn Machine.higher(mut m: Machine, name: str, args: Arguments, frame: u64) -
             let found: Vec<Value> = []
             for v in m.heap.list_of(list, "the value of filter()")? {
                 let answer = m.call(function, Arguments { values: [v], names: [] }, frame)?
-                if m.heap.is_true(answer) { found.push(v) }
+                if m.heap.is_true(answer)? { found.push(v) }
             }
             m.heap.items(found)
         }
@@ -489,6 +490,7 @@ pub fn Machine.builtin(mut m: Machine, name: str, args: Arguments, frame: u64) -
     if m.higher(name, args, frame)? is .Some(v) { return v }
     if m.heap.drawing(name, args)? is .Some(v) { return v }
     if m.heap.sketch(name, args)? is .Some(v) { return v }
+    if m.edge_function(name, args, frame)? is .Some(v) { return v }
     if m.file_function(name, args, m.frames[frame].program)? is .Some(v) { return v }
     fail .Missing { name: name.clone() }
 }

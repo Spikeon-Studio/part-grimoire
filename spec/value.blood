@@ -12,6 +12,8 @@ pub enum Value {
     Text(u64)
     /// A list or a tuple. Nothing can change it.
     Items(u64)
+    /// A row of numbers, as an array of numpy.
+    Array(u64)
     Table(u64)
     /// Named values that nothing can change. `r.width` is a value of the record `r`.
     Record(u64)
@@ -66,10 +68,11 @@ pub struct Heap {
     priv places: Map<str, u64>
     priv lists: Vec<Vec<Value>>
     priv tables: Vec<Vec<(Value, Value)>>
+    priv arrays: Vec<Array>
 }
 
 pub fn Heap.new() -> Heap {
-    Heap { reads: Reads { files: [], folders: [] }, texts: [], places: Map.new(), lists: [], tables: [] }
+    Heap { reads: Reads { files: [], folders: [] }, texts: [], places: Map.new(), lists: [], tables: [], arrays: [] }
 }
 
 /// The number of a text. Two equal texts have the same number.
@@ -117,6 +120,7 @@ pub fn Value.kind(v: Value) -> str {
         .Whole(_) | .Number(_) => "a number"
         .Text(_) => "text"
         .Items(_) => "a list"
+        .Array(_) => "an array"
         .Table(_) => "a dict"
         .Record(_) => "a record"
         .Slice(_) => "a slice"
@@ -179,6 +183,7 @@ pub fn Heap.str_of(h: Heap, v: Value, what: str) -> str fails { Error } {
 pub fn Heap.list_of(mut h: Heap, v: Value, what: str) -> Vec<Value> fails { Error } {
     match v {
         .Items(at) => h.list_at(at)
+        .Array(at) => [h.arrays[at].entry(i) for i in 0..h.arrays[at].values.len()]
         .Table(at) => [p.0 for p in h.tables[at]]
         .Text(at) => {
             let out: Vec<Value> = []
@@ -227,19 +232,24 @@ pub fn Heap.points(mut h: Heap, v: Value, what: str) -> Vec<(f64, f64)> fails { 
 pub fn Heap.len(h: Heap, v: Value) -> Option<u64> {
     match v {
         .Items(at) => .Some(h.lists[at].len())
+        .Array(at) => .Some(h.arrays[at].values.len())
         .Table(at) => .Some(h.tables[at].len())
         .Text(at) => .Some(std.text.char_count(h.texts[at]))
         _ => .None
     }
 }
 
-/// False for 0, None, and each empty value, as in Python.
-pub fn Heap.is_true(h: Heap, v: Value) -> bool {
+/// False for 0, None, and each empty value, as in Python. An array has a truth value only if it has one entry.
+pub fn Heap.is_true(h: Heap, v: Value) -> bool fails { Error } {
     match v {
         .Nothing => false
         .Flag(b) => b
         .Whole(n) => n != 0
         .Number(x) => x != 0.0
+        .Array(at) => {
+            if h.arrays[at].values.len() != 1 { fail .Bad { message: "an array has no single truth value: use all() or any()" } }
+            h.arrays[at].values[0] != 0.0
+        }
         _ => (h.len(v) ?? 1) != 0
     }
 }
@@ -260,6 +270,7 @@ pub fn Heap.same(h: Heap, a: Value, b: Value) -> bool {
             for i in 0..h.lists[x].len() { if !h.same(h.lists[x][i], h.lists[y][i]) { return false } }
             true
         }
+        (.Array(x), .Array(y)) => h.arrays[x].values == h.arrays[y].values
         (.Table(x), .Table(y)) | (.Record(x), .Record(y)) => {
             if x == y { return true }
             if h.tables[x].len() != h.tables[y].len() { return false }
@@ -322,6 +333,11 @@ priv fn Heap.push_key(h: Heap, mut out: str, v: Value) {
             out.push("(")
             for x in h.lists[t] { h.push_key(mut out, x) }
             (")", 0)
+        }
+        .Array(t) => {
+            out.push("[")
+            for x in h.arrays[t].values { h.push_key(mut out, .Number(x)) }
+            ("]", 0)
         }
         .Table(t) | .Record(t) => {
             out.push("{")
@@ -398,10 +414,10 @@ test "two dicts are equal in each order of their keys" {
 test "None, zero, and an empty list are false" {
     let h = Heap.new()
     let (none, full) = (h.items([]), h.items([.Nothing]))
-    assert !h.is_true(.Nothing)
-    assert !h.is_true(.Number(0.0))
-    assert !h.is_true(none)
-    assert h.is_true(full)
+    assert !h.is_true(.Nothing)?
+    assert !h.is_true(.Number(0.0))?
+    assert !h.is_true(none)?
+    assert h.is_true(full)?
 }
 
 test "the first different entry gives the order of two lists" {

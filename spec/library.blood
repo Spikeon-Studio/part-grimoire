@@ -81,8 +81,8 @@ pub fn Bound.segments(b: Bound, name: str) -> u32 fails { Error } {
     n.to_u32()
 }
 
-pub fn Bound.flag(b: Bound, name: str, fallback: bool, heap: Heap) -> bool {
-    if b.value(name) is .Some(v) { heap.is_true(v) } else { fallback }
+pub fn Bound.flag(b: Bound, name: str, fallback: bool, heap: Heap) -> bool fails { Error } {
+    if b.value(name) is .Some(v) { heap.is_true(v)? } else { fallback }
 }
 
 pub fn Bound.solid(b: Bound, name: str) -> badbloodcad.Solid fails { Error } { b.need(name)?.solid(b.what(name))? }

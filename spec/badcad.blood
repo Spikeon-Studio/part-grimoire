@@ -96,7 +96,7 @@ priv fn Heap.curve(mut h: Heap, v: Value) -> badbloodcad.Curve fails { Error } {
             c[3].number("the angle of an arc")?, c[4].number("the angle of an arc")?,
         )
         "circle" if c.len() == 3 => .Circle(h.point(c[1], "the center of a circle")?, c[2].number("the radius of a circle")?)
-        "poly" if c.len() == 3 => .Points(h.points(c[1], "a point of a curve")?, h.is_true(c[2]))
+        "poly" if c.len() == 3 => .Points(h.points(c[1], "a point of a curve")?, h.is_true(c[2])?)
         "spline" if c.len() == 5 => {
             let weights: Vec<f64> = if c[4] is .Nothing { [] } else { h.numbers(c[4], "a weight of a spline")? }
             .Spline(badbloodcad.Spline {
@@ -121,12 +121,12 @@ priv fn Heap.new_shape(mut h: Heap, name: str, args: Arguments) -> Option<badblo
         "circle" => {
             let b = args.bind(name, ["d", "r", "fn", "outer"])?
             badbloodcad.circle(
-                d: b.number("d", 1.0)?, r: b.number("r", 0.0)?, segments: b.segments("fn")?, outer: b.flag("outer", false, h),
+                d: b.number("d", 1.0)?, r: b.number("r", 0.0)?, segments: b.segments("fn")?, outer: b.flag("outer", false, h)?,
             )?
         }
         "square" => {
             let b = args.bind(name, ["x", "y", "center"])?
-            badbloodcad.square(b.number("x", 1.0)?, b.number("y", 1.0)?, center: b.flag("center", false, h))?
+            badbloodcad.square(b.number("x", 1.0)?, b.number("y", 1.0)?, center: b.flag("center", false, h)?)?
         }
         "polygon" => {
             let b = args.bind(name, ["points", "fill_rule"])?
@@ -135,7 +135,7 @@ priv fn Heap.new_shape(mut h: Heap, name: str, args: Arguments) -> Option<badblo
         "polygons" => {
             let b = args.bind(name, ["loops", "fill_rule", "smooth"])?
             let loops = h.loops(b.need("loops")?, "the loops of polygons()")?
-            badbloodcad.polygons(loops, fill: b.fill(h)?, smooth: b.flag("smooth", false, h))?
+            badbloodcad.polygons(loops, fill: b.fill(h)?, smooth: b.flag("smooth", false, h)?)?
         }
         "hull2d_points" => {
             let b = args.bind(name, ["points"])?
@@ -145,7 +145,7 @@ priv fn Heap.new_shape(mut h: Heap, name: str, args: Arguments) -> Option<badblo
             let b = args.bind(name, ["curves", "join", "largest"])?
             let curves: Vec<badbloodcad.Curve> = []
             for c in b.list("curves", mut h)? { curves.push(h.curve(c)?) }
-            badbloodcad.curves_shape(curves, join: b.number("join", 1e-3)?, largest: b.flag("largest", false, h))?
+            badbloodcad.curves_shape(curves, join: b.number("join", 1e-3)?, largest: b.flag("largest", false, h)?)?
         }
         "Shape" if args.values.is_empty() => badbloodcad.empty_shape()?
         _ => return .None
@@ -159,21 +159,21 @@ priv fn Heap.new_solid(mut h: Heap, name: str, args: Arguments) -> Option<badblo
         "cube" => {
             let b = args.bind(name, ["x", "y", "z", "center"])?
             let (x, y, z) = (b.number("x", 1.0)?, b.number("y", 1.0)?, b.number("z", 1.0)?)
-            badbloodcad.cube(x, y, z, center: b.flag("center", false, h))?
+            badbloodcad.cube(x, y, z, center: b.flag("center", false, h)?)?
         }
         "cylinder" => {
             let b = args.bind(name, ["h", "d", "r", "center", "fn", "outer"])?
             badbloodcad.cylinder(
-                h: b.number("h", 1.0)?, d: b.number("d", 1.0)?, r: b.number("r", 0.0)?, center: b.flag("center", false, h),
-                segments: b.segments("fn")?, outer: b.flag("outer", false, h),
+                h: b.number("h", 1.0)?, d: b.number("d", 1.0)?, r: b.number("r", 0.0)?, center: b.flag("center", false, h)?,
+                segments: b.segments("fn")?, outer: b.flag("outer", false, h)?,
             )?
         }
         "conic" => {
             let b = args.bind(name, ["h", "d1", "d2", "r1", "r2", "center", "fn", "outer"])?
             badbloodcad.conic(
                 h: b.number("h", 1.0)?, d1: b.number("d1", 1.0)?, d2: b.number("d2", 1.0)?, r1: b.number("r1", 0.0)?,
-                r2: b.number("r2", 0.0)?, center: b.flag("center", false, h), segments: b.segments("fn")?,
-                outer: b.flag("outer", false, h),
+                r2: b.number("r2", 0.0)?, center: b.flag("center", false, h)?, segments: b.segments("fn")?,
+                outer: b.flag("outer", false, h)?,
             )?
         }
         "sphere" => {
@@ -203,7 +203,7 @@ priv fn Heap.new_solid(mut h: Heap, name: str, args: Arguments) -> Option<badblo
             let path: Vec<(f64, f64, f64)> = []
             for p in b.list("path", mut h)? { path.push(h.point3(p, "a point of sweep()")?) }
             badbloodcad.sweep(
-                b.shape("shape")?, path, twist: b.number("twist", 0.0)?, closed: b.flag("closed", false, h),
+                b.shape("shape")?, path, twist: b.number("twist", 0.0)?, closed: b.flag("closed", false, h)?,
                 x_axis: b.axis("x_axis", mut h)?,
             )?
         }

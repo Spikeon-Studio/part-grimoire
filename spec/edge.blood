@@ -1,0 +1,258 @@
+/// The functions that select the edges and the faces of a solid, and change them.
+namespace spec
+
+/// An edge is sharp if the surface turns more than this angle (degrees) at the edge.
+priv const SHARP_ANGLE: f64 = 20.0
+/// Two edges make one chain if the direction turns less than this angle (degrees) between them.
+priv const CHAIN_ANGLE: f64 = 35.0
+/// A smaller turn (degrees) between two edges is a smooth connection.
+priv const SMOOTH_ANGLE: f64 = 0.2
+/// Two edges are connected if their ends are nearer than this distance (mm).
+priv const SAME_POINT: f64 = 1e-4
+
+/// An edge in a chain, with the points and the directions of its ends in the direction of the chain.
+@derive(Copy)
+priv struct Link {
+    edge: badbloodcad.Edge
+    is_reversed: bool
+    start: badbloodcad.EdgeEnd
+    end: badbloodcad.EdgeEnd
+}
+
+priv fn reversed_end(e: badbloodcad.EdgeEnd) -> badbloodcad.EdgeEnd {
+    badbloodcad.EdgeEnd { at: e.at, direction: (-e.direction.0, -e.direction.1, -e.direction.2) }
+}
+
+priv fn Link.reversed(k: Link) -> Link {
+    Link { edge: k.edge, is_reversed: !k.is_reversed, start: reversed_end(k.end), end: reversed_end(k.start) }
+}
+
+priv fn is_same_point(a: (f64, f64, f64), b: (f64, f64, f64)) -> bool {
+    std.f64.hypot(std.f64.hypot(a.0 - b.0, a.1 - b.1), a.2 - b.2) < SAME_POINT
+}
+
+/// The angle (degrees) between the directions of two ends.
+priv fn turn_between(a: badbloodcad.EdgeEnd, b: badbloodcad.EdgeEnd) -> f64 {
+    let (p, q) = (a.direction, b.direction)
+    std.f64.acos(std.num.clamp(p.0 * q.0 + p.1 * q.1 + p.2 * q.2, -1.0, 1.0)) * (180.0 / std.f64.PI)
+}
+
+/// Add the edges that continue the chain at its end.
+priv fn extend_chain(mut chain: Vec<Link>, mut rest: Vec<Link>) {
+    while !is_same_point(chain[0].start.at, chain[chain.len() - 1].end.at) {
+        let last = chain[chain.len() - 1].end
+        let (best, place) = (CHAIN_ANGLE, rest.len())
+        let next = chain[0]
+        for i in 0..rest.len() {
+            for k in [rest[i], rest[i].reversed()] {
+                let turn = turn_between(last, k.start)
+                if !is_same_point(last.at, k.start.at) || turn >= best { continue }
+                best = turn
+                place = i
+                next = k
+            }
+        }
+        if place == rest.len() { return }
+        chain.push(next)
+        let _ = rest.remove(place) ?? next
+    }
+}
+
+/// Put the edges that continue each other in one chain.
+priv fn chains_of(edges: Vec<badbloodcad.Edge>) -> Vec<Vec<Link>> needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let rest: Vec<Link> = []
+    for e in edges {
+        let (start, end) = e.ends()?
+        rest.push(Link { edge: e, is_reversed: false, start, end })
+    }
+    let out: Vec<Vec<Link>> = []
+    while !rest.is_empty() {
+        let first = rest[0]
+        let _ = rest.remove(0) ?? first
+        let chain: Vec<Link> = [first]
+        extend_chain(mut chain, mut rest)
+        let back = [chain[chain.len() - 1 - i].reversed() for i in 0..chain.len()]
+        extend_chain(mut back, mut rest)
+        out.push([back[back.len() - 1 - i].reversed() for i in 0..back.len()])
+    }
+    out
+}
+
+/// The points of a chain, at most 1 mm from each other on a curve. The end of an edge and the start of the next edge are one point.
+priv fn chain_points(chain: Vec<Link>) -> Vec<(f64, f64, f64)> needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let out: Vec<(f64, f64, f64)> = []
+    for k in chain {
+        let found = k.edge.points(step: 1.0)?
+        if k.is_reversed { found = [found[found.len() - 1 - i] for i in 0..found.len()] }
+        out.append_copy(found.slice(if out.is_empty() { 0 } else { 1 }, found.len()))
+    }
+    out
+}
+
+/// The chains of sharp edges for which the expression `where` is true. `xs`, `ys`, and `zs` are the points of a chain.
+priv fn Machine.chains(mut m: Machine, b: Bound, frame: u64) -> Vec<Vec<Link>> needs { World } fails { Error, badbloodcad.Error } {
+    let part = b.solid("part")?
+    let kinds: Vec<badbloodcad.EdgeKind> = match if b.value("kind").is_some() { b.text("kind", m.heap)? } else { "" } {
+        "" => [.Convex, .Concave]
+        "convex" => [.Convex]
+        "concave" => [.Concave]
+        _ => fail .Bad { message: "the kind of an edge is 'convex' or 'concave'" }
+    }
+    let where = if b.value("where").is_some() { b.text("where", m.heap)? } else { "True" }
+    let node = m.code.expression(mut m.heap, where)
+    let out: Vec<Vec<Link>> = []
+    for kind in kinds {
+        for chain in chains_of(part.edges(kind: kind, turn: SHARP_ANGLE)?)? {
+            let points = chain_points(chain)?
+            let inner = m.inner(frame)
+            let rows: [(str, Vec<f64>); 3] = [("xs", [p.0 for p in points]), ("ys", [p.1 for p in points]), ("zs", [p.2 for p in points])]
+            for (name, values) in rows { m.set(inner, m.heap.intern(name), m.heap.array(values.clone())) }
+            if m.is_true(node, inner)? { out.push(chain.clone()) }
+            m.close(inner)
+        }
+    }
+    out
+}
+
+/// True if two of the edges meet at a small angle. OCCT makes a wrong round there.
+priv fn has_small_corner(chains: Vec<Vec<Link>>) -> bool {
+    let ends: Vec<badbloodcad.EdgeEnd> = []
+    for chain in chains { for k in chain {
+        ends.push(k.start)
+        ends.push(reversed_end(k.end))
+    } }
+    for i in 0..ends.len() {
+        let others = [e for e in ends if is_same_point(e.at, ends[i].at)]
+        if others.len() != 2 { continue }
+        let turn = turn_between(others[0], reversed_end(others[1]))
+        if turn > SMOOTH_ANGLE && turn < CHAIN_ANGLE { return true }
+    }
+    false
+}
+
+priv fn Machine.round_edges(mut m: Machine, args: Arguments, frame: u64) -> badbloodcad.Solid
+    needs { World } fails { Error, badbloodcad.Error } {
+    let b = args.bind("round_edges", ["part", "r", "kind", "where"])?
+    let chains = m.chains(b, frame)?
+    if chains.is_empty() { fail .Bad { message: "round_edges() found no edge" } }
+    if has_small_corner(chains) { fail .Bad { message: "round_edges() can not make two edges round that meet at a small angle" } }
+    let edges: Vec<badbloodcad.Edge> = []
+    for chain in chains { for k in chain { edges.push(k.edge) } }
+    b.solid("part")?.fillet(b.need_number("r")?, edges)?
+}
+
+priv fn Heap.point3_or(mut h: Heap, b: Bound, name: str, fallback: (f64, f64, f64)) -> (f64, f64, f64) fails { Error } {
+    if b.value(name) is .Some(v) { h.point3(v, name)? } else { fallback }
+}
+
+/// Lean the round faces that have one of the radii. The angle is in radians.
+priv fn Heap.draft_cylinders(mut h: Heap, args: Arguments) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let b = args.bind("draft_cylinders", ["part", "radii", "angle", "pull", "plane_at", "plane_normal", "tol"])?
+    let part = b.solid("part")?
+    let radii = h.numbers(b.need("radii")?, "the radii of draft_cylinders()")?
+    let (limit, angle) = (b.number("tol", 0.01)?, b.need_number("angle")?)
+    let pull = h.point3_or(b, "pull", (0.0, 1.0, 0.0))?
+    let at = h.point3_or(b, "plane_at", (0.0, 0.0, 0.0))?
+    let n = h.point3_or(b, "plane_normal", (0.0, 1.0, 0.0))?
+    let size = std.f64.hypot(std.f64.hypot(n.0, n.1), n.2)
+    if size == 0.0 { fail .Bad { message: "the plane of draft_cylinders() has no direction" } }
+    let faces: Vec<badbloodcad.Face> = []
+    for f in part.faces()? {
+        let badbloodcad.FaceForm.Cylinder { radius, .. } = f.form()? else { continue }
+        if radii.any({ r => std.f64.abs(radius - r) < limit }) { faces.push(f) }
+    }
+    if faces.is_empty() { fail .Bad { message: "draft_cylinders() found no round face with this radius" } }
+    let plane = badbloodcad.Plane { x: n.0, y: n.1, z: n.2, offset: (at.0 * n.0 + at.1 * n.1 + at.2 * n.2) / size }
+    part.draft(angle * (180.0 / std.f64.PI), faces, pull: pull, plane: plane)?
+}
+
+/// Run a function of this file, or none if it has a different name. `frame` is the frame of the caller.
+pub fn Machine.edge_function(mut m: Machine, name: str, args: Arguments, frame: u64) -> Option<Value>
+    needs { World } fails { Error, badbloodcad.Error } {
+    match name {
+        "edges" => {
+            let chains = m.chains(args.bind(name, ["part", "kind", "where"])?, frame)?
+            let out: Vec<Value> = []
+            for chain in chains { out.push(m.heap.items([Value.Edge(k.edge) for k in chain])) }
+            .Some(m.heap.items(out))
+        }
+        "round_edges" => .Some(.Solid(m.round_edges(args, frame)?))
+        "draft_cylinders" => .Some(.Solid(m.heap.draft_cylinders(args)?))
+        _ => .None
+    }
+}
+
+test "edges gives the sharp edges of a block" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        assert differences([
+            ("len(edges(badcad.cube(10, 10, 10)))", "12"),
+            ("len(edges(badcad.cube(10, 10, 10), 'convex'))", "12"),
+            ("len(edges(badcad.cube(10, 10, 10), kind='concave'))", "0"),
+            ("len(edges(badcad.cube(9, 9, 2) - badcad.cube(3, 3, 9), kind='concave'))", "1"),
+            ("edges(badcad.cube(10, 10, 10), kind='round')", "bad"),
+        ])? == ""
+    }
+}
+
+test "the expression where selects the edges by their points" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        assert differences([
+            ("len(edges(badcad.cube(10, 10, 10), where='all(zs > 5.0)'))", "4"),
+            ("len(edges(badcad.cube(10, 10, 10), where='ptp(zs) > 5.0'))", "4"),
+            ("len(edges(badcad.cube(10, 10, 10), where='all(abs(xs - 10.0) < 0.01) and all(zs < 1.0)'))", "1"),
+            ("len(edges(badcad.cube(WIDTH, 10, 10), where='all(xs == WIDTH)'))", "4"),
+            ("edges(badcad.cube(10, 10, 10), where='xs > 5.0')", "bad"),
+        ])? == ""
+    }
+}
+
+test "edges that continue each other with no corner are one chain" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        assert differences([
+            ("len(edges(badcad.cylinder(h=5, r=3)))", "2"),
+            ("tuple(len(c) for c in edges(along_z(rounded_rect(0, 0, 10, 10, 2), 0, 5)))", "(8, 8)"),
+            ("len(edges(badcad.polygon([(9 * cos(i * pi / 4), 9 * sin(i * pi / 4)) for i in range(8)]).extrude(5)))", "24"),
+            ("tuple(len(c) for c in edges(badcad.polygon([(9 * cos(i * pi / 12), 9 * sin(i * pi / 12)) for i in range(24)]).extrude(5)))", "(24, 24)"),
+        ])? == ""
+    }
+}
+
+test "round_edges makes the selected edges round" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        assert differences([
+            ("round(round_edges(badcad.cube(10, 10, 10), 1.0, where='ptp(zs) > 5.0').volume(), 6)", "991.415927"),
+            ("round(round_edges(badcad.cube(10, 10, 10), r=2.0, kind='convex', where='ptp(zs) > 5.0').volume(), 6)", "965.663706"),
+        ])? == ""
+    }
+}
+
+test "round_edges gives an error if it can not make the edges round" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        assert differences([
+            ("round_edges(badcad.cube(10, 10, 10), 1.0, where='all(zs > 99.0)')", "bad"),
+            ("round_edges(badcad.polygon([(9 * cos(i * pi / 12), 9 * sin(i * pi / 12)) for i in range(24)]).extrude(5), 1.0)", "bad"),
+        ])? == ""
+    }
+}
+
+test "draft_cylinders makes a cone from a cylinder" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        assert differences([
+            ("round(draft_cylinders(badcad.cylinder(h=10, r=5), (5,), atan(0.1), (0, 0, 1), (0, 0, 0), (0, 0, 1)).volume(), 6)", "638.790506"),
+            ("round(draft_cylinders(badcad.cylinder(h=10, r=5), (5,), atan(0.1), (0, 0, 1), (0, 0, 10), (0, 0, 2)).volume(), 6)", "952.949772"),
+            ("round(draft_cylinders(along_y(badcad.circle(r=5), 0, 10), (9, 5), atan(0.1)).volume(), 6)", "638.790506"),
+        ])? == ""
+    }
+}
+
+test "draft_cylinders leans only the faces with one of the radii" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        let two = "badcad.cylinder(h=10, r=5) + badcad.cylinder(h=10, r=5).translate(x=20).scale(x=1)"
+        assert differences([
+            ("round(draft_cylinders($two, (5,), atan(0.1), (0, 0, 1), (0, 0, 0), (0, 0, 1)).volume(), 6)", "1277.581012"),
+            ("round(draft_cylinders(badcad.cylinder(h=10, r=5) + badcad.cylinder(h=10, r=2).translate(x=20), (5,), atan(0.1), (0, 0, 1), (0, 0, 0), (0, 0, 1)).volume(), 6)", "764.454212"),
+            ("draft_cylinders(badcad.cylinder(h=10, r=5), (4,), 0.1)", "bad"),
+            ("draft_cylinders(badcad.cylinder(h=10, r=5), (5,), 0.1, plane_normal=(0, 0, 0))", "bad"),
+        ])? == ""
+    }
+}

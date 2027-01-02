@@ -81,7 +81,7 @@ priv fn Heap.changed(mut h: Heap, s: badbloodcad.Solid, name: str, args: Argumen
         "simplify" => s.simplify(tolerance: args.bind(name, ["tolerance"])?.number("tolerance", 0.0)?)?
         "prune" => {
             let b = args.bind(name, ["min_volume", "largest_only"])?
-            s.prune(min_volume: b.number("min_volume", 0.001)?, largest_only: b.flag("largest_only", false, h))?
+            s.prune(min_volume: b.number("min_volume", 0.001)?, largest_only: b.flag("largest_only", false, h)?)?
         }
         "refine" => s.refine(args.bind(name, ["n"])?.whole("n", 2)?.to_u32())?
         "refine_edges" => s.refine_edges(args.one(name)?.number("the length of refine_edges()")?)?
@@ -226,7 +226,7 @@ priv fn Heap.raised(mut h: Heap, s: badbloodcad.Shape, name: str, args: Argument
             let top: (f64, f64) = if b.value("scale_top") is .Some(v) { h.point(v, "the scale of extrude()")? } else { (1.0, 1.0) }
             s.extrude(
                 b.need_number("height")?, twist: b.number("twist", 0.0)?, slices: b.segments("fn")?, scale_top: top,
-                center: b.flag("center", false, h),
+                center: b.flag("center", false, h)?,
             )?
         }
         "revolve" => {
@@ -235,7 +235,7 @@ priv fn Heap.raised(mut h: Heap, s: badbloodcad.Shape, name: str, args: Argument
         }
         "extrude_to" => {
             let b = args.bind(name, ["other", "height", "center"])?
-            s.extrude_to(b.shape("other")?, b.need_number("height")?, center: b.flag("center", false, h))?
+            s.extrude_to(b.shape("other")?, b.need_number("height")?, center: b.flag("center", false, h)?)?
         }
         "round_top" => {
             let b = args.bind(name, ["r", "height", "walls"])?

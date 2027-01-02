@@ -130,6 +130,7 @@ priv fn shapes(op: BinaryOp, a: badbloodcad.Shape, b: badbloodcad.Shape) -> Valu
 
 pub fn Heap.binary(mut h: Heap, op: BinaryOp, a: Value, b: Value) -> Value
     needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    if h.array_binary(op, a, b)? is .Some(v) { return v }
     match op {
         .Add | .Subtract | .Multiply => if sum(op, a, b)? is .Some(v) { return v }
         .Divide | .FloorDivide | .Remainder => return divide(op, a, b)?
@@ -165,8 +166,9 @@ pub fn Heap.binary(mut h: Heap, op: BinaryOp, a: Value, b: Value) -> Value
 
 pub fn Value.is_flag(v: Value) -> bool { if v is .Flag(_) { true } else { false } }
 
-pub fn Heap.unary(h: Heap, op: UnaryOp, a: Value) -> Value fails { Error } {
-    if op == .Not { return .Flag(!h.is_true(a)) }
+pub fn Heap.unary(mut h: Heap, op: UnaryOp, a: Value) -> Value fails { Error } {
+    if h.array_unary(op, a)? is .Some(v) { return v }
+    if op == .Not { return .Flag(!h.is_true(a)?) }
     if a.as_whole() is .Some(n) { return .Whole(match op {
         .Minus => std.i64.wrapping_neg(n)
         .Invert => -1 - n
@@ -179,6 +181,7 @@ pub fn Heap.unary(h: Heap, op: UnaryOp, a: Value) -> Value fails { Error } {
 pub fn Heap.contains(h: Heap, list: Value, v: Value) -> bool fails { Error } {
     match list {
         .Items(at) => h.has(h.lists[at], v)
+        .Array(at) => if v.as_number() is .Some(x) { h.arrays[at].values.contains(x) } else { false }
         .Table(at) => h.entry(at, v).is_some()
         .Text(at) => h.text_at(at).contains(h.str_of(v, "the text before in")?)
         _ => fail .Bad { message: "in does not take ${list.kind()}" }
@@ -250,11 +253,14 @@ pub fn Heap.subscript(mut h: Heap, target: Value, place: Value) -> Value fails {
         fail .Bad { message: "the dict has no key ${h.shown(place)}" }
     }
     let list = match target {
-        .Items(_) | .Text(_) => h.list_of(target, "the list")?
+        .Items(_) | .Text(_) | .Array(_) => h.list_of(target, "the list")?
         _ => fail .Bad { message: "${target.kind()} has no entries" }
     }
+    if target is .Array(from) { if place is .Array(mask) { return h.array_where(from, mask)? } }
     if place is .Slice(at) {
-        let found = [list[i] for i in slice_places(h.list_at(at), list.len())?]
+        let places = slice_places(h.list_at(at), list.len())?
+        if target is .Array(from) { return h.array_part(from, places) }
+        let found = [list[i] for i in places]
         return if target is .Text(_) { h.joined(found)? } else { h.items(found) }
     }
     list[place_of(place.whole("the position in a list")?, list.len())?]
