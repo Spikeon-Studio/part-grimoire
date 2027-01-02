@@ -1,0 +1,51 @@
+/// The score of each picture in the answers of Jev.
+namespace grimoire_cli
+
+/// The picture with the best score. The score is the product of the probabilities of the rules.
+priv fn best_answer(text: str, count: u64) -> Option<(u64, f64)> {
+    let out: Option<(u64, f64)> = .None
+    for line in text.split("\n") {
+        let .Ok(row) = try std.json.Value.parse(line) else { continue }
+        let .Some((place, score)) = score_of(row) else { continue }
+        if place < count && (out is .None || out is .Some(best) && score > best.1) { out = .Some((place, score)) }
+    }
+    out
+}
+
+/// The number of the picture, and its score. A row that has no probability for a rule has no score.
+priv fn score_of(row: std.json.Value) -> Option<(u64, f64)> {
+    let .Some(answers) = value_in(row, "answers") else { return .None }
+    let score = 1.0
+    for r in grimoire.jev_rules() {
+        let .Some(rule) = value_in(answers, r.key) else { return .None }
+        let .Some(value) = value_in(rule, "noul") else { return .None }
+        score *= value.as_f64() ?? return .None
+    }
+    let .Some(place) = value_in(row, "index") else { return .None }
+    .Some((place.as_u64() ?? return .None, score))
+}
+
+/// The answer for the picture 1: the probabilities 0.5, 0.5, and 1. For the tests.
+priv const JEV_ROW: str = "{\"index\":1,\"answers\":{\"objects\":{\"noul\":0.5},\"destination\":{\"noul\":0.5},\"lines\":{\"noul\":1}}}"
+
+test "the score of a picture is the product of the probabilities" { assert best_answer(JEV_ROW, 3) == .Some((1, 0.25)) }
+
+test "the best answer of Jev has the largest score" {
+    assert best_answer("$JEV_ROW\n\n${JEV_ROW.replace("0.5", "0.9").replace("\"index\":1", "\"index\":2")}\n${JEV_ROW.replace("0.5", "1")}", 3) == .Some((1, 1.0))
+}
+
+test "an empty answer of Jev has no best picture" { assert best_answer("", 3) is .None }
+
+test "an answer of Jev for a picture that does not exist does not count" { assert best_answer(JEV_ROW.replace("\"index\":1", "\"index\":3"), 3) is .None }
+
+test "an answer of Jev for the last picture counts" { assert best_answer(JEV_ROW.replace("\"index\":1", "\"index\":3"), 4) == .Some((3, 0.25)) }
+
+test "an answer of Jev without probabilities does not count" { assert best_answer("{\"index\":1}", 3) is .None }
+
+test "an answer of Jev without a probability for one rule does not count" { assert best_answer(JEV_ROW.replace("lines", "x"), 3) is .None }
+
+test "an answer of Jev with a text as the probability does not count" { assert best_answer(JEV_ROW.replace("0.5", "\"a\""), 3) is .None }
+
+test "an answer of Jev without the number of the picture does not count" { assert best_answer(JEV_ROW.replace("index", "x"), 3) is .None }
+
+test "a line of Jev that is not JSON does not count" { assert best_answer("{", 3) is .None }

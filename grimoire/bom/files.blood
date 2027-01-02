@@ -1,0 +1,116 @@
+/// The files of the bill of materials.
+namespace grimoire
+
+@derive(std.Json)
+priv struct BomRow {
+    priv name: str
+    priv kind: str
+    priv qty: i64
+    priv used_in: Vec<str>
+    priv unit_price: Option<f64>
+    priv pack: i64
+    priv url: str
+    priv grams: Option<f64>
+    @std.Json(omit_empty)
+    priv number: str
+    priv cost: Option<f64>
+    priv packs: i64
+}
+
+@derive(std.Json)
+priv struct BomFile {
+    priv lines: Vec<BomRow>
+    priv total: f64
+    priv printed_grams: f64
+    priv unpriced: Vec<str>
+}
+
+/// The text of `bom.json`.
+pub fn Bom.json(b: Bom) -> str fails { std.json.Bad } {
+    let lines = [
+        BomRow {
+            name: l.name.clone(), kind: l.kind(), qty: l.qty, used_in: l.used_in.clone(), unit_price: l.unit_price, pack: l.pack,
+            url: l.url.clone(), grams: l.grams, number: l.number.clone(), cost: l.cost(), packs: l.packs(),
+        } for l in b.lines
+    ]
+    let file = BomFile { lines, total: rounded(b.total(), 2), printed_grams: rounded(b.grams(), 1), unpriced: b.unpriced() }
+    pretty_json(std.json.encode(file))?
+}
+
+/// The JSON text with two spaces for each level, as Python writes it.
+priv fn pretty_json(text: str) -> str fails { std.json.Bad } {
+    "${std.json.format_pretty_with(text, std.json.PrettyOptions { indent: 2, escape_non_ascii: true })?}\n"
+}
+
+test "the file bom.json agrees with `json.dumps` of Python" {
+    let line = BomLine {
+        name: "M3 é", is_printed: false, qty: 4, used_in: ["a", "b"], unit_price: .Some(0.0625), pack: 100, url: "u", grams: .None,
+    }
+    let part = BomLine { name: "p", is_printed: true, qty: 1, used_in: ["start"], unit_price: .Some(3.0), pack: 1, url: "", grams: .Some(2.25) }
+    let json = Bom { lines: [part, line, test_line("x", false, 1, .None)] }.json()?
+    // json.dumps(…, indent=2) of Python
+    assert json == """
+        {
+          "lines": [
+            {
+              "name": "p",
+              "kind": "printed",
+              "qty": 1,
+              "used_in": [
+                "start"
+              ],
+              "unit_price": 3.0,
+              "pack": 1,
+              "url": "",
+              "grams": 2.25,
+              "cost": 3.0,
+              "packs": 1
+            },
+            {
+              "name": "M3 \\u00e9",
+              "kind": "hardware",
+              "qty": 4,
+              "used_in": [
+                "a",
+                "b"
+              ],
+              "unit_price": 0.0625,
+              "pack": 100,
+              "url": "u",
+              "grams": null,
+              "cost": 0.25,
+              "packs": 1
+            },
+            {
+              "name": "x",
+              "kind": "hardware",
+              "qty": 1,
+              "used_in": [
+                "start"
+              ],
+              "unit_price": null,
+              "pack": 1,
+              "url": "",
+              "grams": null,
+              "cost": null,
+              "packs": 1
+            }
+          ],
+          "total": 3.25,
+          "printed_grams": 2.2,
+          "unpriced": [
+            "x"
+          ]
+        }
+
+        """
+}
+
+test "the JSON text of a page has two spaces for each level and only ASCII characters" {
+    assert pretty_json("{\"a\":[1],\"b\":\"é\"}")? == "{\n  \"a\": [\n    1\n  ],\n  \"b\": \"\\u00e9\"\n}\n"
+}
+
+test "the file bom.json has the number of each line before its cost" {
+    let json = bom_numbered().json()?
+    assert json.contains("\"grams\": 1.5,\n      \"number\": \"1\",\n      \"cost\": 0.5,")
+}

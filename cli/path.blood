@@ -1,0 +1,44 @@
+/// The full path of a file that a person or Claude gives.
+namespace grimoire_cli
+
+/// The full path. `~` is the home folder, and a path without `/` at its start is in the present folder.
+pub fn full_path(path: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    if path.starts_with("/") { return std.path.normalize(path) }
+    if path == "~" || path.starts_with("~/") { return std.path.normalize("${std.sys.Env.var("HOME") ?? ""}${path[1..]}") }
+    let here: Option<str> = try std.sys.Fs.read_link("/proc/self/cwd")
+    std.path.normalize("${here ?? std.sys.Env.var("PWD") ?? ""}/$path")
+}
+
+/// The full path if the home folder is `/h` and the present folder is `/w/a`. For the tests.
+priv fn path_in_test(path: str) -> str {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("HOME", "/h")
+        std.sys.Env.TestControl.set("PWD", "/w/a")
+        full_path(path)
+    }
+}
+
+test "a full path has no `.`, no empty part, and no `/` at its end" { assert path_in_test("/a/./b//c/") == "/a/b/c" }
+
+test "the path `~` is the home folder" { assert path_in_test("~") == "/h" }
+
+test "a path that starts with `~/` is in the home folder" { assert path_in_test("~/x") == "/h/x" }
+
+test "a path without `/` at its start is in the present folder" { assert path_in_test("b") == "/w/a/b" }
+
+test "the path `.` is the present folder" { assert path_in_test(".") == "/w/a" }
+
+test "a path that starts with `../` is in the folder above the present folder" { assert path_in_test("../c") == "/w/c" }
+
+test "the folder above the root is the root" { assert path_in_test("/..") == "/" }
+
+test "a path that starts with `~x` is in the present folder" { assert path_in_test("~x") == "/w/a/~x" }
+
+test "the present folder comes from the process if the computer has /proc" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("PWD", "/w/a")
+        std.sys.Fs.make_dir_all("/proc/self")?
+        std.sys.Fs.symlink("/other", "/proc/self/cwd")?
+        assert full_path("b") == "/other/b"
+    }
+}

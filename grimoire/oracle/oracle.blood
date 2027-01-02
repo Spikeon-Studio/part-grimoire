@@ -1,0 +1,213 @@
+/// The oracle: it holds a chapter in the memory, and it answers the requests of the scrying glass.
+namespace grimoire
+
+pub struct Oracle {
+    /// The rubric file, and its folder.
+    priv file: str
+    priv source: str
+    priv rubric: Rubric
+    priv aspect: Aspect
+    priv talismans: Talismans
+    priv ritual: Ritual
+    priv bound: Bound
+    priv album: Album
+    /// The explode distance of a view that has none.
+    priv distance: f64
+    /// The folder for the pictures, the number of pictures, and the files that are there.
+    priv scratch: str
+    priv count: u64 = 0
+    priv drawn: Vec<str> = []
+}
+
+priv fn open_oracle(j: Job, talismans: Talismans, ritual: Ritual) -> Oracle needs { badbloodcad.Kernel, std.sys.Fs } fails { Error, badbloodcad.Error } {
+    let rubric = j.page.build.rubric.clone()
+    let bound = ritual.bind(rubric)?
+    let o = Oracle {
+        file: j.file.clone(), source: j.source.clone(), aspect: j.aspect(), talismans: talismans.clone(), ritual: ritual.clone(),
+        album: new_album(bound, talismans, rubric)?, distance: explode_distance(rubric, box_of([i.solid for i in bound.items])?), bound, rubric, scratch: j.page.scratch.clone(),
+    }
+    try { std.sys.Fs.make_dir_all(o.scratch)? } catch { e => fail Error { message: "can not make ${o.scratch}: $e" } }
+    o
+}
+
+/// Read the rubric again. After an error the oracle has the old rubric.
+pub fn Oracle.load(mut o: Oracle) needs { badbloodcad.Kernel, std.sys.Fs } fails { Error, badbloodcad.Error } {
+    let rubric = load_rubric(o.file)?
+    let tag = o.aspect.tag()
+    if !each_aspect(rubric.aspects).any({ a => a.tag() == tag }) { fail Error { message: "the aspects of the rubric changed; load the chapter again" } }
+    let bound = o.ritual.bind(rubric)?
+    let album = new_album(bound, o.talismans, rubric)?
+    o.distance = explode_distance(rubric, box_of([i.solid for i in bound.items])?)
+    o.album = album
+    o.bound = bound
+    o.rubric = rubric
+}
+
+/// The keys of all the views.
+pub fn Oracle.keys(o: Oracle) -> Vec<str> {
+    let out: Vec<str> = ["sigil"]
+    for t in o.talismans.list { out.push("talisman:${t.name}") }
+    for r in o.bound.rites { out.push("rite:${r.key}") }
+    if !o.bound.rites.is_empty() { out.push("unveiling") }
+    out
+}
+
+/// The view key of a request.
+pub fn Oracle.key_of(o: Oracle, f: Fields) -> str fails { Error } {
+    let key = f.text_of("key") ?? ""
+    check_key(key)?
+    if !o.keys().contains(key) { fail Error { message: "the chapter has no view $key" } }
+    key
+}
+
+/// The number of a rite.
+pub fn Oracle.rite_number(o: Oracle, key: str) -> u64 {
+    let name = key["rite:".len()..].clone()
+    o.bound.rites.find_index({ r => r.key == name }) ?? 0
+}
+
+/// The folder of the page of the last cast.
+pub fn Oracle.page_folder(o: Oracle) -> str { "${o.source}/${o.rubric.folder}/${slug(o.rubric.chapter.name)}${o.aspect.tag()}" }
+
+/// The chapter of `tests/fixtures/box-chapter`: a box with a lid, two screws, a washer, and a phantom rod. For the tests.
+priv fn box_oracle(tables: str) -> Oracle needs { badbloodcad.Kernel, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error, std.sys.IoError } {
+    write_chapter()?
+    std.sys.Fs.write("/c/rubric.toml", std.bytes.of_str("# my notes\n$HEAD[aspects]\nsize = [10, 20]\n[scrying]\nexplode = 5\nsupersample = 1\nsize = 60\nsigil_size = 40\n[reagents.\"M2 screw\"]\nprice = 5\npack = 50\n$tables"))?
+    let job = Job.open(JobArgs { file: "/c/rubric.toml", folder: "", aspect: 0, seal: "", allow_mesh: true, work: .Oracle, scratch: "/s/views" }.to_list())?
+    let shell = badbloodcad.cube(20.0, 20.0, 10.0)?.cut(badbloodcad.cube(16.0, 16.0, 9.0)?.translate(x: 2.0, y: 2.0, z: 2.0)?)?
+    let lid = badbloodcad.cube(20.0, 20.0, 2.0)?.translate(z: 10.0)?
+    let r = Ritual.new()
+    r.rite("lid", title: "Close the box", text: "Put on the lid.")?
+    r.talisman("shell", shell)?
+    r.talisman("lid", lid, rite: "lid")?
+    let screw = badbloodcad.cylinder(h: 6.0, d: 2.0)?.translate(z: -6.0)?
+    for x in [3.0f64, 17.0] { r.reagent("M2 screw", at: (x, 10.0, 12.0), rite: "lid", explode: 2.0, solid: .Some(screw))? }
+    r.reagent("washer A", at: (10.0, 10.0, 12.0), rite: "lid", solid: .Some(badbloodcad.cylinder(h: 1.0, d: 5.0)?))?
+    r.reagent("phantom rod", at: (10.0, 10.0, 3.0), phantom: true, solid: .Some(badbloodcad.cylinder(h: 5.0, d: 1.0)?))?
+    open_oracle(job, Talismans.of([("shell", shell), ("lid", lid)]), r)?
+}
+
+test "an oracle has a view for the sigil, each talisman, each rite, and the unveiling" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert o.keys() == ["sigil", "talisman:shell", "talisman:lid", "rite:lid", "unveiling"]
+    }
+}
+
+test "an oracle without rites has no unveiling" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        o.bound.rites = []
+        assert o.keys() == ["sigil", "talisman:shell", "talisman:lid"]
+    }
+}
+
+test "a new oracle makes the folder of its pictures" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        box_oracle("")?
+        assert std.sys.Fs.exists("/s/views")?
+    }
+}
+
+test "a request with the key of a view gives that key" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert o.key_of(test_fields("{\"key\": \"rite:lid\"}")?)? == "rite:lid"
+    }
+}
+
+test "a request with the key of an unknown rite is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        let .Err(e) = try o.key_of(test_fields("{\"key\": \"rite:x\"}")?) else { assert false }
+        assert e.message == "the chapter has no view rite:x"
+    }
+}
+
+test "a request without a key is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        let .Err(e) = try o.key_of(test_fields("{}")?) else { assert false }
+        assert e.message == "'' is not a view key (use sigil, unveiling, rite:NAME, or talisman:NAME)"
+    }
+}
+
+test "the folder of the page has the name of the chapter and its aspect" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert box_oracle("")?.page_folder() == "/c/pages/x--size-10"
+    }
+}
+
+/// The oracle after a different rubric replaced the rubric of the file. For the tests.
+priv fn oracle_after_reload(tables: str) -> Oracle needs { badbloodcad.Kernel, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error, std.sys.IoError } {
+    let o = box_oracle("")?
+    let text = read_text("/c/rubric.toml")?
+    std.sys.Fs.write("/c/rubric.toml", std.bytes.of_str("$text\n$tables"))?
+    o.load()?
+    o
+}
+
+/// The message of the error if the rubric has different aspects. For the tests.
+priv fn oracle_load_error(mut o: Oracle) -> str needs { badbloodcad.Kernel, std.sys.Fs } fails { Error, std.sys.IoError } {
+    std.sys.Fs.write("/c/rubric.toml", std.bytes.of_str(read_text("/c/rubric.toml")?.replace("[10, 20]", "[30]")))?
+    try {
+        o.load()?
+        ""
+    } catch {
+        Error { message } => message
+        badbloodcad.Error { message, .. } => message
+    }
+}
+
+test "an oracle that reads the rubric again has the new rite" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = oracle_after_reload("[rites.extra]\nafter = \"start\"\n")?
+        assert o.keys().contains("rite:extra")
+    }
+}
+
+test "an oracle that reads the rubric again has the new color" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = oracle_after_reload("[tinctures]\nlid = \"#112233\"\n")?
+        assert o.album.figures[1].color == "#112233"
+    }
+}
+
+test "an oracle that reads the rubric again has the new number of a rite" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = oracle_after_reload("[rites.extra]\nafter = \"start\"\n")?
+        assert o.rite_number("rite:lid") == 1
+    }
+}
+
+test "an oracle that reads the rubric again has the new distance of the exploded view" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        std.sys.Fs.write("/c/rubric.toml", std.bytes.of_str(read_text("/c/rubric.toml")?.replace("explode = 5", "explode = 8")))?
+        o.load()?
+        assert o.distance == 8.0
+    }
+}
+
+test "an oracle can not read a rubric that has no longer its aspect" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert oracle_load_error(mut o)? == "the aspects of the rubric changed; load the chapter again"
+    }
+}
+
+test "an oracle keeps its old rubric after an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = oracle_after_reload("[rites.extra]\nafter = \"start\"\n")?
+        oracle_load_error(mut o)?
+        assert o.keys().contains("rite:extra")
+    }
+}
+
+test "a different aspect has a different folder of the page" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        o.aspect = Aspect { values: entries_of("size = 20\n")? }
+        assert o.page_folder() == "/c/pages/x--size-20"
+    }
+}

@@ -1,0 +1,92 @@
+/// The bill of materials in the page text.
+namespace grimoire
+
+priv fn dollars_or_dash(value: Option<f64>) -> str { if value is .Some(v) { dollars(v) } else { "—" } }
+
+/// The table of the page text.
+pub fn Bom.markdown(b: Bom) -> str {
+    let has_numbers = b.has_numbers()
+    let (no, dash) = if has_numbers { ("| No. ", "| --- ") } else { ("", "") }
+    let out = "$no| Item | Type | Qty | Used in | Unit | Cost |\n$dash| --- | --- | --: | --- | --: | --: |\n"
+    for l in b.lines {
+        let name = if l.url.is_empty() { l.name.clone() } else { "[${l.name}](${l.url})" }
+        let kind = if l.grams is .Some(g) { "printed, ${fixed(g, 1)} g" } else { l.kind() }
+        if has_numbers { out.push("| ${l.number} ") }
+        out.push("| $name | $kind | ${l.qty} | ${std.text.join(l.used_in, ", ")} | ")
+        out.push("${dollars_or_dash(l.unit_price)} | ${dollars_or_dash(l.cost())} |\n")
+    }
+    if has_numbers { out.push("| ") }
+    out.push("| **Total** | | | | | **${dollars(b.total())}** |\n")
+    out
+}
+
+/// The lines of the table for `test_bom`. For the tests.
+priv fn bom_table_rows() -> Vec<str> needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    [r.clone() for r in test_bom()?.markdown().split("\n")]
+}
+
+test "the bill of materials in the page text starts with the names of its columns" {
+    provide { badbloodcad.Kernel.Exact } {
+        let rows = bom_table_rows()?
+        assert rows[0].starts_with("| Item | Type |")
+    }
+}
+
+test "the second line of the bill of materials in the page text makes a table" {
+    provide { badbloodcad.Kernel.Exact } {
+        let rows = bom_table_rows()?
+        assert rows[1].starts_with("| --- |")
+    }
+}
+
+test "a printed part in the page text has its mass in the column of the type" {
+    provide { badbloodcad.Kernel.Exact } {
+        let rows = bom_table_rows()?
+        assert rows[2] == "| block | printed, 1.0 g | 2 | start, s | $$0.01 | $$0.02 |"
+    }
+}
+
+test "an item with a web address is a link in the page text" {
+    provide { badbloodcad.Kernel.Exact } {
+        let rows = bom_table_rows()?
+        assert rows[4] == "| [M2 screw](https://example.com/m2) | hardware | 51 | s | $$0.10 | $$5.10 |"
+    }
+}
+
+test "an item with no price has two dashes in the page text" {
+    provide { badbloodcad.Kernel.Exact } {
+        let rows = bom_table_rows()?
+        assert rows[5] == "| spacer | hardware | 1 | start | — | — |"
+    }
+}
+
+test "the last row of the bill of materials in the page text has the total" {
+    provide { badbloodcad.Kernel.Exact } {
+        let rows = bom_table_rows()?
+        assert rows[6] == "| **Total** | | | | | **$$6.37** |"
+    }
+}
+
+test "the bill of materials in the page text ends with a new line" {
+    provide { badbloodcad.Kernel.Exact } {
+        let rows = bom_table_rows()?
+        assert rows.len() == 8
+    }
+}
+
+test "a price in the page text has a dollar sign and two decimals" { assert dollars_or_dash(.Some(0.5)) == "$$0.50" }
+
+test "an item with no price has a dash in the page text" { assert dollars_or_dash(.None) == "—" }
+
+/// The lines of the table with numbers. For the tests.
+priv fn bom_table_numbered() -> Vec<str> { [r.clone() for r in bom_numbered().markdown().split("\n")] }
+
+test "a table with numbers has the column No. before the names" { assert bom_table_numbered()[0].starts_with("| No. | Item |") }
+
+test "each row of a table with numbers starts with its number" { assert bom_table_numbered()[4].starts_with("| A | screw |") }
+
+test "the last row of a table with numbers has an empty first cell" { assert bom_table_numbered()[5].starts_with("| | **Total** |") }
+
+test "all the rows of a table with numbers have the same number of cells" {
+    assert [r.split("|").len() for r in bom_table_numbered()[..6]] == [9, 9, 9, 9, 9, 9]
+}

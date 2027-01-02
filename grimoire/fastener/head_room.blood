@@ -1,0 +1,86 @@
+/// The room for the head of a screw and for its washer.
+namespace grimoire
+
+/// The room for the head and the washer.
+priv fn head_room(f: Fastener) -> Vec<badbloodcad.Solid> needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let (size, head) = (f.screw.size.clone(), f.screw.head)
+    if head == .Countersunk {
+        let d = size.countersunk.d + f.gaps.head
+        let h = (d - size.clearance) / 2.0 / tan_half(countersink(f.screw.system))
+        let cone = badbloodcad.conic(h: h + 0.001, d1: size.clearance, d2: d, segments: ROUND)?.translate(z: -f.recess - h)?
+        return [cone, bore(d, -AIR, f.recess)?]
+    }
+    if f.recess <= 0.0 || head == .Grub { return [] }
+    let d = std.f64.max(size.head(head).d, if f.has_washer { size.washer.1 } else { 0.0 })
+    [bore(d + f.gaps.head, -AIR, f.recess)?]
+}
+
+/// An M3x10 screw with a recess of 1 mm. For the tests.
+priv fn fastener_cut_recess_screw() -> Fastener fails { Error } {
+    install("M3", at: ORIGIN, direction: UP, length: 10.0, end: .Threaded { grip: 1.0 }, recess: 1.0)?
+}
+
+test "the room for a head is 0.6 mm wider than the head" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(head_room(fastener_cut_recess_screw()?)?[0].bounds()?.x1, 3.05)
+    }
+}
+
+test "the room for a head goes from 1 mm above the face to the recess" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = head_room(fastener_cut_recess_screw()?)?[0].bounds()?
+        assert is_near(b.z1, 1.0) && is_near(b.z0, -1.0)
+    }
+}
+
+test "the room for a head with a washer is 0.6 mm wider than the washer" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(head_room(Fastener { has_washer: true, ..fastener_cut_recess_screw()? })?[0].bounds()?.x1, 3.8)
+    }
+}
+
+test "a head on the face needs no room" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert head_room(Fastener { recess: 0.0, ..fastener_cut_recess_screw()? })?.is_empty()
+    }
+}
+
+/// An M3x10 countersunk screw. For the tests.
+priv fn fastener_cut_countersunk() -> Fastener fails { Error } { install("M3", at: ORIGIN, direction: UP, length: 10.0, head: .Countersunk)? }
+
+test "the room for a countersunk head is a cone and a hole above it" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert head_room(fastener_cut_countersunk()?)?.len() == 2
+    }
+}
+
+test "the cone for a countersunk head is 0.6 mm wider than the head" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(head_room(fastener_cut_countersunk()?)?[0].bounds()?.x1, 3.66)
+    }
+}
+
+test "the cone for a metric countersunk head has sides at 45 degrees" {
+    provide { badbloodcad.Kernel.Exact } {
+        let f = fastener_cut_countersunk()?
+        let b = head_room(f)?[0].bounds()?
+        assert is_near(b.z0, f.screw.size.clearance / 2.0 - b.x1)
+    }
+}
+
+test "the gap of the head makes the room for a head wider" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (usual, wide) = (fastener_cut_recess_screw()?, Fastener { gaps: Gaps { head: 1.0 }, ..fastener_cut_recess_screw()? })
+        assert is_near(head_room(wide)?[0].bounds()?.x1 - head_room(usual)?[0].bounds()?.x1, 0.2)
+    }
+}
+
+/// The radius of the room for a countersunk M3 head with this gap. For the tests.
+priv fn countersunk_room(gap: f64) -> f64 needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let f = install("M3", at: ORIGIN, direction: UP, length: 10.0, head: .Countersunk, gaps: Gaps { head: gap })?
+    head_room(f)?[0].bounds()?.x1
+}
+
+test "the gap of the head makes the room for a countersunk head wider" {
+    provide { badbloodcad.Kernel.Exact } { assert is_near(countersunk_room(1.0)? - countersunk_room(0.6)?, 0.2) }
+}

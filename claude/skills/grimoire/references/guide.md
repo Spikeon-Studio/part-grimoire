@@ -130,24 +130,25 @@ Use a warning for a risk to the reader or to the parts. Use a caution for an err
 
 A rite can have a wire table and a picture of the connector. Call `wiring()` in the ritual:
 
-```python
-from partgrimoire import Callout, Ritual, Wire
+```text
+priv fn wires() -> Vec<grimoire.Wire> {
+    [
+        grimoire.Wire { name: "VCC", pin: .Number(1), signal: "3.3 V", color_name: "red", color: "#cf2a27" },
+        grimoire.Wire { name: "GND", pin: .Number(6), signal: "Ground", color_name: "black", color: "#26282c" },
+    ]
+}
 
-WIRES = [Wire("VCC", 1, "3.3 V", "red", "#cf2a27"),
-         Wire("GND", 6, "Ground", "black", "#26282c")]
+/// The point of a pin of the connector. It has two rows.
+priv fn pin(n: i64) -> (f64, f64, f64) { (2.54 * (((n - 1) / 2).to_f64() - 2.0), 14.0 - 2.54 * ((n - 1) % 2).to_f64(), 16.5) }
 
-
-def pin(n):
-    column, row = divmod(n - 1, 2)
-    return 2.54 * (column - 2), 14 - 2.54 * row, 16.5
-
-
-def ritual(talismans):
-    r = Ritual()
-    r.rite("wires")
-    ...
-    r.wiring("wires", WIRES, {n: pin(n) for n in range(1, 11)}, show=["Sensor board", "header"],
-             marks=[Callout((0, -5, 11), "Sensor", (1.04, 0.62))])
+pub fn ritual(parts: grimoire.Talismans) -> grimoire.Ritual fails { grimoire.Error } {
+    let r = grimoire.Ritual.new()
+    r.rite("wires")?
+    …
+    r.wiring("wires", wires(), [(.Number(n), pin(n)) for n in 1..11i64], show: .Some(["Sensor board", "header"]),
+        marks: [grimoire.callout((0.0, -5.0, 11.0), "Sensor", (1.04, 0.62))])?
+    r
+}
 ```
 
 ![The wiring of the sensor-box example. The connector below the board shows each pin and each wire.](https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/docs/assets/figures/guide-wiring.png)
@@ -157,11 +158,11 @@ def ritual(talismans):
 | Argument | Meaning |
 | --- | --- |
 | `rite` | The key of the rite. |
-| `wires` | A list of `Wire(name, pin, signal, color, tincture, label)`. `color` is the word for the reader, and `tincture` is the `"#rrggbb"` value. `label` is a short name for the picture. `pin` is the number of the pin, or its name on the board, such as `"3V3"` or `"D23"`. |
-| `pins` | The point `(x, y, z)` of each pin of the connector in the bound form. Give all the pins, also the pins with no wire. |
-| `show` | The names of the items in the picture. The default is all the items that the rite does not move. |
-| `camera` | `(azimuth, elevation)`. The default looks from above. It must show the pins in one or two rows. |
-| `marks` | Labels in the picture: a list of `Callout`. |
+| `wires` | A list of `grimoire.Wire { name, pin, signal, color_name, color, label }`. Only `name` and `pin` are necessary. `color_name` is the word for the reader, and `color` is the `"#rrggbb"` value. `label` is a short name for the picture. `pin` is the number of the pin, such as `.Number(17)`, or its name on the board, such as `.Name("3V3")`. |
+| `pins` | A list of the pins of the connector. Each one is a pin and its point `(x, y, z)` in the bound form. Give all the pins, also the pins with no wire. |
+| `show` | The names of the items in the picture: `.Some(["board"])`. The default is all the items that the rite does not move. |
+| `camera` | `.Some((azimuth, elevation))`. The default looks from above. It must show the pins in one or two rows. |
+| `marks` | Labels in the picture: a list of `grimoire.callout(…)`. |
 
 The cast stops if two wires use one pin. It also stops if the connector does not have the pin of a wire. The page text and the guide get the same table.
 
@@ -171,18 +172,21 @@ In the guide, a step with wires shows the wire picture and not the exploded view
 
 A figure is a picture with labels and dimensions. The incantation makes it. Add the function `figures()`:
 
-```python
-from partgrimoire import Callout, Dimension, Figure
-
-
-def figures(talismans):
-    box = [("base", talismans["base"], "#59636f"), ("lid", talismans["lid"], "#c77f2a")]
-    return {"box": Figure(box, camera=(-35, 30), size=1200, text_size=44, marks=[
-        Dimension((-35, -25, 0), (35, -25, 0), "70 mm", (0, 0.09)),
-        Callout((0, 0, 25), "Keep these openings free", (0.45, -0.06))])}
+```text
+pub fn figures(parts: grimoire.Talismans) -> Vec<(str, grimoire.Figure)> fails { grimoire.Error } {
+    let box = grimoire.Figure {
+        objects: [("base", parts.solid("base")?, "#59636f"), ("lid", parts.solid("lid")?, "#c77f2a")],
+        camera: (-35.0, 30.0), size: 1200, text_size: 44.0,
+        marks: [
+            grimoire.dimension((-35.0, -25.0, 0.0), (35.0, -25.0, 0.0), "70 mm", (0.0, 0.09)),
+            grimoire.callout((0.0, 0.0, 25.0), "Keep these openings free", (0.45, -0.06)),
+        ],
+    }
+    [("box", box)]
+}
 ```
 
-`figures()` gets the same arguments as `ritual()`. It gives a dict of name to `Figure`. The cast makes only the figures that the guide shows.
+`figures()` gets the same arguments as `ritual()`. It gives a list of names, each with its `grimoire.Figure`. The cast makes only the figures that the guide shows.
 
 ![The figure "box" of the sensor-box example, with two dimensions and one callout.](https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/docs/assets/figures/guide-figure.png)
 
@@ -190,13 +194,13 @@ def figures(talismans):
 
 | Object | Arguments |
 | --- | --- |
-| `Figure` | `objects`: a list of `(name, solid, colour)`. `camera`, `zoom`, `center`, and `margin` as in [Scrying](scrying.md). `size`: the long side in pixels. `text_size`: the height of the text in pixels. `marks`: a list of the two objects below. `caption`: the text below the figure. |
-| `Callout` | `point`: the point `(x, y, z)` in mm. `text`: the label. `at`: the position of the label. `anchor`: `"start"` or `"end"`, the side of the text that is at `at`. |
-| `Dimension` | `start` and `end`: the two points in mm. `text`: the value, for example `"70 mm"`. `offset`: moves the line away from the points. |
+| `grimoire.Figure` | `objects`: a list of `(name, solid, "#rrggbb")`. `camera`, `zoom`, `center`, and `margin` as in [Scrying](scrying.md). `size`: the long side in pixels. `text_size`: the height of the text in pixels. `marks`: a list of the two objects below. `caption`: the text below the figure. |
+| `grimoire.callout(point, text, at, anchor: .Start)` | `point`: the point `(x, y, z)` in mm. `text`: the label. `at`: the position of the label. `anchor`: `.Start` or `.End`, the side of the text that is at `at`. |
+| `grimoire.dimension(start, end, text, offset)` | `start` and `end`: the two points in mm. `text`: the value, for example `"70 mm"`. `offset`: moves the line away from the points. |
 
 `at` and `offset` are fractions of the picture. `(0, 0)` is the top left corner, and `(1, 1)` is the bottom right corner. If a label is not in the picture, for example at `(1.1, 0.5)`, the picture becomes larger.
 
-> **Caution:** Calculate the text of a dimension from the same Python value as the solid, for example `f"{LENGTH} mm"`. The cast does not measure the solid.
+> **Caution:** Calculate the text of a dimension from the same constant as the solid, for example `"$LENGTH mm"`. For a size of type `f64`, the text has a decimal point. The cast does not measure the solid.
 
 ## More pages
 

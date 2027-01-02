@@ -1,0 +1,140 @@
+/// The aspects of a chapter: one value of each axis.
+namespace grimoire
+
+pub struct Aspect {
+    /// The axes of the rubric, each with one value.
+    pub values: Vec<toml.Entry>
+}
+
+/// Each possible aspect. The last axis changes first. A chapter with no axes has one aspect with no values.
+pub fn each_aspect(axes: Vec<Axis>) -> Vec<Aspect> {
+    let out: Vec<Aspect> = [Aspect { values: [] }]
+    for axis in axes {
+        let next: Vec<Aspect> = []
+        for a in out {
+            for v in axis.values {
+                let values = a.values.clone()
+                values.push(toml.Entry { key: axis.name.clone(), value: v.clone() })
+                next.push(Aspect { values })
+            }
+        }
+        out = next
+    }
+    out
+}
+
+/// The end of the name of the page: `--size-10--color-red`.
+pub fn Aspect.tag(a: Aspect) -> str { std.text.join(["--${e.key}-${plain(e.value)}" for e in a.values], "") }
+
+/// The name of each axis, and its value as `--aspect` gives it.
+pub fn Aspect.pairs(a: Aspect) -> Vec<(str, str)> { [(e.key.clone(), plain(e.value)) for e in a.values] }
+
+/// True if the aspect has all these values. Each filter is an axis and the text of its value.
+pub fn Aspect.agrees(a: Aspect, filters: Vec<(str, str)>) -> bool {
+    filters.all({ f => find_value(a.values, f.0) is .Some(v) && plain(v) == f.1 })
+}
+
+priv fn Aspect.value(a: Aspect, axis: str) -> toml.Value fails { Error } {
+    let .Some(v) = find_value(a.values, axis) else { fail Error { message: "the rubric has no axis \"$axis\" in [aspects]" } }
+    v
+}
+
+pub fn Aspect.int(a: Aspect, axis: str) -> i64 fails { Error } { if a.value(axis)? is .Int(v) { v } else { fail not_a(axis, "a whole number") } }
+
+pub fn Aspect.float(a: Aspect, axis: str) -> f64 fails { Error } { number(a.value(axis)?) }
+
+pub fn Aspect.text(a: Aspect, axis: str) -> str fails { Error } { if a.value(axis)? is .Str(v) { v.clone() } else { fail not_a(axis, "a string") } }
+
+pub fn Aspect.flag(a: Aspect, axis: str) -> bool fails { Error } { if a.value(axis)? is .Bool(v) { v } else { fail not_a(axis, "true or false") } }
+
+priv fn not_a(axis: str, kind: str) -> Error { Error { message: "the axis \"$axis\" is not $kind" } }
+
+test "the last axis of a chapter changes first" {
+    let axes = read_aspects(entries_of("[aspects]\nsize = [10, 20]\nend = ['a', 'b']")?, "r.toml")?
+    assert [a.tag() for a in each_aspect(axes)] == ["--size-10--end-a", "--size-10--end-b", "--size-20--end-a", "--size-20--end-b"]
+}
+
+test "a chapter with no axes has one aspect with no values" {
+    let none = each_aspect([])
+    assert none.len() == 1 && none[0].values.is_empty()
+}
+
+test "an aspect with no values has an empty tag" {
+    let none = each_aspect([])
+    assert none[0].tag() == ""
+}
+
+/// An aspect with these values.
+priv fn aspect_of(text: str) -> Aspect fails { toml.Error } { Aspect { values: entries_of(text)? } }
+
+test "an aspect gives the name of each axis with the text of its value" { assert aspect_of("n = 3\ns = 'x'")?.pairs() == [("n", "3"), ("s", "x")] }
+
+test "`Aspect.int` gives a whole number" {
+    let a = aspect_of("n = 3\nm = 4")?
+    assert a.int("n")? == 3
+}
+
+test "`Aspect.float` gives a whole number as a decimal number" {
+    let a = aspect_of("n = 3\nf = 2.5")?
+    assert a.float("n")? == 3.0
+}
+
+test "`Aspect.float` gives a decimal number" {
+    let a = aspect_of("n = 3\nf = 2.5")?
+    assert a.float("f")? == 2.5
+}
+
+test "`Aspect.text` gives a text" {
+    let a = aspect_of("r = 'y'\ns = 'x'")?
+    assert a.text("s")? == "x"
+}
+
+test "`Aspect.flag` gives true" {
+    let a = aspect_of("a = false\nb = true")?
+    assert a.flag("b")?
+}
+
+test "`Aspect.flag` gives false" {
+    let a = aspect_of("a = false\nb = true")?
+    assert !a.flag("a")?
+}
+
+test "an axis that is not in the rubric is an error" {
+    assert error_message(try aspect_of("n = 3")?.value("z")) == "the rubric has no axis \"z\" in [aspects]"
+}
+
+test "`Aspect.int` refuses a text" { assert error_message(try aspect_of("size = 'a'")?.int("size")) == "the axis \"size\" is not a whole number" }
+
+test "`Aspect.text` refuses a number" { assert error_message(try aspect_of("n = 1")?.text("n")) == "the axis \"n\" is not a string" }
+
+test "`Aspect.flag` refuses a number" { assert error_message(try aspect_of("n = 1")?.flag("n")) == "the axis \"n\" is not true or false" }
+
+test "an aspect agrees with an empty list of filters" {
+    let a = aspect_of("n = 3\ns = 'x'")?
+    assert a.agrees([])
+}
+
+test "an aspect agrees with a filter that has its value" {
+    let a = aspect_of("n = 3\ns = 'x'")?
+    assert a.agrees([("n", "3")])
+}
+
+test "an aspect agrees with two filters that have its values" {
+    let a = aspect_of("n = 3\ns = 'x'")?
+    assert a.agrees([("s", "x"), ("n", "3")])
+}
+
+test "an aspect does not agree with a filter that has a different value" {
+    let a = aspect_of("n = 3\ns = 'x'")?
+    assert !a.agrees([("n", "4")])
+}
+
+test "an aspect does not agree if only one of two filters has its value" {
+    let a = aspect_of("n = 3\ns = 'x'")?
+    assert !a.agrees([("n", "3"), ("s", "y")])
+}
+
+test "an aspect does not agree with a filter for an axis that it does not have" {
+    let a = aspect_of("n = 3\ns = 'x'")?
+    assert !a.agrees([("z", "3")])
+}

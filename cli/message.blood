@@ -1,0 +1,69 @@
+/// The messages of the compiler and of the page program for the author of a chapter.
+namespace grimoire_cli
+
+/// Replace the paths of the workspace in a message, and remove the lines that do not help the author of a chapter:
+/// the backtrace, and the hints to change `package.blood`.
+priv fn chapter_paths(text: str, chapter: str) -> str {
+    let out: Vec<str> = []
+    for line in std.text.trim(text).split("\n") {
+        if line.starts_with("backtrace:") || line.starts_with("  #") { continue }
+        let is_manifest_hint = line.contains("hint: ") && line.contains("package.blood")
+        out.push(if is_manifest_hint { "  hint: a chapter can use only badbloodcad, grimoire, and the functions of std that need no service" } else { line.replace("chapter/", "$chapter/") })
+    }
+    std.text.join(out, "\n")
+}
+
+/// The cause of a stop. The program writes its own error as `ERROR: ...`.
+priv fn why_stopped(out: std.sys.Output, limits: Limits) -> str {
+    let text = std.text.trim(out.stderr).clone()
+    if text.starts_with("ERROR: ") { return text[7..].clone() }
+    if text.contains("arena_out_of_memory") || text.contains("bad_alloc") { return "the chapter used more than ${limits.gigabytes} GB of memory (--memory)" }
+    let status = if out.status is .Signal { number } { "signal $number" } else { "a trap" }
+    if out.status is .Signal { number } && number == 11 { return "the chapter stopped with signal 11. A function that calls itself too many times is a usual cause" }
+    "the chapter stopped with $status\n$text"
+}
+
+priv fn test_output(code: u8, stderr: str) -> std.sys.Output { std.sys.Output { status: .Code { code }, stdout: "", stderr: stderr.clone() } }
+
+test "a message has the paths of the chapter in place of the paths of the workspace" {
+    assert chapter_paths("\nerror (chapter/a.blood) at chapter/a.blood:1:2\n", "/home/c") == "error (/home/c/a.blood) at /home/c/a.blood:1:2"
+}
+
+test "a message has no backtrace" { assert chapter_paths("trap\nbacktrace:\n  #0 0x1\n  #1 0x2\n", "/c") == "trap" }
+
+test "a message has a different hint in place of the hint to change the manifest" {
+    let hint = "no\n  hint: add the missing capability to `caps` in `package.blood`\n  hint: add `?`"
+    assert chapter_paths(hint, "/c") == "no\n  hint: a chapter can use only badbloodcad, grimoire, and the functions of std that need no service\n  hint: add `?`"
+}
+
+/// The cause for a program that has a limit of 2 GB.
+priv fn message_of_stop(out: std.sys.Output) -> str { why_stopped(out, Limits { seconds: 1, gigabytes: 2 }) }
+
+test "the cause of a stop is the error that the program wrote" { assert message_of_stop(test_output(1, "\nERROR: a cube has no size\n")) == "a cube has no size" }
+
+test "a program without free memory stops with a message about --memory" {
+    assert message_of_stop(test_output(101, "blood trap: arena_out_of_memory at x")) == "the chapter used more than 2 GB of memory (--memory)"
+}
+
+test "a C++ library without free memory stops with a message about --memory" {
+    assert message_of_stop(test_output(101, "terminate: std::bad_alloc")) == "the chapter used more than 2 GB of memory (--memory)"
+}
+
+test "the cause of a different trap has the text of the trap" {
+    assert message_of_stop(test_output(101, "blood trap: bounds_check at x")) == "the chapter stopped with a trap\nblood trap: bounds_check at x"
+}
+
+test "the cause of signal 11 is usually a function that calls itself too many times" {
+    assert message_of_stop(std.sys.Output { status: .Signal { number: 11 }, stdout: "", stderr: "" }).contains("calls itself too many times")
+}
+
+test "the cause of a different signal has the number of the signal" {
+    assert message_of_stop(std.sys.Output { status: .Signal { number: 6 }, stdout: "", stderr: "x" }) == "the chapter stopped with signal 6\nx"
+}
+
+/// The message of the error, or `ok`. For the tests.
+priv fn failure_text<T>(result: Result<T, grimoire.Error>) -> str { if result is .Err(e) { e.message.clone() } else { "ok" } }
+
+test "the text of a result without an error is `ok`" { assert failure_text<u64>(.Ok(1)) == "ok" }
+
+test "the text of a result with an error is the message of the error" { assert failure_text<u64>(.Err(grimoire.Error { message: "bad" })) == "bad" }

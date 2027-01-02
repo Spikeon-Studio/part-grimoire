@@ -1,0 +1,176 @@
+/// The browser that prints the guide to a PDF file.
+namespace grimoire_cli
+
+/// The path of the browser, or `none`.
+priv const BROWSER_VARIABLE: str = "PART_GRIMOIRE_BROWSER"
+priv const BROWSERS: [str; 6] = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "brave-browser"]
+/// The time limit of the browser in seconds.
+priv const BROWSER_SECONDS: u64 = 180
+priv const NO_BROWSER: str = "there is no Chrome or Chromium; install one, or set PART_GRIMOIRE_BROWSER to its path"
+
+/// The browser of this computer.
+priv fn find_browser() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var_non_empty(BROWSER_VARIABLE) is .Some(chosen) {
+        if std.text.ascii_lower_str(chosen) == "none" { return .None }
+        return .Some(std.sys.which(chosen, .AllowScripts) ?? chosen)
+    }
+    for name in BROWSERS { if std.sys.which(name, .AllowScripts) is .Some(path) { return .Some(path) } }
+    .None
+}
+
+/// Print the guide in `folder` to a PDF file in the same folder. A problem of the browser is not an error: the page has the HTML file.
+priv fn make_pdf(folder: str) -> grimoire.PdfReport needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let .Some(browser) = find_browser() else { return grimoire.PdfReport { problem: NO_BROWSER.clone() } }
+    let problem = print_to_pdf(browser, "$folder/${grimoire.GUIDE_HTML_FILE}", "$folder/${grimoire.GUIDE_PDF_FILE}", "$folder/browser", BROWSER_SECONDS)
+    grimoire.PdfReport { problem: problem ?? "" }
+}
+
+/// Print an HTML file to the file `target`, and give the problem if there is one. `profile` is a new folder for the browser.
+priv fn print_to_pdf(browser: str, source: str, target: str, profile: str, seconds: u64) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    let address = "file://"
+    std.enc.push_percent(mut address, source, .Path)
+    let words: Vec<str> = [
+        // Chrome puts a socket in this folder, and the path of a socket can have only 107 characters
+        "env", "TMPDIR=/tmp", browser.clone(), "--headless", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking",
+        "--user-data-dir=$profile", "--no-pdf-header-footer", "--print-to-pdf=$target", address,
+    ]
+    // an old file must not look like a new file
+    let _: Option<()> = try std.sys.Fs.remove(target)
+    let result = try run_words(words, "", seconds)
+    let _: Option<()> = try remove_folder(profile)
+    let problem = match result {
+        .Ok(r) => if r.timed_out { "the browser did not stop in $seconds s" } else if is_pdf(target) { return .None } else { last_line(r) },
+        .Err(e) => e.message.clone(),
+    }
+    let _: Option<()> = try std.sys.Fs.remove(target)
+    .Some(problem)
+}
+
+priv fn is_pdf(path: str) -> bool needs { std.sys.Fs } {
+    let bytes: Option<Vec<u8>> = try std.sys.Fs.read(path)
+    bytes is .Some(b) && b.len() > 4 && b[..4] == std.bytes.of_str("%PDF")[..]
+}
+
+/// The last line of the errors, or of the output, or the exit code.
+priv fn last_line(r: Ran) -> str {
+    for bytes in [r.errors.clone(), r.out.clone()] {
+        let text = std.text.trim(std.text.from_utf8_lossy(bytes[..])).clone()
+        if text.is_empty() { continue }
+        let lines = text.split("\n")
+        return std.text.trim(lines[lines.len() - 1]).clone()
+    }
+    if r.status is .Code { code } { "exit code $code" } else { "a signal stopped it" }
+}
+
+/// What a false browser gives, and what it leaves. For the tests.
+priv struct BrowserTrial {
+    priv problem: str
+    /// The arguments, with `F` for the folder.
+    priv words: str
+    priv has_pdf: bool
+    priv has_profile: bool
+}
+
+/// Print a guide with a shell script as the browser. `$PDF` in the script is the path of the PDF file. For the tests.
+priv fn browser_trial(script: str) -> BrowserTrial needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { grimoire.Error, std.sys.IoError } {
+    provide { std.sys.Env.Test } {
+        let folder = "${work_folder("/tmp")} a"
+        std.sys.Fs.make_dir_all("$folder/browser")?
+        write_script("$folder/chrome", "printf '%s\\n' \"$$@\" > '$folder/words'\nPDF='$folder/${grimoire.GUIDE_PDF_FILE}'\n$script")?
+        std.sys.Env.TestControl.set(BROWSER_VARIABLE, "$folder/chrome")
+        let problem = make_pdf(folder).problem
+        let words: Option<str> = try grimoire.read_text("$folder/words")
+        let out = BrowserTrial { problem, words: (words ?? "").replace(folder, "F"), has_pdf: grimoire.is_file("$folder/${grimoire.GUIDE_PDF_FILE}"), has_profile: std.sys.Fs.exists("$folder/browser")? }
+        remove_folder(folder)?
+        out
+    }
+}
+
+test "the browser prints the HTML file to a PDF file" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let t = browser_trial("printf '%%PDF-1.4' > \"$$PDF\"")?
+        assert t.problem.is_empty() && t.has_pdf
+        assert t.words.contains("--headless\n") && t.words.contains("--print-to-pdf=F/assembly-guide.pdf\n")
+    }
+}
+
+test "the address of the HTML file has no spaces" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } { assert browser_trial("exit 1")?.words.contains("%20a/assembly-guide.html\n") }
+}
+
+test "the browser has a short path for its socket" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } { assert browser_trial("echo \"$$TMPDIR\"")?.problem == "/tmp" }
+}
+
+test "the temporary folder of the browser does not stay" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } { assert !browser_trial("printf '%%PDF-1.4' > \"$$PDF\"")?.has_profile }
+}
+
+test "the problem of a browser is the last line of its errors" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } { assert browser_trial("echo out; echo first >&2; echo ' no display ' >&2; exit 1")?.problem == "no display" }
+}
+
+test "the problem of a browser without errors is the last line of its output" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } { assert browser_trial("echo out")?.problem == "out" }
+}
+
+test "the problem of a silent browser is its exit code" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } { assert browser_trial("exit 7")?.problem == "exit code 7" }
+}
+
+test "a file that is not a PDF file does not stay" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let t = browser_trial("echo text > \"$$PDF\"; echo bad >&2")?
+        assert t.problem == "bad" && !t.has_pdf
+    }
+}
+
+test "a browser that does not stop is a problem" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        write_script("$folder/chrome", "exec sleep 20")?
+        assert print_to_pdf("$folder/chrome", "/a.html", "$folder/a.pdf", "$folder/p", 1) == .Some("the browser did not stop in 1 s")
+        remove_folder(folder)?
+    }
+}
+
+/// The name of the browser of a computer with these programs, and with this value of the variable. For the tests.
+priv fn browser_found(programs: Vec<str>, chosen: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { grimoire.Error, std.sys.IoError } {
+    provide { std.sys.Env.Test } {
+        let folder = work_folder("/tmp")
+        for name in programs { write_script("$folder/$name", "")? }
+        std.sys.Env.TestControl.set("PATH", folder)
+        if !chosen.is_empty() { std.sys.Env.TestControl.set(BROWSER_VARIABLE, chosen) }
+        let found = find_browser() ?? "no browser"
+        remove_folder(folder)?
+        found.replace("$folder/", "")
+    }
+}
+
+test "the command uses Chrome before Chromium" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } { assert browser_found(["chromium", "google-chrome"], "")? == "google-chrome" }
+}
+
+test "the command uses each known browser" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } { for name in BROWSERS { assert browser_found([name.clone()], "")? == name } }
+}
+
+test "a computer without a browser gives no browser" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } { assert browser_found([], "")? == "no browser" }
+}
+
+test "the variable selects a different browser" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } { assert browser_found(["google-chrome", "my"], "my")? == "my" }
+}
+
+test "the variable can have the path of a browser" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } { assert browser_found([], "/opt/x")? == "/opt/x" }
+}
+
+test "the value none of the variable stops the use of a browser" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } { assert browser_found(["google-chrome"], "None")? == "no browser" }
+}
+
+test "a guide on a computer without a browser has the text of the problem" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.SystemProcess } { assert make_pdf("/w").problem == NO_BROWSER }
+}

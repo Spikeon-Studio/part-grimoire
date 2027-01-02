@@ -1,0 +1,70 @@
+/// The recess of a bit in the head of a screw.
+namespace grimoire
+
+/// The recess goes from the height `top` down to the depth. It continues 1 mm above the top.
+priv fn recess(bit: Bit, head: HeadSize, depth: f64, top: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let (z0, h) = (top - depth, depth + 1.0)
+    match bit {
+        .Hex => prism(corners(6, head.key / std.f64.sqrt(3.0), 30.0), h, z0)?,
+        .Phillips => {
+            let arm = 0.55 * head.d
+            prism(rectangle(arm, 0.17 * arm), h, z0)?.add(prism(rectangle(0.17 * arm, arm), h, z0)?)?
+        }
+        .Flathead => prism(rectangle(head.d + 2.0, std.f64.max(0.16 * head.d, 0.4)), h, z0)?,
+        .Torx => prism(star(1.5 * head.key), h, z0)?,
+        .SecurityTorx => {
+            let pin = badbloodcad.cylinder(h: h + 1.0, d: 0.4 * head.key, segments: ROUND)?.translate(z: z0 - 0.5)?
+            prism(star(1.5 * head.key), h, z0)?.cut(pin)?
+        }
+    }
+}
+
+/// A recess of 3 mm from the height 5 in the head of an M5 screw. For the tests.
+priv fn fastener_recess_of(bit: Bit) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    recess(bit, HeadSize { d: 8.5, h: 5.0, key: 4.0 }, 3.0, 5.0)?
+}
+
+test "the recess of each bit goes from its depth to 1 mm above the top" {
+    provide { badbloodcad.Kernel.Exact } {
+        for bit in BITS {
+            let b = fastener_recess_of(bit)?.bounds()?
+            assert is_near(b.z0, 2.0) && is_near(b.z1, 6.0)
+        }
+    }
+}
+
+test "each bit has a recess with a different volume" {
+    provide { badbloodcad.Kernel.Exact } {
+        let volumes: Vec<f64> = []
+        for bit in BITS {
+            let v = fastener_recess_of(bit)?.volume()?
+            assert !volumes.any({ w => std.f64.abs(w - v) < 0.1 })
+            volumes.push(v)
+        }
+    }
+}
+
+test "the recess of security Torx is smaller than the recess of Torx because it has a pin" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert fastener_recess_of(.SecurityTorx)?.volume()? < fastener_recess_of(.Torx)?.volume()?
+    }
+}
+
+test "the recess of a hex bit has the width of the key" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(fastener_recess_of(.Hex)?.volume()?, 4.0 * std.f64.sqrt(3.0) / 2.0 * 16.0)
+    }
+}
+
+test "the recess of a flathead bit goes through the head" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(fastener_recess_of(.Flathead)?.bounds()?.x1, 5.25)
+    }
+}
+
+test "the recess of a Phillips bit has two arms with 0.55 times the diameter of the head" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = recess(.Phillips, HeadSize { d: 10.0, h: 5.0, key: 4.0 }, 3.0, 5.0)?.bounds()?
+        assert is_near(b.x1, 2.75) && is_near(b.y1, 2.75)
+    }
+}

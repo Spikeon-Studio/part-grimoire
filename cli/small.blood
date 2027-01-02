@@ -1,0 +1,82 @@
+/// The commands that build no program.
+namespace grimoire_cli
+
+/// Do a command that builds no program. The result is the exit code.
+priv fn run_small(c: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } {
+    match try do_small(c) {
+        .Ok(code) => code,
+        .Err(e) => {
+            std.sys.Stdio.eprintln("\nERROR: ${e.message}")
+            1
+        }
+    }
+}
+
+priv fn do_small(c: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } fails { grimoire.Error } {
+    match c {
+        .Inscribe(i) => {
+            let new = write_new_chapter(i.folder, i.name)?
+            grimoire.say("inscribed ${new.rubric} and ${new.incantation}\nnext: part-grimoire cast ${i.folder}\n")
+            0
+        }
+        .Augur(_) => show_signs(read_signs()),
+        .Lore(l) => {
+            for name in read_lore(l.kind, l.printer, l.familiar)? { grimoire.say("$name\n") }
+            0
+        }
+        .Interfaces(_) => {
+            list_interfaces()?
+            0
+        }
+        _ => 1,
+    }
+}
+
+/// The exit code, the text, and the errors of a command on an empty disk. The variable `name` has the value `value`.
+priv fn small_result(words: Vec<str>, name: str, value: str) -> (u8, str, str) needs { std.sys.Process } fails { cli.Usage, std.Malformed } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.TestControl.set(name, value)
+        let code = run_small(cli.parse<Command>(words)?)
+        (code, std.sys.Stdio.CaptureControl.stdout_text()?, std.sys.Stdio.CaptureControl.stderr_text()?)
+    }
+}
+
+test "the command inscribe shows the new files and the next command" {
+    provide { std.sys.SystemProcess } {
+        assert small_result(["inscribe", "/box"], "A", "")? == (0, "inscribed /box/rubric.toml and /box/box.blood\nnext: part-grimoire cast /box\n", "")
+    }
+}
+
+test "the option --name of inscribe gives the name of the incantation" {
+    provide { std.sys.SystemProcess } {
+        assert small_result(["inscribe", "/box", "--name", "lid"], "A", "")?.1.starts_with("inscribed /box/rubric.toml and /box/lid.blood\n")
+    }
+}
+
+test "the command inscribe does not replace a chapter" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+        let .Inscribe(i) = cli.parse<Command>(["inscribe", "/box"])? else { assert false }
+        assert run_small(.Inscribe(i.clone())) == 0
+        assert run_small(.Inscribe(i)) == 1
+    }
+}
+
+test "the command lore shows its error and gives the exit code 1" {
+    provide { std.sys.SystemProcess } {
+        let (code, _, errors) = small_result(["lore", "x"], "A", "")?
+        assert code == 1
+        assert errors.ends_with("ERROR: kind 'x': use machine, process, or filament\n")
+    }
+}
+
+test "the command augur gives the exit code 1 if it can not find the slicer" {
+    provide { std.sys.SystemProcess } { assert small_result(["augur"], "PART_GRIMOIRE_FAMILIAR", "x")?.0 == 1 }
+}
+
+test "the command interfaces shows the remix library" {
+    provide { std.sys.SystemProcess } {
+        let (code, text, _) = small_result(["interfaces"], "PART_GRIMOIRE_REMIX", "/r")?
+        assert code == 0
+        assert text.starts_with("remix library: /r\n")
+    }
+}

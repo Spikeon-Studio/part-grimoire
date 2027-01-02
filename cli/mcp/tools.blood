@@ -1,0 +1,133 @@
+/// The list of the MCP tools: the name, the text for Claude, and the parameters of each tool.
+namespace grimoire_cli
+
+/// Who can use a tool, and if its result goes to the viewer.
+pub enum Use { Claude, ClaudeWithViewer, Viewer }
+
+pub struct Tool {
+    pub name: str
+    pub text: str
+    pub parameters: Vec<Parameter>
+    pub used_by: Use = .Claude
+    /// True for a tool that gives a list of texts.
+    pub gives_list: bool = false
+}
+
+priv const VIEWER_URI: str = "ui://part-grimoire/page.html"
+
+/// What Claude reads at the start of a session.
+priv const INSTRUCTIONS: str = "part-grimoire casts a chapter (a folder with rubric.toml and an incantation, a Blood file of badbloodcad
+code) into a page: STL, STEP, DXF glyphs, pictures, slicer print files, a reagent list (BOM), and text.
+
+Do the steps in this sequence: augur (check the dependencies), inscribe (a new chapter with an example part),
+edit the rubric and the incantation, scry (fast, no files), cast, then read_page and view, or show_page
+to show the user the page in an interactive viewer.
+A cast can take minutes. Give manifest=false to skip the slicer while you change the part.
+After a cast, tell the user the warnings of each page, and show the sigil and the unveiling.
+The grimoire terms: a talisman is a printed piece, a reagent is a hardware item, a rite is an assembly step,
+the familiar is the slicer (Bambu Studio, or Anycubic Slicer Next for Makeronline), the sigil is the thumbnail,
+the unveiling is the exploded view of all the rites."
+
+priv const CAST_TEXT: str = "Cast a chapter: make the page and the spell (zip) of each aspect. It can take minutes.
+
+aspects: cast only these aspects, for example {\"cable\": \"8\"}. force: cast again, also if the inputs did not
+change. manifest=false: do not start the slicer (faster, no print files). renderer: auto or soft.
+auto: off, fit, or jev (the camera search). allow_mesh: skip STEP for a talisman that is a mesh.
+Returns a summary of each page (path, warnings, slice data, reagent total, pictures), the last lines of the
+log, and a small sigil of each page."
+
+priv const DIVINE_TEXT: str = "Find a camera for each picture that has no stored camera, and store the cameras in visions.toml.
+all: also find the pictures that have a stored camera. jev: let Jev find from the best fit cameras.
+aspect: the aspect to look at (default: the first). Cast again after this to make the new pictures."
+
+priv fn tools() -> Vec<Tool> {
+    let page = Parameter { name: "page", want: .Text, usual: "" }
+    let chapter = Parameter { name: "chapter", want: .Text, usual: "" }
+    [
+        Tool {
+            name: "show_page", parameters: [page.clone()], used_by: .ClaudeWithViewer,
+            text: "Show a page, or all the cast pages of a chapter, to the user in an interactive viewer: the pictures (the\nsigil, the unveiling, each rite, and each talisman), a 3D view of the bound form, the reagent list, and the\nwarnings. Use it after a cast. In a client with no viewer, you get only a text summary.",
+        },
+        Tool {
+            name: "page_picture", parameters: [page.clone(), Parameter { name: "picture", want: .Text, usual: "" }, Parameter { name: "max_px", want: .Number, usual: "1600" }], used_by: .Viewer,
+            text: "The viewer calls this tool. It returns one picture of a page as base64 PNG data.",
+        },
+        Tool { name: "page_mesh", parameters: [page.clone()], used_by: .Viewer, text: "The viewer calls this tool. It returns the bound form of a page as coloured meshes in base64." },
+        Tool { name: "augur", parameters: [], text: "Check that this computer has all the dependencies of part-grimoire. A row with ok=false and required=true\nis a missing dependency. Do this first." },
+        Tool {
+            name: "inscribe", parameters: [Parameter { name: "folder", want: .Text, usual: "" }, Parameter { name: "name", want: .TextOrNone }],
+            text: "Make a new chapter in an empty or new folder: rubric.toml and <name>.blood with an example part (a box, a cap,\nand four screws). Change the example after this. The name is the folder name if you do not give one.",
+        },
+        Tool {
+            name: "scry", parameters: [chapter.clone()],
+            text: "Read a chapter with no files. For each aspect: the talismans (exact or mesh, volume), the rites (item count),\nthe reagent cost, and the reagents with no price. It is fast: do it before each cast.",
+        },
+        Tool {
+            name: "cast", text: CAST_TEXT,
+            parameters: [
+                chapter.clone(), Parameter { name: "aspects", want: .Pairs }, Parameter { name: "force", want: .Flag, usual: "false" }, Parameter { name: "manifest", want: .Flag, usual: "true" },
+                Parameter { name: "renderer", want: .TextOrNone }, Parameter { name: "auto", want: .TextOrNone }, Parameter { name: "allow_mesh", want: .Flag, usual: "false" }, Parameter { name: "sigil_px", want: .Number, usual: "384" },
+            ],
+        },
+        Tool {
+            name: "divine", text: DIVINE_TEXT,
+            parameters: [chapter, Parameter { name: "jev", want: .Flag, usual: "false" }, Parameter { name: "all", want: .Flag, usual: "false" }, Parameter { name: "aspect", want: .Pairs }, Parameter { name: "renderer", want: .TextOrNone }],
+        },
+        Tool {
+            name: "read_page", parameters: [page.clone(), Parameter { name: "parts", want: .Texts }],
+            text: "Read a page, or all the cast pages of a chapter. parts: colophon (the seal, cameras, warnings, slice data),\nreagents (the reagent list), readme (the page text), files (the paths of all the files). The default is\ncolophon and reagents.",
+        },
+        Tool {
+            name: "view", parameters: [page, Parameter { name: "picture", want: .Text, usual: "\"sigil\"" }, Parameter { name: "max_px", want: .Number, usual: "512" }],
+            text: "Show one picture of a page: sigil (the thumbnail), unveiling (the exploded view of all the rites),\ntalisman:<name>, or rite:<key>. For a chapter with more than one page, give the page folder.\nReturns the file path and a copy with its long side at most max_px pixels.",
+        },
+        Tool {
+            name: "lore", parameters: [Parameter { name: "kind", want: .Text, usual: "" }, Parameter { name: "printer", want: .TextOrNone }, Parameter { name: "familiar", want: .Text, usual: "\"bambu\"" }], gives_list: true,
+            text: "List the slicer profiles that the familiar knows, for [manifestation] in the rubric.\nkind: machine, process, or filament. printer: show only the profiles that fit this printer.\nfamiliar: bambu (Bambu Studio) or anycubic (Anycubic Slicer Next, for Anycubic printers and Makeronline).",
+        },
+    ]
+}
+
+/// The tool as the package `mcp` needs it.
+priv fn definition_of(t: Tool) -> mcp.Tool fails { mcp.Error } {
+    let out = mcp.Tool.new(t.name.clone(), t.text.clone(), mcp.Schema.parse(schema_of(t.name, t.parameters))?)
+    if t.gives_list { out.output_schema = .Some(mcp.JsonObject.parse("{\"properties\":{\"result\":{\"items\":{\"type\":\"string\"},\"title\":\"Result\",\"type\":\"array\"}},\"required\":[\"result\"],\"type\":\"object\",\"title\":\"${t.name}Output\"}")?) }
+    out.meta = match t.used_by {
+        .Claude => .None,
+        .ClaudeWithViewer => .Some(mcp.JsonObject.parse("{\"ui\":{\"resourceUri\":\"$VIEWER_URI\"}}")?),
+        .Viewer => .Some(mcp.JsonObject.parse("{\"ui\":{\"resourceUri\":\"$VIEWER_URI\",\"visibility\":[\"app\"]}}")?),
+    }
+    out
+}
+
+test "the list of the tools has the sequence of the Python server" {
+    assert [t.name.clone() for t in tools()] == ["show_page", "page_picture", "page_mesh", "augur", "inscribe", "scry", "cast", "divine", "read_page", "view", "lore"]
+}
+
+/// The definition of one of the tools.
+priv fn tool_definition(name: str) -> mcp.Tool fails { mcp.Error } {
+    for t in tools() { if t.name == name { return definition_of(t)? } }
+    assert false
+}
+
+test "the definition of a tool has the name of the tool" { assert tool_definition("cast")?.name == "cast" }
+
+test "the definition of a tool has the text for Claude" { assert tool_definition("cast")?.description == .Some(CAST_TEXT) }
+
+test "the definition of a tool has the schema of its parameters" { assert std.json.Value.parse(tool_definition("cast")?.input_schema.as_str())?.get("properties")?.len() == 8 }
+
+test "the tool show_page opens the viewer" {
+    assert tool_definition("show_page")?.meta == .Some(mcp.JsonObject.parse("{\"ui\":{\"resourceUri\":\"ui://part-grimoire/page.html\"}}")?)
+}
+
+test "the client does not show the tool page_mesh to Claude" {
+    assert (tool_definition("page_mesh")?.meta ?? mcp.JsonObject.parse("{}")?).as_str().ends_with("\"visibility\":[\"app\"]}}")
+}
+
+test "a tool that does not use the viewer has no data for it" { assert tool_definition("augur")?.meta is .None }
+
+test "the tool lore has a schema for its list of texts" {
+    assert (tool_definition("lore")?.output_schema ?? mcp.JsonObject.parse("{}")?).as_str().contains("\"title\":\"loreOutput\"")
+}
+
+test "a tool that gives no list has no schema for its result" { assert tool_definition("view")?.output_schema is .None }

@@ -1,0 +1,144 @@
+/// The fasteners of a ritual.
+namespace grimoire
+
+pub struct FastenerSteps {
+    /// The rite of the screw and the washer. No text: they are there from the start.
+    pub rite: str = ""
+    pub explode: f64 = 1.0
+    /// The rite of the nut or the insert. No value gives `rite`.
+    pub end_rite: Option<str> = .None
+    /// The distance of the nut or the insert in the exploded view. No value gives `explode`.
+    pub end_explode: Option<f64> = .None
+}
+
+/// Add the reagents of a fastener: the screw, the washer, and the nut or the insert.
+pub fn Ritual.fastener(mut r: Ritual, f: Fastener, steps: FastenerSteps = FastenerSteps {}) needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let end_rite = steps.end_rite ?? steps.rite
+    for p in f.parts()? {
+        r.installed.push(p.name.clone())
+        let explode = match p.role {
+            .Washer => 0.6 * steps.explode,
+            .End => steps.end_explode ?? steps.explode,
+            _ => steps.explode,
+        }
+        r.items.push(if p.role == .End { part_item(p, end_rite, explode)? } else { part_item(p, steps.rite, explode)? })
+    }
+    for t in f.traps()? { r.traps.push(t.clone()) }
+}
+
+/// A ritual with an M3 screw, a washer, and a nut, all with the spin 20. For the tests.
+priv fn fastener_ritual(steps: FastenerSteps) -> Ritual needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let r = Ritual.new()
+    r.fastener(install("M3", at: (0.0, 0.0, 15.0), direction: (0.0, 0.0, -1.0), length: 10.0, end: .Nut {}, washer: true, spin: 20.0)?, steps)?
+    r
+}
+
+test "a fastener adds its screw, its washer, and its nut to the ritual" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert [i.name.clone() for i in fastener_ritual(FastenerSteps {})?.items] == ["M3x10 socket head screw", "M3 washer", "M3 hex nut"]
+    }
+}
+
+test "a washer moves 0.6 times as far as its screw and its nut" {
+    provide { badbloodcad.Kernel.Exact } { assert [i.explode for i in fastener_ritual(FastenerSteps { explode: 2.0 })?.items] == [2.0, 1.2, 2.0] }
+}
+
+test "the items of a fastener have the factor 1 if the caller gives none" {
+    provide { badbloodcad.Kernel.Exact } { assert [i.explode for i in fastener_ritual(FastenerSteps {})?.items] == [1.0, 0.6, 1.0] }
+}
+
+test "all the items of a fastener have the rite of the caller" {
+    provide { badbloodcad.Kernel.Exact } { assert fastener_ritual(FastenerSteps { rite: "a" })?.items.all({ i => i.rite == "a" }) }
+}
+
+test "the items of a fastener are there from the start if the caller gives no rite" {
+    provide { badbloodcad.Kernel.Exact } { assert fastener_ritual(FastenerSteps {})?.items.all({ i => i.rite == "" }) }
+}
+
+test "the items of a fastener are not printed" {
+    provide { badbloodcad.Kernel.Exact } { assert fastener_ritual(FastenerSteps {})?.items.all({ i => !i.is_printed }) }
+}
+
+test "the items of a fastener without a pocket are not entrapped" {
+    provide { badbloodcad.Kernel.Exact } { assert fastener_ritual(FastenerSteps {})?.items.all({ i => !i.is_entrapped }) }
+}
+
+test "the items of a fastener have the color of steel" {
+    provide { badbloodcad.Kernel.Exact } { assert fastener_ritual(FastenerSteps {})?.items.all({ i => i.color == STEEL }) }
+}
+
+test "the nut of a fastener turns with the spin of the fastener" {
+    provide { badbloodcad.Kernel.Exact } { assert fastener_ritual(FastenerSteps {})?.items[2].spin == 20.0 }
+}
+
+test "the nut of a fastener moves in the direction of the screw" {
+    provide { badbloodcad.Kernel.Exact } { assert fastener_ritual(FastenerSteps {})?.items[2].direction == (0.0, 0.0, -1.0) }
+}
+
+test "the option `end_rite` changes the rite of the nut" {
+    provide { badbloodcad.Kernel.Exact } { assert fastener_ritual(FastenerSteps { rite: "a", end_rite: .Some("b") })?.items[2].rite == "b" }
+}
+
+test "the option `end_rite` does not change the rite of the screw" {
+    provide { badbloodcad.Kernel.Exact } { assert fastener_ritual(FastenerSteps { rite: "a", end_rite: .Some("b") })?.items[0].rite == "a" }
+}
+
+test "the option `end_explode` changes only the factor of the nut" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert [i.explode for i in fastener_ritual(FastenerSteps { explode: 2.0, end_explode: .Some(0.5) })?.items] == [2.0, 1.2, 0.5]
+    }
+}
+
+test "a fastener without an entrapped nut adds no pocket to the ritual" {
+    provide { badbloodcad.Kernel.Exact } { assert fastener_ritual(FastenerSteps {})?.traps.is_empty() }
+}
+
+test "the usual steps of a fastener have no rite and the factor 1" {
+    let f = FastenerSteps {}
+    assert f.rite == "" && f.explode == 1.0
+}
+
+test "the usual steps of a fastener have no other rite and no other factor for the nut" {
+    let f = FastenerSteps {}
+    assert f.end_rite is .None && f.end_explode is .None
+}
+
+/// A ritual with an M3 screw and an entrapped nut in the rite `a`. For the tests.
+priv fn fastener_entrapped_ritual() -> Ritual needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let r = Ritual.new()
+    r.fastener(install("M3", at: (0.0, 0.0, 15.0), direction: (0.0, 0.0, -1.0), length: 10.0, end: .Nut { entrapped: true })?, rite: "a")?
+    r
+}
+
+test "only the nut of a screw with an entrapped nut is entrapped" {
+    provide { badbloodcad.Kernel.Exact } {
+        let r = fastener_entrapped_ritual()?
+        assert !r.items[0].is_entrapped && r.items[1].is_entrapped
+    }
+}
+
+test "an entrapped nut has no rite" {
+    provide { badbloodcad.Kernel.Exact } { assert fastener_entrapped_ritual()?.items[1].rite == "" }
+}
+
+test "an entrapped nut does not move in the exploded view" {
+    provide { badbloodcad.Kernel.Exact } { assert fastener_entrapped_ritual()?.items[1].explode == 0.0 }
+}
+
+test "the screw of an entrapped nut keeps its rite" {
+    provide { badbloodcad.Kernel.Exact } { assert fastener_entrapped_ritual()?.items[0].rite == "a" }
+}
+
+test "an entrapped nut adds its pocket to the ritual" {
+    provide { badbloodcad.Kernel.Exact } {
+        let r = fastener_entrapped_ritual()?
+        assert r.traps.len() == 1 && r.traps[0].label == "M3 hex nut"
+    }
+}
+
+test "a ritual keeps the names of the parts of a fastener" {
+    provide { badbloodcad.Kernel.Exact } {
+        let r = fastener_ritual(FastenerSteps {})?
+        assert r.installed.len() == 3 && r.installed == [i.name.clone() for i in r.items]
+    }
+}

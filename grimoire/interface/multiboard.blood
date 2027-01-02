@@ -1,0 +1,48 @@
+/// The Multiboard (MultiBuild) remix interfaces.
+///
+/// Multiboard is a modular wall system on a 25 mm grid. Its remix files are STEP files of the connections. MultiBuild lists
+/// them at https://multibuild.io/parts/remixing-files.
+///
+/// part-grimoire does not have the files, because their license does not let anyone share the original files. Download each
+/// package that you use from Thangs, and put its STEP files in <remix library>/multiboard/. See docs/interfaces.md.
+///
+/// - `multiboard.lite_rail`: the rail that slides down onto Lite Fix-Points (Lite Multipoints) on a tile. The negative is a
+///   channel with a closed top. Cut it into the back of a part. The file has 10 slots, and `slots` trims it. The positive
+///   has two slots.
+/// - `multiboard.rail`: the regular rail. The positive is a rail with two slots, and the negative is the rail slot.
+namespace grimoire
+
+priv const RAILS: str = "https://thangs.com/designer/MultiBuild/3d-model/Rails%20-%20STEP%20Remixing%20Files-1145206"
+
+priv fn multiboard() -> Vec<Interface> {
+    let base = Interface {
+        name: "", folder: "multiboard", pitch: 25.0, slots: 2, source: RAILS, package: "Rails - STEP Remixing Files",
+        license: "MultiBuild licence: personal use; do not share the original files",
+    }
+    [
+        Interface {
+            name: "multiboard.lite_rail", title: "Multiboard Lite Rail", positive: .Some(Remix { file: "Lite Rail - Positive.step" }),
+            negative: .Some(Remix { file: "Lite Rail - Negative.step", slots: .Some(10), grow: .Some(.Trim) }), ..base.clone()
+        },
+        Interface {
+            name: "multiboard.rail", title: "Multiboard Rail", positive: .Some(Remix { file: "Rail - Positive.step" }),
+            negative: .Some(Remix { file: "Rail Slot - Negative.step" }), ..base
+        },
+    ]
+}
+
+test "each interface of Multiboard has correct values" { for i in multiboard() { assert message_of(try i.check()) == "ok" } }
+
+test "part-grimoire has the lite rail and the rail of Multiboard" {
+    assert [i.name.clone() for i in multiboard()] == ["multiboard.lite_rail", "multiboard.rail"]
+}
+
+test "the source of the lite rail is Thangs" { assert multiboard()[0].source.starts_with("https://thangs.com/") }
+
+test "the negative file of the lite rail has 10 slots" { assert multiboard()[0].file(.Negative)?.slots == 10 }
+
+test "the negative file of the lite rail trims to make fewer slots" { assert multiboard()[0].file(.Negative)?.grow == .Trim }
+
+test "the slots of Multiboard have a pitch of 25 mm" { assert multiboard()[0].pitch == 25.0 }
+
+test "the positive file of the rail is Rail - Positive.step" { assert multiboard()[1].file(.Positive)?.file == "Rail - Positive.step" }

@@ -1,0 +1,54 @@
+/// The loop of the oracle: it reads one request from each line, and it answers each request with one line.
+///
+/// Each answer starts with the byte `ASK`, so the program that started this program can find it between other texts.
+namespace grimoire
+
+/// The largest request in bytes.
+priv const MOST_BYTES: u64 = 16_777_216
+
+/// Read the chapter, and answer the requests until the input closes.
+priv fn serve_oracle(j: Job, talismans: Talismans, ritual: Ritual) needs { badbloodcad.Kernel, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error } {
+    let o = open_oracle(j, talismans, ritual)?
+    j.progress.done("${o.bound.items.len()} items, ${o.bound.rites.len()} rites")
+    send(good_line("0", "{\"ready\":true}"))
+    let reader = std.io.StdinLineReader.new(std.io.Options { max_line_bytes: MOST_BYTES })
+    loop {
+        let line: Option<Option<str>> = try reader.next_line()
+        let .Some(.Some(text)) = line else { break }
+        if !std.text.trim(text).is_empty() { send(o.answer(text)) }
+    }
+}
+
+/// Send an answer to the program that started this program.
+priv fn send(answer: str) needs { std.sys.Stdio } { say_raw("\u{1}$answer\n") }
+
+/// The text that the loop writes for this input. For the tests.
+priv fn loop_output(input: str) -> str needs { badbloodcad.Kernel, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.sys.Clock } fails { Error, badbloodcad.Error, std.sys.IoError, std.Malformed } {
+    write_chapter()?
+    let job = Job.open(JobArgs { file: "/c/rubric.toml", folder: "", aspect: 0, seal: "", allow_mesh: true, work: .Oracle, scratch: "/s/views" }.to_list())?
+    std.sys.Stdio.CaptureControl.clear_stdout()
+    std.sys.Stdio.CaptureControl.feed_text(input)
+    let parts = Talismans.of([("a", badbloodcad.cube(1.0, 1.0, 1.0)?)])
+    serve_oracle(job, parts, Ritual.of(parts)?)?
+    std.sys.Stdio.CaptureControl.stdout_text()?
+}
+
+test "the loop writes a progress line and a ready line before the first request" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert loop_output("")? == " — 0.0 s  1 items, 0 rites\n\u{1}{\"id\":0,\"ok\":true,\"data\":{\"ready\":true}}\n"
+    }
+}
+
+test "the loop answers each line until the input closes, and it ignores the empty lines" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let output = loop_output("\n{\"id\": 1, \"op\": \"nothing\"}\n   \n{\"id\": 2, \"op\": \"x\"}")?
+        assert output == " — 0.0 s  1 items, 0 rites\n\u{1}{\"id\":0,\"ok\":true,\"data\":{\"ready\":true}}\n\u{1}{\"id\":1,\"ok\":false,\"error\":\"unknown op 'nothing'\"}\n\u{1}{\"id\":2,\"ok\":false,\"error\":\"unknown op 'x'\"}\n"
+    }
+}
+
+test "the loop gives the views of the talismans of the job" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let output = loop_output("{\"id\": 1, \"op\": \"views\"}")?
+        assert output.contains("\"key\":\"talisman:a\"")
+    }
+}

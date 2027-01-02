@@ -1,4 +1,4 @@
-//! The oracle: the Python render server (`part-grimoire oracle`). The glass sends one JSON request on
+//! The oracle: the render server (`part-grimoire oracle`). The glass sends one JSON request on
 //! each line of its standard input and reads one JSON answer on each line of its standard output.
 
 use std::collections::BTreeMap;
@@ -188,17 +188,9 @@ pub struct Oracle {
 }
 
 impl Oracle {
-    /// Start the oracle and wait until it has read the chapter. `$PART_GRIMOIRE_PYTHON` (set by
-    /// `part-grimoire gaze`) selects the Python; else the glass uses `part-grimoire` from the PATH.
+    /// Start the oracle, which is `part-grimoire` from the PATH, and wait until it has read the chapter.
     pub fn summon(summons: &Summons) -> Result<Self, String> {
-        let mut command = match std::env::var("PART_GRIMOIRE_PYTHON") {
-            Ok(python) if !python.is_empty() => {
-                let mut c = Command::new(python);
-                c.args(["-m", "partgrimoire"]);
-                c
-            }
-            _ => Command::new("part-grimoire"),
-        };
+        let mut command = Command::new("part-grimoire");
         command.arg("oracle").arg(&summons.chapter);
         for item in &summons.aspect {
             command.args(["--aspect", item]);

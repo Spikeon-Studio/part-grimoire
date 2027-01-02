@@ -1,0 +1,70 @@
+/// The commands of the scrying glass.
+namespace grimoire_cli
+
+/// Open the scrying glass: a window to find the camera of each view by hand.
+@derive(cli.Command)
+pub struct Gaze {
+    @cli.Command(positional: true, help: "The folder of the chapter, or its rubric", default: ".")
+    pub chapter: str
+    @cli.Command(help: "Use the first aspect with this AXIS=VALUE")
+    pub aspect: Vec<str>
+    @cli.Command(help: "The renderer: auto or soft (default: the renderer of the rubric)", default: "")
+    pub renderer: str
+}
+
+/// Answer the requests of the scrying glass. The glass starts this command.
+@derive(cli.Command)
+pub struct Oracle {
+    @cli.Command(positional: true, help: "The folder of the chapter, or its rubric", default: ".")
+    pub chapter: str
+    @cli.Command(help: "Use the first aspect with this AXIS=VALUE")
+    pub aspect: Vec<str>
+    @cli.Command(help: "The renderer: auto or soft (default: the renderer of the rubric)", default: "")
+    pub renderer: str
+    @cli.Command(help: "The time limit of one request in seconds", default: "600")
+    pub timeout: u64
+    @cli.Command(help: "The memory limit of the program of the chapter in GB", default: "8")
+    pub memory: u64
+}
+
+priv fn command_oracle(words: Vec<str>) -> Oracle fails { cli.Usage } {
+    let .Oracle(o) = cli.parse<Command>(all_words([["oracle"], words.clone()]))? else { assert false }
+    o
+}
+
+test "the command oracle reads the chapter" { assert command_oracle(["demo"])?.chapter == "demo" }
+
+test "the default chapter of oracle is the present folder" { assert command_oracle([])?.chapter == "." }
+
+test "the option --aspect of oracle gives the aspect" { assert command_oracle(["--aspect", "a=1"])?.aspect == ["a=1"] }
+
+test "oracle without --aspect uses the first aspect" { assert command_oracle([])?.aspect.is_empty() }
+
+test "the option --renderer of oracle gives the renderer" { assert command_oracle(["--renderer", "soft"])?.renderer == "soft" }
+
+test "oracle without --renderer uses the renderer of the rubric" { assert command_oracle([])?.renderer.is_empty() }
+
+test "the option --timeout of oracle gives the time limit in seconds" { assert command_oracle(["--timeout", "5"])?.timeout == 5 }
+
+test "the option --memory of oracle gives the memory limit in GB" { assert command_oracle(["--memory", "2"])?.memory == 2 }
+
+test "the default time limit of oracle is 600 seconds" { assert command_oracle([])?.timeout == 600 }
+
+test "the default memory limit of oracle is 8 GB" { assert command_oracle([])?.memory == 8 }
+
+priv fn command_gaze(words: Vec<str>) -> Gaze fails { cli.Usage } {
+    let .Gaze(g) = cli.parse<Command>(all_words([["gaze"], words.clone()]))? else { assert false }
+    g
+}
+
+test "the command gaze reads the chapter" { assert command_gaze(["demo"])?.chapter == "demo" }
+
+test "the default chapter of gaze is the present folder" { assert command_gaze([])?.chapter == "." }
+
+test "the option --aspect of gaze gives the aspect" { assert command_gaze(["--aspect", "a=1"])?.aspect == ["a=1"] }
+
+test "gaze without --aspect uses the first aspect" { assert command_gaze([])?.aspect.is_empty() }
+
+test "the option --renderer of gaze gives the renderer" { assert command_gaze(["--renderer", "soft"])?.renderer == "soft" }
+
+test "gaze without --renderer uses the renderer of the rubric" { assert command_gaze([])?.renderer.is_empty() }

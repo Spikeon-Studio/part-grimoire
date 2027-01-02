@@ -1,0 +1,49 @@
+/// A direction in space.
+namespace grimoire
+
+/// The direction of a talisman or a reagent that has no other direction.
+priv const UP: (f64, f64, f64) = (0.0, 0.0, 1.0)
+priv const ORIGIN: (f64, f64, f64) = (0.0, 0.0, 0.0)
+
+priv fn dot(a: (f64, f64, f64), b: (f64, f64, f64)) -> f64 { a.0 * b.0 + a.1 * b.1 + a.2 * b.2 }
+
+priv fn cross(a: (f64, f64, f64), b: (f64, f64, f64)) -> (f64, f64, f64) {
+    (a.1 * b.2 - a.2 * b.1, a.2 * b.0 - a.0 * b.2, a.0 * b.1 - a.1 * b.0)
+}
+
+/// The point `by` times the vector `v` from the point `a`.
+priv fn moved(a: (f64, f64, f64), v: (f64, f64, f64), by: f64) -> (f64, f64, f64) { (a.0 + v.0 * by, a.1 + v.1 * by, a.2 + v.2 * by) }
+
+priv fn length(v: (f64, f64, f64)) -> f64 { std.f64.sqrt(dot(v, v)) }
+
+/// The vector with the length 1.
+priv fn unit(v: (f64, f64, f64)) -> (f64, f64, f64) fails { Error } {
+    let n = length(v)
+    if n < 1e-12 { fail Error { message: "a direction or axis can not be (0, 0, 0)" } }
+    (v.0 / n, v.1 / n, v.2 / n)
+}
+
+test "the direction UP is +z" { assert UP == (0.0, 0.0, 1.0) }
+
+test "the unit vector of a vector on the axis z has the length 1" { assert unit((0.0, 0.0, 5.0))? == (0.0, 0.0, 1.0) }
+
+test "the unit vector of a vector in the plane xz keeps its direction" { assert unit((3.0, 0.0, -4.0))? == (0.6, 0.0, -0.8) }
+
+test "the unit vector of a vector on the axis -y is -y" { assert unit((0.0, -2.0, 0.0))? == (0.0, -1.0, 0.0) }
+
+test "a vector with the length 0 has no unit vector" {
+    let .Err(e) = try unit((0.0, 0.0, 0.0)) else { assert false }
+    assert e.message == "a direction or axis can not be (0, 0, 0)"
+}
+
+test "the dot product adds the products of the three numbers" { assert dot((1.0, 2.0, 3.0), (4.0, 5.0, 6.0)) == 32.0 }
+
+test "the length of a vector is the root of the sum of its squares" { assert length((2.0, 3.0, 6.0)) == 7.0 }
+
+test "the cross product of x and y is z" { assert cross((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)) == UP }
+
+test "the cross product of two vectors uses all their numbers" { assert cross((2.0, 3.0, 4.0), (5.0, 6.0, 7.0)) == (-3.0, 6.0, -3.0) }
+
+test "a moved point goes the factor times the vector" { assert moved((1.0, 2.0, 3.0), (0.0, 1.0, -1.0), 2.0) == (1.0, 4.0, 1.0) }
+
+test "a moved point goes along x with the first number of the vector" { assert moved(ORIGIN, (3.0, 0.0, 0.0), 0.5) == (1.5, 0.0, 0.0) }

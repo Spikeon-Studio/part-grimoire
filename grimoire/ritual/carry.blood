@@ -1,0 +1,104 @@
+/// How the picture of a rite moves the items of an earlier rite.
+namespace grimoire
+
+pub enum Carry {
+    /// A move in mm.
+    By((f64, f64, f64))
+    /// Turns and moves, one after the other. Each one is a matrix of 3 rows with 4 numbers, as for `badbloodcad.Solid.transform`.
+    Turn(Vec<[f64; 12]>)
+}
+
+/// The name of the items that are there before the first rite.
+pub const START: str = "start"
+
+/// The move of the items of the rite `rite`. An empty text is for the items that are there from the start.
+pub fn Rite.carry(r: Rite, rite: str) -> Option<Carry> {
+    let key = if rite.is_empty() { START.clone() } else { rite.clone() }
+    for (k, c) in r.carries { if k == key { return .Some(c.clone()) } }
+    .None
+}
+
+/// The place of a figure with this move.
+priv fn carried(c: Carry, figure: u64) -> Placed {
+    match c {
+        .By(by) => Placed { figure, shift: by },
+        .Turn(list) => {
+            let all: Option<[f64; 12]> = .None
+            for m in list { all = .Some(if all is .Some(first) { then_matrix(first, m) } else { m }) }
+            Placed { figure, turn: all }
+        }
+    }
+}
+
+/// The matrix that does `first`, and then `second`.
+priv fn then_matrix(first: [f64; 12], second: [f64; 12]) -> [f64; 12] {
+    let out = [0.0f64; 12]
+    for row in 0..3u64 {
+        for i in 0..4u64 {
+            for k in 0..3u64 { out[4 * row + i] += second[4 * row + k] * first[4 * k + i] }
+        }
+        out[4 * row + 3] += second[4 * row + 3]
+    }
+    out
+}
+
+/// The point after the matrix.
+priv fn matrix_point(m: [f64; 12], p: (f64, f64, f64)) -> (f64, f64, f64) {
+    let r = [0.0f64; 3]
+    for i in 0..3u64 { r[i] = m[4 * i] * p.0 + m[4 * i + 1] * p.1 + m[4 * i + 2] * p.2 + m[4 * i + 3] }
+    (r[0], r[1], r[2])
+}
+
+/// True if the matrix makes a mirror image.
+priv fn is_mirror(m: [f64; 12]) -> bool { dot(cross((m[0], m[1], m[2]), (m[4], m[5], m[6])), (m[8], m[9], m[10])) < 0.0 }
+
+/// 90 degrees around z. For the tests.
+priv const QUARTER: [f64; 12] = [0.0, -1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+/// A move of 10 mm along x. For the tests.
+priv const TEN_X: [f64; 12] = [1.0, 0.0, 0.0, 10.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+
+test "a matrix turns a point" { assert matrix_point(QUARTER, (1.0, 2.0, 3.0)) == (-2.0, 1.0, 3.0) }
+
+test "a matrix moves a point" { assert matrix_point(TEN_X, (1.0, 2.0, 3.0)) == (11.0, 2.0, 3.0) }
+
+test "two matrices together do the first one first" {
+    let p: (f64, f64, f64) = (1.0, 2.0, 3.0)
+    assert matrix_point(then_matrix(QUARTER, TEN_X), p) == (8.0, 1.0, 3.0) && matrix_point(then_matrix(TEN_X, QUARTER), p) == (-2.0, 11.0, 3.0)
+}
+
+test "a turn is not a mirror image" { assert !is_mirror(QUARTER) }
+
+test "a matrix that changes the sign of one axis makes a mirror image" {
+    assert is_mirror([-1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+}
+
+test "a matrix can change the direction of each axis for a mirror image" {
+    for turn in 0..3u64 {
+        for changed in 0..3u64 {
+            let m = [0.0f64; 12]
+            for row in 0..3u64 { m[4 * row + (row + turn) % 3] = if row == changed { -1.0 } else { 1.0 } }
+            assert is_mirror(m)
+        }
+    }
+}
+
+test "a move in mm gives the shift of a figure" {
+    let p = carried(.By((1.0, 2.0, 3.0)), 4)
+    assert p.figure == 4 && p.shift == (1.0, 2.0, 3.0) && p.turn is .None
+}
+
+test "a list of matrices gives one matrix for a figure" {
+    let p = carried(.Turn([QUARTER, TEN_X]), 4)
+    assert p.figure == 4 && placed_point(p, (1.0, 2.0, 3.0)) == (8.0, 1.0, 3.0)
+}
+
+test "an empty list of matrices does not move a figure" { assert placed_point(carried(.Turn([]), 0), (1.0, 2.0, 3.0)) == (1.0, 2.0, 3.0) }
+
+/// A rite that moves the items of `a` and the items from the start. For the tests.
+priv fn carry_rite() -> Rite { Rite { key: "b", title: "", text: "", carries: [("a", .By((0.0, 0.0, 5.0))), ("start", .By((0.0, 0.0, 7.0)))] } }
+
+test "a rite gives the move of the items of an earlier rite" { assert carry_rite().carry("a") is .Some(c) && carried(c, 0).shift == (0.0, 0.0, 5.0) }
+
+test "a rite gives the move of the items that are there from the start" { assert carry_rite().carry("") is .Some(c) && carried(c, 0).shift == (0.0, 0.0, 7.0) }
+
+test "a rite gives no move for a rite that it does not carry" { assert carry_rite().carry("c") is .None }

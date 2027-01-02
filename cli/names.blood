@@ -1,0 +1,131 @@
+/// The namespaces of a chapter. A chapter must stay in its own namespace.
+namespace grimoire_cli
+
+/// The packages that the page program uses.
+priv fn is_reserved(root: str) -> bool { ["std", "badbloodcad", "grimoire", "grimoire_page", "grimoire_cli", "toml", "zip", "xml", "mcp", "jsonrpc", "cli"].any({ r => r == root }) }
+
+/// The namespace of one file. The first line that is not a comment must be `namespace <name>`.
+/// The compiler accepts more than one such line, so the word can not be in the file again.
+pub fn namespace_of(s: grimoire.ChapterFile) -> str fails { grimoire.Error } {
+    let code: Vec<str> = []
+    for line in s.text.split("\n") {
+        let text = std.text.trim(line)
+        // after the first code, a comment with a quote can be the end of a block string, so it is not skipped
+        let is_comment = text.starts_with("//") && (code.is_empty() || !text.contains("\""))
+        if !text.is_empty() && !is_comment { code.push(text.clone()) }
+    }
+    if code.is_empty() || !code[0].starts_with("namespace ") { fail wrong(s, "the first line of the code must be `namespace <name>`") }
+    let name = std.text.trim(code[0][10..])
+    if !is_name(name) { fail wrong(s, "\"$name\" is not a correct namespace") }
+    let count: u64 = 0
+    for line in code { count += count_word(line, "namespace") }
+    if count > 1 { fail wrong(s, "the word `namespace` can be in the code only one time") }
+    name.clone()
+}
+
+priv fn wrong(s: grimoire.ChapterFile, message: str) -> grimoire.Error { grimoire.Error { message: "${s.path}: $message" } }
+
+/// Examine all the files, and give the namespace of the incantation.
+pub fn chapter_namespace(sources: Vec<grimoire.ChapterFile>, incantation: str) -> str fails { grimoire.Error } {
+    let main = ""
+    for s in sources { if s.path == incantation { main = namespace_of(s)? } }
+    if main.is_empty() { fail grimoire.Error { message: "$incantation: this file is not a part of the chapter. A chapter can not use a symbolic link" } }
+    let root = root_of(main)
+    if is_reserved(root) { fail grimoire.Error { message: "$incantation: the namespace `$root` is reserved. Use a different name" } }
+    for s in sources {
+        let name = namespace_of(s)?
+        if root_of(name) != root { fail wrong(s, "the namespace must be `$root` or start with `$root.`, not `$name`") }
+    }
+    main
+}
+
+/// The first part of a namespace.
+pub fn root_of(name: str) -> str { name.split(".")[0].clone() }
+
+priv fn message_of(text: str) -> str {
+    match try namespace_of(grimoire.ChapterFile { path: "x.blood", text: text.clone() }) {
+        .Ok(name) => name,
+        .Err(e) => e.message,
+    }
+}
+
+test "the namespace of a file comes from its first line" { assert message_of("namespace demo\nfn a() {}") == "demo" }
+
+test "comments and spaces can be around the line with the namespace" {
+    assert message_of("/// About the namespace.\n// two\n\n  namespace demo.parts \n// no namespace here\nlet namespaces = 1") == "demo.parts"
+}
+
+test "a comment before the namespace can have a quote" { assert message_of("/// An \"offset\" is a distance.\nnamespace demo\nfn a() {}") == "demo" }
+
+test "a file that starts with other code has no namespace" { assert message_of("fn a() {}") == "x.blood: the first line of the code must be `namespace <name>`" }
+
+test "an empty file has no namespace" { assert message_of("") == "x.blood: the first line of the code must be `namespace <name>`" }
+
+test "a file with the word `namespace` and no name has no namespace" {
+    assert message_of("namespace  ") == "x.blood: the first line of the code must be `namespace <name>`"
+}
+
+test "the line with the namespace can not have other code" { assert message_of("namespace a; fn b() {}") == "x.blood: \"a; fn b() {}\" is not a correct namespace" }
+
+test "a file can not have a second namespace" {
+    assert message_of("namespace a\nfn b() {}\nnamespace std") == "x.blood: the word `namespace` can be in the code only one time"
+}
+
+test "a file can not have a second namespace after code on the same line" {
+    assert message_of("namespace a\nfn b() {} namespace std") == "x.blood: the word `namespace` can be in the code only one time"
+}
+
+test "a file can not have a second namespace with its name on the next line" {
+    assert message_of("namespace a\nfn b() {} namespace\nstd") == "x.blood: the word `namespace` can be in the code only one time"
+}
+
+test "a file can not have a second namespace behind a block string that looks like a comment" {
+    assert message_of("namespace a\nconst A: str = \"\"\"\n// \"\"\" namespace std") == "x.blood: the word `namespace` can be in the code only one time"
+}
+
+test "a file can not have a second namespace with tabs" {
+    assert message_of("namespace a\n\tnamespace\tstd") == "x.blood: the word `namespace` can be in the code only one time"
+}
+
+/// The incantation `x.blood` with the namespace `x`, and the file `a/y.blood` with the namespace `x.y`. For the tests.
+priv fn names_of_chapter(incantation: str) -> str fails { grimoire.Error } {
+    chapter_namespace([grimoire.ChapterFile { path: "a/y.blood", text: "namespace x.y" }, grimoire.ChapterFile { path: "x.blood", text: "namespace x" }], incantation)?
+}
+
+test "the namespace of a chapter is the namespace of its incantation" { assert names_of_chapter("x.blood")? == "x" }
+
+test "the namespace of a chapter can have two parts" { assert names_of_chapter("a/y.blood")? == "x.y" }
+
+test "an incantation that is not in the files of the chapter is an error" {
+    let .Err(e) = try names_of_chapter("z.blood") else { assert false }
+    assert e.message == "z.blood: this file is not a part of the chapter. A chapter can not use a symbolic link"
+}
+
+/// The error for the file `z.blood` with this namespace in a chapter with the namespace `x`.
+priv fn names_error(name: str) -> str {
+    match try chapter_namespace([grimoire.ChapterFile { path: "x.blood", text: "namespace x" }, grimoire.ChapterFile { path: "z.blood", text: "namespace $name" }], "x.blood") {
+        .Ok(_) => "",
+        .Err(e) => e.message,
+    }
+}
+
+test "a file of a chapter can not have a namespace that only starts with the same letters" {
+    assert names_error("xy") == "z.blood: the namespace must be `x` or start with `x.`, not `xy`"
+}
+
+test "a file of a chapter can not be in the namespace of a package" {
+    for name in ["badbloodcad", "std.sys"] { assert names_error(name) == "z.blood: the namespace must be `x` or start with `x.`, not `$name`" }
+}
+
+test "a chapter can not use the namespace of a package that the page program uses" {
+    for root in ["std", "badbloodcad", "grimoire", "grimoire_page", "grimoire_cli", "toml", "zip", "xml", "mcp", "jsonrpc", "cli"] {
+        let .Err(e) = try chapter_namespace([grimoire.ChapterFile { path: "x.blood", text: "namespace $root.x" }], "x.blood") else { assert false }
+        assert e.message == "x.blood: the namespace `$root` is reserved. Use a different name"
+    }
+}
+
+test "a usual namespace is not reserved" { assert !is_reserved("demo") }
+
+test "the root of a namespace is its first part" { assert root_of("a.b.c") == "a" }
+
+test "the root of a namespace with one part is the namespace" { assert root_of("a") == "a" }

@@ -1,0 +1,146 @@
+/// The arguments of the program that `part-grimoire cast` builds for each chapter.
+namespace grimoire
+
+/// What the program makes: a page, or the file `visions.toml` with the cameras. `AllCameras` also replaces the
+/// cameras that a person selected. `Oracle` answers the requests of the scrying glass. `Scry` writes no files: it tells
+/// what the chapter makes.
+@derive(Copy, Eq)
+pub enum Work { Page, Cameras, AllCameras, Oracle, Scry }
+
+/// The arguments of the program.
+pub struct JobArgs {
+    /// The rubric.
+    pub file: str
+    pub folder: str
+    /// The number of the aspect in the list of all the aspects.
+    pub aspect: u64
+    /// The build hash.
+    pub seal: str
+    pub allow_mesh: bool
+    pub work: Work = .Page
+    /// A folder for the files that go to the slicer and come from it.
+    pub scratch: str = ""
+    /// False: make no print files.
+    pub print: bool = true
+    /// The camera search. Empty: the search of the rubric.
+    pub auto: str = ""
+    /// The folder of the remix library.
+    pub library: str = ""
+    /// The folder of the font for the text in the pictures.
+    pub fonts: str = ""
+}
+
+pub fn JobArgs.to_list(a: JobArgs) -> Vec<str> {
+    [a.file.clone(), a.folder.clone(), "${a.aspect}", a.seal.clone(), if a.allow_mesh { "allow-mesh" } else { "exact" }, work_name(a.work), a.scratch.clone(), if a.print { "print" } else { "no-print" }, a.auto.clone(), a.library.clone(), a.fonts.clone()]
+}
+
+priv fn work_name(w: Work) -> str {
+    match w {
+        .Page => "page",
+        .Cameras => "cameras",
+        .AllCameras => "all-cameras",
+        .Oracle => "oracle",
+        .Scry => "scry",
+    }
+}
+
+priv fn read_args(list: Vec<str>) -> JobArgs fails { Error } {
+    if list.len() != 11 { fail Error { message: "`part-grimoire cast` starts this program; do not start it" } }
+    let number: Option<u64> = try std.num.parse_u64(list[2])
+    let .Some(aspect) = number else { fail Error { message: "wrong aspect ${list[2]}" } }
+    JobArgs { file: list[0].clone(), folder: list[1].clone(), aspect, seal: list[3].clone(), allow_mesh: list[4] == "allow-mesh", work: work_of(list[5])?, scratch: list[6].clone(), print: list[7] == "print", auto: list[8].clone(), library: list[9].clone(), fonts: list[10].clone() }
+}
+
+priv fn work_of(name: str) -> Work fails { Error } {
+    let all: Vec<Work> = [.Page, .Cameras, .AllCameras, .Oracle, .Scry]
+    for w in all { if work_name(w) == name { return w } }
+    fail Error { message: "wrong work $name" }
+}
+
+/// Arguments with values that are not the usual values.
+priv fn args_full() -> JobArgs { JobArgs { file: "r.toml", folder: "/p/x", aspect: 2, seal: "abc", allow_mesh: true, scratch: "/s" } }
+
+/// The arguments that the program reads from the list of these arguments.
+priv fn args_again(a: JobArgs) -> JobArgs fails { Error } { read_args(a.to_list())? }
+
+test "the arguments keep the path of the rubric" {
+    let b = args_again(args_full())?
+    assert b.file == "r.toml"
+}
+
+test "the arguments keep the folder of the page" {
+    let b = args_again(args_full())?
+    assert b.folder == "/p/x"
+}
+
+test "the arguments keep the number of the aspect" {
+    let b = args_again(args_full())?
+    assert b.aspect == 2
+}
+
+test "the arguments keep the build hash" {
+    let b = args_again(args_full())?
+    assert b.seal == "abc"
+}
+
+test "the arguments keep the permission for meshes" {
+    let b = args_again(args_full())?
+    assert b.allow_mesh
+}
+
+test "the arguments keep the order to refuse meshes" { assert !args_again(JobArgs { allow_mesh: false, ..args_full() })?.allow_mesh }
+
+test "the arguments keep the folder for the files of the slicer" {
+    let b = args_again(args_full())?
+    assert b.scratch == "/s"
+}
+
+test "the arguments usually ask for print files" {
+    let b = args_again(args_full())?
+    assert b.print
+}
+
+test "the arguments keep the order to make no print files" {
+    let other = args_again(JobArgs { print: false, ..args_full() })?
+    assert !other.print
+}
+
+test "the arguments usually have no camera search" {
+    let b = args_again(args_full())?
+    assert b.auto.is_empty()
+}
+
+test "the arguments keep the camera search" {
+    let other = args_again(JobArgs { auto: "fit", ..args_full() })?
+    assert other.auto == "fit"
+}
+
+test "the arguments keep the folder of the remix library" {
+    let other = args_again(JobArgs { library: "/lib", ..args_full() })?
+    assert other.library == "/lib"
+}
+
+test "the arguments usually ask for a page" { assert args_again(args_full())?.work == .Page }
+
+test "the arguments keep each kind of work" {
+    for w in [Work.Page, Work.Cameras, Work.AllCameras, Work.Oracle, Work.Scry] { assert args_again(JobArgs { work: w, ..args_full() })?.work == w }
+}
+
+test "a program with one argument is an error" {
+    assert error_message(try read_args(["a"])) == "`part-grimoire cast` starts this program; do not start it"
+}
+
+test "a program with 7 arguments is an error" {
+    let list: Vec<str> = ["a", "b", "c", "d", "e", "page", "f"]
+    assert error_message(try read_args(list)) == "`part-grimoire cast` starts this program; do not start it"
+}
+
+test "a text for the number of the aspect is an error" {
+    let list = args_full().to_list()
+    list[2] = "x"
+    assert error_message(try read_args(list)) == "wrong aspect x"
+}
+
+test "an unknown kind of work is an error" { assert error_message(try work_of("x")) == "wrong work x" }
+
+test "the arguments keep the folder of the font" { assert args_again(JobArgs { fonts: "/f", ..args_full() })?.fonts == "/f" }

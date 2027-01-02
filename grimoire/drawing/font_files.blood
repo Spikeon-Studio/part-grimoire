@@ -1,0 +1,47 @@
+/// The files of the font for the text in the pictures. The library has no font, so the computer must have one.
+namespace grimoire
+
+/// The files of the font DejaVu Sans: the regular letters and the bold letters.
+pub const FONT_FILES: [str; 2] = ["DejaVuSans.ttf", "DejaVuSans-Bold.ttf"]
+
+/// Read the font from this folder.
+priv fn read_fonts(folder: str) -> Fonts needs { std.sys.Fs } fails { Error } {
+    if folder.is_empty() {
+        fail Error { message: "this page has text in its pictures, but the computer does not have the font DejaVu Sans; install the package fonts-dejavu-core, or set PART_GRIMOIRE_FONTS to the folder that has ${std.text.join([n.clone() for n in FONT_FILES], " and ")}" }
+    }
+    let files: Vec<Vec<u8>> = []
+    for name in FONT_FILES {
+        match try std.sys.Fs.read("$folder/$name") {
+            .Ok(bytes) => files.push(bytes),
+            .Err(e) => fail Error { message: "can not read the font $folder/$name: $e" },
+        }
+    }
+    Fonts.of(files[0].clone(), files[1].clone())?
+}
+
+/// Write the font of the tests to a folder.
+priv fn write_test_fonts(folder: str) needs { std.sys.Fs } fails { Error } {
+    write_work_file("$folder/${FONT_FILES[0]}", font_bytes(600))?
+    write_work_file("$folder/${FONT_FILES[1]}", font_bytes(700, true))?
+}
+
+test "the program reads the regular letters and the bold letters" {
+    provide { std.sys.MemFs } {
+        write_test_fonts("/f")?
+        let f = read_fonts("/f")?
+        assert f.width("n", 100.0, false) == 60.0 && f.width("n", 100.0, true) == 70.0
+    }
+}
+
+test "a page with text on a computer without the font is an error" {
+    provide { std.sys.MemFs } { assert error_message(try read_fonts("")).contains("does not have the font DejaVu Sans; install the package fonts-dejavu-core, or set PART_GRIMOIRE_FONTS") }
+}
+
+test "a folder without the font is an error with the name of the file" { provide { std.sys.MemFs } { assert error_message(try read_fonts("/none")).starts_with("can not read the font /none/DejaVuSans.ttf: ") } }
+
+test "a font file with wrong contents is an error" {
+    provide { std.sys.MemFs } {
+        for name in FONT_FILES { write_work_file("/f/$name", [1, 2, 3])? }
+        assert error_message(try read_fonts("/f")).starts_with("can not read the font for the text in the pictures: ")
+    }
+}

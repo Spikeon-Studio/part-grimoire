@@ -1,0 +1,38 @@
+/// The names of the pictures in the page.
+namespace grimoire
+
+/// The names of the pictures in the page.
+priv const THUMBNAIL: str = "images/thumbnail.png"
+priv const EXPLODED: str = "images/exploded.png"
+/// The same view with a number at each part.
+pub const NUMBERED: str = "images/exploded-numbered.png"
+pub const GUIDE_PDF: str = "guide/assembly-guide.pdf"
+pub const GUIDE_HTML: str = "guide/assembly-guide.html"
+
+/// The print file of the page.
+priv fn print_project(rubric: Rubric) -> str { "print/${slug(rubric.chapter.name)}.3mf" }
+
+/// The pins and the wires of a step.
+priv fn wiring_picture(n: u64, key: str) -> str { "images/wiring/${numbered(n, key)}.png" }
+
+/// A figure of the incantation for the guide.
+priv fn figure_picture(name: str) -> str { "images/figures/${slug(name)}.png" }
+
+priv fn part_picture(name: str) -> str { "images/parts/${slug(name)}.png" }
+
+priv fn step_picture(n: u64, key: str) -> str { "images/steps/${numbered(n, key)}.png" }
+
+/// The number `n + 1` with 2 digits, and the name.
+priv fn numbered(n: u64, name: str) -> str { "${if n < 9 { "0" } else { "" }}${n + 1}-${slug(name)}" }
+
+test "the picture of a part has the name of the part with small letters and `-`" { assert part_picture("Big Lid") == "images/parts/big-lid.png" }
+
+test "the picture of a step has its number, which starts at 1, and its name" { assert step_picture(0, "Close it") == "images/steps/01-close-it.png" }
+
+test "the picture of the wires has the number and the name of its step" { assert wiring_picture(1, "Close it") == "images/wiring/02-close-it.png" }
+
+test "a figure has its name with small letters and `-`" { assert figure_picture("Big Box") == "images/figures/big-box.png" }
+
+test "a number less than 10 in the name of a picture has 2 digits" { assert numbered(8, "a") == "09-a" }
+
+test "a number of 10 or more in the name of a picture has no more digits" { assert numbered(9, "a") == "10-a" }

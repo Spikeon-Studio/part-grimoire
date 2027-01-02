@@ -1,0 +1,156 @@
+/// The table `[guide]`: the assembly guide.
+namespace grimoire
+
+pub struct GuideWords {
+    pub enabled: bool
+    /// The text below the title on the cover. An empty text gives the description of the chapter.
+    pub subtitle: str
+    /// The name of the figure on the cover. An empty text gives the picture of the assembled part.
+    pub cover: str
+    /// `letter` or `a4`.
+    pub paper: str
+    /// The table on the cover.
+    pub facts: Vec<(str, str)>
+    pub tools: Vec<str>
+    /// Other material that is not in the bill of materials.
+    pub material: Vec<(str, str)>
+    /// The dimensions to measure before the print: the dimension, the correct value, and the action for a different value.
+    pub checks: Vec<(str, str, str)>
+    pub checks_text: str
+    /// More text at the end of the page "Before you start".
+    pub notes: str
+    pub pages: Vec<GuidePage>
+}
+
+/// A page that a person adds to the guide.
+pub struct GuidePage {
+    pub title: str
+    /// True: the page is before the steps. False: it is after them.
+    pub is_first: bool
+    pub blocks: Vec<GuideBlock>
+}
+
+/// A figure, a text, or the two.
+pub struct GuideBlock {
+    /// The name of a figure of the incantation.
+    pub figure: str
+    pub text: str
+    /// True: the figure is on the left side of the text, not above it.
+    pub is_beside: bool
+}
+
+/// Examine one table of a list of tables. `name` is its name in an error message.
+priv fn check_guide_row(row: toml.Value, keys: Vec<Key>, name: str, at: Place) fails { Error } {
+    let here = Place { file: at.file.clone(), table: name.clone() }
+    check_table(rows(.Some(row.clone()), here)?, keys, here)?
+}
+
+/// Read the table. A rubric without the table has no guide.
+priv fn read_guide(raw: Vec<toml.Entry>, file: str) -> Option<GuideWords> fails { Error } {
+    if find_value(raw, "guide") is .None { return .None }
+    let g = fixed_table(raw, "guide", guide_keys(), file)?
+    .Some(GuideWords {
+        enabled: flag_or(g, "enabled", true), subtitle: text_or(g, "subtitle", ""), cover: text_or(g, "cover", ""), paper: text_or(g, "paper", "letter"),
+        facts: [(r[0].clone(), r[1].clone()) for r in text_rows(g, "facts")], tools: texts(g, "tools") ?? [],
+        material: [(r[0].clone(), r[1].clone()) for r in text_rows(g, "material")],
+        checks: [(r[0].clone(), r[1].clone(), r[2].clone()) for r in text_rows(g, "checks")],
+        checks_text: text_or(g, "checks_text", ""), notes: text_or(g, "notes", ""), pages: [guide_page(t) for t in tables(g, "pages")],
+    })
+}
+
+priv fn guide_page(t: Vec<toml.Entry>) -> GuidePage {
+    GuidePage {
+        title: text_or(t, "title", ""), is_first: text_or(t, "place", "end") == "start",
+        blocks: [GuideBlock { figure: text_or(b, "figure", ""), text: text_or(b, "text", ""), is_beside: flag_or(b, "beside", false) } for b in tables(t, "blocks")],
+    }
+}
+
+/// The rows of a list of lists of texts.
+priv fn text_rows(entries: Vec<toml.Entry>, key: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let .Some(.Array(items)) = find_value(entries, key) else { return out }
+    for i in items { if i is .Array(row) { out.push([plain(v) for v in row]) } }
+    out
+}
+
+/// The tables of a list of tables.
+priv fn tables(entries: Vec<toml.Entry>, key: str) -> Vec<Vec<toml.Entry>> {
+    let out: Vec<Vec<toml.Entry>> = []
+    let .Some(.Array(items)) = find_value(entries, key) else { return out }
+    for i in items { if i is .Table(t) { out.push(t.clone()) } }
+    out
+}
+
+/// The guide of a rubric with these keys of `[guide]`. For the tests.
+priv fn guide_words(keys: str) -> GuideWords fails { Error, toml.Error } {
+    read_guide(entries_of("[guide]\n$keys")?, "r.toml")? ?? fail Error { message: "no guide" }
+}
+
+test "a rubric without the table [guide] has no words for the guide" { assert read_guide([], "r.toml")? is .None }
+
+test "an empty table [guide] makes a guide" { assert guide_words("")?.enabled }
+
+test "the key `enabled` can stop the guide" { assert !guide_words("enabled = false")?.enabled }
+
+test "the guide has its subtitle" { assert guide_words("subtitle = 'S'")?.subtitle == "S" }
+
+test "the guide has the figure of its cover" { assert guide_words("cover = 'box'")?.cover == "box" }
+
+test "the usual paper of the guide is letter" { assert guide_words("")?.paper == "letter" }
+
+test "the paper of the guide can be A4" { assert guide_words("paper = 'a4'")?.paper == "a4" }
+
+test "the guide has its facts" { assert guide_words("facts = [['a', 'b'], ['c', 'd']]")?.facts == [("a", "b"), ("c", "d")] }
+
+test "the guide has its tools" { assert guide_words("tools = ['x', 'y']")?.tools == ["x", "y"] }
+
+test "the guide has its other material" { assert guide_words("material = [['tape', '1 m']]")?.material == [("tape", "1 m")] }
+
+test "the guide has the dimensions to measure" { assert guide_words("checks = [['hole', '3', 'Change D']]")?.checks == [("hole", "3", "Change D")] }
+
+test "the guide has the text above the dimensions to measure" { assert guide_words("checks_text = 'T'")?.checks_text == "T" }
+
+test "the guide has its notes" { assert guide_words("notes = 'N'")?.notes == "N" }
+
+test "a guide without lists has no rows" {
+    let g = guide_words("")?
+    assert g.facts.is_empty() && g.tools.is_empty() && g.material.is_empty() && g.checks.is_empty() && g.pages.is_empty()
+}
+
+test "a guide without texts has empty texts" {
+    let g = guide_words("")?
+    assert g.subtitle.is_empty() && g.cover.is_empty() && g.checks_text.is_empty() && g.notes.is_empty()
+}
+
+test "a page of the guide has its title" { assert guide_words("[[guide.pages]]\ntitle = 'A'")?.pages[0].title == "A" }
+
+test "a page of the guide is usually after the steps" { assert !guide_words("[[guide.pages]]\ntitle = 'A'")?.pages[0].is_first }
+
+test "a page of the guide can be before the steps" { assert guide_words("[[guide.pages]]\ntitle = 'A'\nplace = 'start'")?.pages[0].is_first }
+
+/// The block of a page of the guide with these keys. For the tests.
+priv fn guide_words_block(keys: str) -> GuideBlock fails { Error, toml.Error } {
+    guide_words("[[guide.pages]]\ntitle = 'A'\n[[guide.pages.blocks]]\n$keys")?.pages[0].blocks[0].clone()
+}
+
+test "a block of the guide has its figure" { assert guide_words_block("figure = 'box'")?.figure == "box" }
+
+test "a block of the guide has its text" { assert guide_words_block("text = 'T'")?.text == "T" }
+
+test "the figure of a block is usually above the text" { assert !guide_words_block("figure = 'box'")?.is_beside }
+
+test "the figure of a block can be beside the text" { assert guide_words_block("beside = true")?.is_beside }
+
+/// The error for these keys of `[guide]`. For the tests.
+priv fn guide_words_error(keys: str) -> str fails { toml.Error } { error_message(try read_guide(entries_of("[guide]\n$keys")?, "r.toml")) }
+
+test "a page of the guide without a title is an error" { assert guide_words_error("[[guide.pages]]\nplace = 'end'")? == "r.toml: [[guide.pages]] needs \"title\"" }
+
+test "a block of the guide with an unknown key is an error" {
+    let message = guide_words_error("[[guide.pages]]\ntitle = 'A'\n[[guide.pages.blocks]]\nfigur = 'x'")?
+    assert message == "r.toml: [[guide.pages.blocks]] has an unknown key \"figur\" (did you mean \"figure\"?)"
+}
+
+test "a row of the facts with one text is an error" {
+    assert guide_words_error("facts = [['a']]")? == "r.toml: [guide] facts must be a list of rows with 2 strings, not [['a']]"
+}

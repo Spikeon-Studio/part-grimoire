@@ -1,0 +1,94 @@
+/// The item of a part of a fastener or a magnet.
+namespace grimoire
+
+/// The item of a part. An entrapped part goes into its talisman during the print, so it has no rite, and it does not move.
+priv fn part_item(p: FastenerPart, rite: str, explode: f64) -> Item fails { Error } {
+    Item {
+        name: p.name.clone(), is_printed: false, solid: .Some(p.solid), color: p.color.clone(), rite: if p.is_entrapped { "" } else { rite.clone() },
+        direction: unit(p.direction)?, explode: if p.is_entrapped { 0.0 } else { explode }, seat: p.at, axis: unit(p.axis)?, spin: p.spin,
+        is_phantom: p.is_phantom, is_entrapped: p.is_entrapped,
+    }
+}
+
+/// A block of 2 x 1 x 1 mm that is a part of a fastener. For the tests.
+priv fn part_block() -> FastenerPart needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    FastenerPart {
+        name: "block", solid: badbloodcad.cube(2.0, 1.0, 1.0)?, at: (1.0, 2.0, 3.0), axis: (0.0, 5.0, 0.0), direction: (4.0, 0.0, 0.0),
+        color: "#123456", role: .Screw,
+    }
+}
+
+test "the item of a part has the name of the part" {
+    provide { badbloodcad.Kernel.Exact } { assert part_item(part_block()?, "a", 2.0)?.name == "block" }
+}
+
+test "the item of a part has the color of the part" {
+    provide { badbloodcad.Kernel.Exact } { assert part_item(part_block()?, "a", 2.0)?.color == "#123456" }
+}
+
+test "the item of a part has the seat of the part" {
+    provide { badbloodcad.Kernel.Exact } { assert part_item(part_block()?, "a", 2.0)?.seat == (1.0, 2.0, 3.0) }
+}
+
+test "the item of a part has the solid of the part" {
+    provide { badbloodcad.Kernel.Exact } { assert part_item(part_block()?, "a", 2.0)?.solid is .Some(s) && std.f64.abs(s.volume()? - 2.0) < 1e-9 }
+}
+
+test "the axis and the direction of the item of a part have the length 1" {
+    provide { badbloodcad.Kernel.Exact } {
+        let i = part_item(part_block()?, "a", 2.0)?
+        assert i.axis == (0.0, 1.0, 0.0) && i.direction == (1.0, 0.0, 0.0)
+    }
+}
+
+test "the item of a part has the rite of the caller" {
+    provide { badbloodcad.Kernel.Exact } { assert part_item(part_block()?, "a", 2.0)?.rite == "a" }
+}
+
+test "the item of a part has the factor of the caller" {
+    provide { badbloodcad.Kernel.Exact } { assert part_item(part_block()?, "a", 2.0)?.explode == 2.0 }
+}
+
+test "the item of a part with an inclined axis has that axis with the length 1" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_close(part_item(FastenerPart { axis: (0.0, 3.0, 4.0), ..part_block()? }, "a", 2.0)?.axis, (0.0, 0.6, 0.8))
+    }
+}
+
+test "the item of a part with an inclined direction has that direction with the length 1" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_close(part_item(FastenerPart { direction: (3.0, 0.0, 4.0), ..part_block()? }, "a", 2.0)?.direction, (0.6, 0.0, 0.8))
+    }
+}
+
+test "the item of a part has the spin of the part" {
+    provide { badbloodcad.Kernel.Exact } { assert part_item(FastenerPart { spin: 30.0, ..part_block()? }, "a", 2.0)?.spin == 30.0 }
+}
+
+test "the item of a phantom part is a phantom" {
+    provide { badbloodcad.Kernel.Exact } { assert part_item(FastenerPart { is_phantom: true, ..part_block()? }, "a", 2.0)?.is_phantom }
+}
+
+test "the item of a usual part is not a phantom" {
+    provide { badbloodcad.Kernel.Exact } { assert !part_item(part_block()?, "a", 2.0)?.is_phantom }
+}
+
+test "the item of an entrapped part is entrapped" {
+    provide { badbloodcad.Kernel.Exact } { assert part_item(FastenerPart { is_entrapped: true, ..part_block()? }, "a", 2.0)?.is_entrapped }
+}
+
+test "the item of a usual part is not entrapped" {
+    provide { badbloodcad.Kernel.Exact } { assert !part_item(part_block()?, "a", 2.0)?.is_entrapped }
+}
+
+test "the item of an entrapped part has no rite" {
+    provide { badbloodcad.Kernel.Exact } { assert part_item(FastenerPart { is_entrapped: true, ..part_block()? }, "a", 2.0)?.rite.is_empty() }
+}
+
+test "the item of an entrapped part does not move" {
+    provide { badbloodcad.Kernel.Exact } { assert part_item(FastenerPart { is_entrapped: true, ..part_block()? }, "a", 2.0)?.explode == 0.0 }
+}
+
+test "the item of a part is not a printed item" {
+    provide { badbloodcad.Kernel.Exact } { assert !part_item(part_block()?, "a", 2.0)?.is_printed }
+}

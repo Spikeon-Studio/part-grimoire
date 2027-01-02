@@ -1,0 +1,97 @@
+/// The command `interfaces`: list the interfaces, and the remix files that a person must download.
+namespace grimoire_cli
+
+/// The folder of the remix library: `$PART_GRIMOIRE_REMIX`, or `$XDG_DATA_HOME/part-grimoire/remix`, or
+/// `~/.local/share/part-grimoire/remix`.
+priv fn remix_library() -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var_non_empty("PART_GRIMOIRE_REMIX") is .Some(folder) { return full_path(folder) }
+    full_path("${std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "~/.local/share"}/part-grimoire/remix")
+}
+
+priv fn list_interfaces() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { grimoire.Error } {
+    let library = remix_library()
+    grimoire.say("remix library: $library\n")
+    let count: u64 = 0
+    for i in grimoire.all_interfaces(library)? {
+        let missing = i.missing(library)
+        if !missing.is_empty() { count += 1 }
+        grimoire.say(interface_text(i, missing))
+    }
+    if count > 0 { grimoire.say("$count interfaces need files. Download only the files of the interfaces that you use.\n") }
+}
+
+/// The lines of one interface. `missing` has the paths of the files that are not in the library.
+priv fn interface_text(i: grimoire.Interface, missing: Vec<str>) -> str {
+    let out = "  [${if missing.is_empty() { "ok  " } else { "MISS" }}] ${i.name}${if i.title.is_empty() { "" } else { ": ${i.title}" }}\n"
+    if missing.is_empty() { return out }
+    for path in missing { out.push("         missing: $path\n") }
+    if !i.source.is_empty() { out.push("         download ${if i.package.is_empty() { "" } else { "\"${i.package}\" " }}from ${i.source}\n") }
+    out
+}
+
+test "the remix library is in the home folder if the environment gives no folder" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("HOME", "/h")
+        assert remix_library() == "/h/.local/share/part-grimoire/remix"
+    }
+}
+
+test "the remix library is in the folder XDG_DATA_HOME" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("HOME", "/h")
+        std.sys.Env.TestControl.set("XDG_DATA_HOME", "/d")
+        assert remix_library() == "/d/part-grimoire/remix"
+    }
+}
+
+test "PART_GRIMOIRE_REMIX is the remix library, also if XDG_DATA_HOME has a value" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("HOME", "/h")
+        std.sys.Env.TestControl.set("XDG_DATA_HOME", "/d")
+        std.sys.Env.TestControl.set("PART_GRIMOIRE_REMIX", "~/r")
+        assert remix_library() == "/h/r"
+    }
+}
+
+priv fn interface_in_test() -> grimoire.Interface { grimoire.Interface { name: "a.b", folder: "a", title: "T", package: "P", source: "https://example.com" } }
+
+test "an interface that has all its files is one line" { assert interface_text(interface_in_test(), []) == "  [ok  ] a.b: T\n" }
+
+test "an interface without its files shows each missing file and the download" {
+    assert interface_text(interface_in_test(), ["/x", "/y"]) == "  [MISS] a.b: T\n         missing: /x\n         missing: /y\n         download \"P\" from https://example.com\n"
+}
+
+test "an interface without a title and without a package shows only its name and its source" {
+    let i = interface_in_test()
+    assert interface_text(grimoire.Interface { title: "", package: "", ..i.clone() }, ["/x"]).ends_with("] a.b\n         missing: /x\n         download from https://example.com\n")
+}
+
+test "an interface without a source shows no download" {
+    let i = interface_in_test()
+    assert interface_text(grimoire.Interface { source: "", ..i }, ["/x"]).ends_with(" /x\n")
+}
+
+/// The list of the interfaces if the library `/r` has these files of Multiboard.
+priv fn interfaces_shown(names: Vec<str>) -> str fails { grimoire.Error, std.sys.IoError, std.Malformed } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.TestControl.set("PART_GRIMOIRE_REMIX", "/r")
+        for name in names { write_test_file("/r/multiboard/$name.step", "x")? }
+        list_interfaces()?
+        std.sys.Stdio.CaptureControl.stdout_text()?
+    }
+}
+
+test "the list of the interfaces starts with the folder of the library and an interface without its files" {
+    let text = interfaces_shown(["Rail - Positive", "Rail Slot - Negative"])?
+    assert text.starts_with("remix library: /r\n  [MISS] multiboard.lite_rail: Multiboard Lite Rail\n         missing: /r/multiboard/Lite Rail - Positive.step\n")
+}
+
+test "the list of the interfaces ends with the number of the interfaces that need files" {
+    let text = interfaces_shown(["Rail - Positive", "Rail Slot - Negative"])?
+    assert text.ends_with("  [ok  ] multiboard.rail: Multiboard Rail\n1 interfaces need files. Download only the files of the interfaces that you use.\n")
+}
+
+test "the list of the interfaces ends with the last interface if the library has all the files" {
+    let text = interfaces_shown(["Rail - Positive", "Rail Slot - Negative", "Lite Rail - Positive", "Lite Rail - Negative"])?
+    assert text.ends_with("  [ok  ] multiboard.rail: Multiboard Rail\n")
+}

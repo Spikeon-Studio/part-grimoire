@@ -1,0 +1,37 @@
+/// The name of a file or a folder.
+namespace grimoire
+
+/// Small letters and digits. All the other characters between them become one `-`.
+pub fn slug(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let gap = false
+    for c in std.bytes.of_str(name) {
+        let small: u8 = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+        if (small >= 'a' && small <= 'z') || (small >= '0' && small <= '9') {
+            if gap && !out.is_empty() { out.push_byte('-') }
+            gap = false
+            out.push_byte(small)
+        } else { gap = true }
+    }
+    if out.is_empty() { "talisman" } else { std.text.from_utf8_lossy(out) }
+}
+
+test "the slug of a name with small letters is the name" { assert slug("demo") == "demo" }
+
+test "a slug has small letters for large letters, and - for a space" { assert slug("Test Box") == "test-box" }
+
+test "a slug keeps the digits of the name" { assert slug("M3x10 screw") == "m3x10-screw" }
+
+test "a slug has no - at its start and its end, and one - for two characters" { assert slug("--a__b--") == "a-b" }
+
+test "a slug keeps the last digit and the last letter" { assert slug("9Z") == "9z" }
+
+test "a slug has one - for a space and a bracket" { assert slug("lid (v2)") == "lid-v2" }
+
+test "a slug has one - for a letter with an accent" { assert slug("aàz") == "a-z" }
+
+test "a name with only an accented letter has the slug talisman" { assert slug("É") == "talisman" }
+
+test "an empty name has the slug talisman" { assert slug("") == "talisman" }
+
+test "the characters next to the letters in ASCII are not in a slug" { assert slug("@[`{") == "talisman" }

@@ -2,14 +2,15 @@
 
 A clip that holds one cable below a desk. It has two printed pieces, one screw, and one magnet. The chapter has three aspects, one for each cable diameter: 4, 6, and 8 mm.
 
-The chapter is 56 lines of Python and 61 lines of TOML:
+The chapter is 175 lines of Blood, tests included, and 61 lines of TOML:
 
 | File | Contents |
 | --- | --- |
 | [`rubric.toml`](rubric.toml) | The name, the aspects, the tinctures, the reagents, the rite text, the material, and the printer |
-| [`clip.py`](clip.py) | The incantation: the two talismans and the ritual |
-| [`profiles.py`](profiles.py) | The shapes that the two talismans share |
+| [`clip.blood`](clip.blood) | The incantation: the two talismans, the ritual, and their tests |
+| [`profiles.blood`](profiles.blood) | The shapes that the two talismans share |
 | [`visions.toml`](visions.toml) | The cameras that `part-grimoire divine` found |
+| [`package.blood`](package.blood) | Only for work on part-grimoire itself. A chapter does not need this file. |
 
 ## What one cast makes
 
@@ -65,7 +66,14 @@ part-grimoire scry ~/cable-clip
 The scry reads the chapter and writes nothing. It shows each aspect:
 
 ```text
-Cable Clip v2.1 (occt engine), incantation clip.py
+compile the incantation — done
+[1/2] talismans — 0.3 s  base, latch
+[2/2] ritual — 0.0 s  4 items, 2 rites
+[1/2] talismans — 0.2 s  base, latch
+[2/2] ritual — 0.0 s  4 items, 2 rites
+[1/2] talismans — 0.2 s  base, latch
+[2/2] ritual — 0.0 s  4 items, 2 rites
+Cable Clip v2.1 (occt engine), incantation clip.blood
 
 aspect --cable-4
   talisman base: exact, 2.0 cm³
@@ -99,26 +107,27 @@ The cast makes one page for each aspect. Each stage shows its time and its resul
 
 ```text
 Cable Clip--cable-6 v2.1 → cable-clip/pages/cable-clip--cable-6
-[1/11] talismans — 0.3 s  base, latch
+[1/11] talismans — 0.2 s  base, latch
 [2/11] ritual — 0.0 s  4 items, 2 rites
 [3/11] STL and STEP of each talisman — 0.0 s
 [4/11] glyphs (DXF outlines) — 0.0 s
 [5/11] the bound form — 0.0 s
-[6/11] sigil and illuminations — 0.5 s  scrying gl
-[7/11] rites (exploded views) — 1.1 s  2 rites
-[8/11] manifestation with the familiar (Bambu Studio) — 2.8 s  docker, 0 h 14 min, 4.0 g
+[6/11] sigil and illuminations — 0.1 s  scrying soft
+[7/11] rites (exploded views) — 0.1 s  2 rites
+[8/11] manifestation with the familiar (Bambu Studio) — 2.5 s  docker, 0 h 14 min, 4.0 g
 [9/11] reagents (BOM) — 0.0 s  $0.42
 [10/11] page text and colophon — 0.0 s
 [11/11] the spell (zip of the page) — 0.0 s  cable-clip--cable-6.zip
 ```
 
-The full output of the three aspects is in [`output/terminal/cast.txt`](output/terminal/cast.txt). The three casts took 19 seconds on a desktop computer, the familiar included.
+The full output of the three aspects is in [`output/terminal/cast.txt`](output/terminal/cast.txt). The full command took about 20 seconds on a desktop computer, with the compiler and the familiar.
 
 ## What to read in the code
 
-- `talismans(cable)` gives the two printed pieces. The `cable` argument comes from `[aspects]` in the rubric.
+- `talismans(aspect)` gives the two printed pieces. `pub struct Aspect` has the field `cable`, and its value comes from `[aspects]` in the rubric.
 - `ritual()` puts each item in a rite. The `explode` value sets how far the item moves in the exploded view.
-- `r.reagent("6x3 magnet", ...)` adds a magnet from `[reagents."6x3 magnet"]`. part-grimoire makes the shape of the magnet and adds it to the reagent list.
+- `r.reagent("6x3 magnet", …)` adds a magnet from `[reagents."6x3 magnet"]`. part-grimoire makes the shape of the magnet and adds it to the reagent list.
 - `[rites.magnet]` gives the title and the text of rite 1 on the page.
+- Each `test` block examines one property of the clip. See [Tests](../../docs/blood.md#tests).
 
 See [The incantation](../../docs/incantation.md) and the [rubric reference](../../docs/rubric.md).

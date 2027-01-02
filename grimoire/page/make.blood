@@ -1,0 +1,345 @@
+/// Make the files of a page. Each stage shows one line.
+namespace grimoire
+
+/// The files of the page, and the warnings.
+pub struct Page {
+    pub build: Build
+    pub files: Vec<PageFile>
+    /// True: a solid that is only a mesh gets no STEP file, and the page has a warning. False: such a solid is an error.
+    pub allow_mesh: bool
+    /// A folder for the files that go to the slicer and come from it.
+    pub scratch: str = ""
+    /// The folder of the font for the text in the pictures.
+    pub fonts: str = ""
+}
+
+priv fn file(path: str, move bytes: Vec<u8>, note: str) -> PageFile { PageFile { path: path.clone(), bytes, note: note.clone() } }
+
+/// Make all the files that the rubric wants, but not the zip file.
+pub fn Page.make(mut p: Page, mut progress: Progress, talismans: Talismans, bound: Bound, figures: Vec<(str, Figure)> = []) needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { Error, badbloodcad.Error, std.json.Bad } {
+    let rubric = p.build.rubric.clone()
+    if rubric.wants("guide") && rubric.guide is .Some(words) { check_figures(words, figures)? }
+    let fonts: Option<Fonts> = if needs_fonts(rubric, bound) { .Some(read_fonts(p.fonts)?) } else { .None }
+    let bom = gather_bom(bound, rubric)?
+    if rubric.wants("stl") || rubric.wants("step") || rubric.wants("manifestation") {
+        progress.stage("STL and STEP of each talisman")
+        p.add_parts(talismans)?
+        progress.done("")
+    }
+    if rubric.wants("glyphs") {
+        progress.stage("glyphs (DXF outlines)")
+        for t in talismans.list {
+            let text = outline_dxf(t.solid, rubric.bed_lift)?
+            p.files.push(file("outlines/${slug(t.name)}.dxf", std.bytes.of_str(text), "${t.name}: DXF outline: SHADOW outline from above, BED first-layer outline"))
+        }
+        progress.done("")
+    }
+    if rubric.wants("bound") {
+        progress.stage("the bound form")
+        p.add_assembly(bound)?
+        progress.done("")
+    }
+    p.add_pictures(mut progress, talismans, bound, guide_badges(bom, bound, rubric), fonts)?
+    let with_pauses = Bound { pauses: p.add_print(mut progress, talismans, bound.trapped)?, ..bound.clone() }
+    p.add_pause_pictures(talismans, with_pauses)?
+    if rubric.wants("reagents") {
+        progress.stage("reagents (BOM)")
+        p.add_bom(bom)?
+        let unpriced = std.text.join(bom.unpriced(), ", ")
+        progress.done("${dollars(bom.total())}${if unpriced.is_empty() { "" } else { ", no price: $unpriced" }}")
+    }
+    if rubric.wants("guide") && rubric.guide is .Some(words) { p.add_guide(mut progress, words, with_pauses, bom, figures, fonts)? }
+    if rubric.wants("text") { progress.stage("page text and colophon") }
+    p.add_text(talismans, with_pauses, bom)?
+    if rubric.wants("text") { progress.done("") }
+}
+
+/// The pictures. They have two stages: the part and its talismans, and the rites.
+priv fn Page.add_pictures(mut p: Page, mut progress: Progress, talismans: Talismans, bound: Bound, badges: Vec<Badge>, fonts: Option<Fonts>) needs { badbloodcad.Kernel, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { Error, badbloodcad.Error } {
+    let rubric = p.build.rubric.clone()
+    let (portraits, rites) = (needs_portraits(rubric), needs_rites(rubric))
+    if !portraits && !rites { return }
+    progress.stage(if portraits { PORTRAITS } else { RITES })
+    let album = new_album(bound, talismans, rubric)?
+    if portraits {
+        add_portraits(mut album, mut p.build, bound)?
+        let _ = draw_album(mut p.files, album, rubric.scrying.style, fonts)?
+        progress.done("scrying soft")
+        if rites { progress.stage(RITES) }
+    }
+    if !rites { return }
+    album.shots = []
+    let distance = explode_distance(rubric, box_of([i.solid for i in bound.items])?)
+    add_rites(mut album, mut p.build, bound, distance, badges)?
+    let lost = draw_album(mut p.files, album, rubric.scrying.style, fonts)?
+    if !lost.is_empty() { p.build.warnings.push("the numbered exploded view does not show ${std.text.join(lost, ", ")}, because other parts are in front; change the camera, or set `place` in the incantation") }
+    progress.done("${bound.rites.len()} rites")
+}
+
+/// The pictures of the pauses of the print.
+priv fn Page.add_pause_pictures(mut p: Page, talismans: Talismans, bound: Bound) needs { badbloodcad.Kernel, std.tasks.Tasks } fails { Error, badbloodcad.Error } {
+    let rubric = p.build.rubric.clone()
+    if bound.pauses.is_empty() || !rubric.wants("rites") { return }
+    let album = Album { figures: [], talismans: 0 }
+    add_pauses(mut album, rubric, bound, talismans, 0.6 * explode_distance(rubric, box_of([i.solid for i in bound.items])?))?
+    let _ = draw_album(mut p.files, album, rubric.scrying.style, .None)?
+}
+
+priv const PORTRAITS: str = "sigil and illuminations"
+
+priv const RITES: str = "rites (exploded views)"
+
+test "a file of a page has its path" { assert file("a.txt", [1, 2], "a file").path == "a.txt" }
+
+test "a file of a page has its bytes" { assert file("a.txt", [1, 2], "a file").bytes == [1, 2] }
+
+test "a file of a page has its note" { assert file("a.txt", [1, 2], "a file").note == "a file" }
+
+/// The page of `test_chapter` with these outputs. `total` is the number of the stages.
+priv fn make_page(outputs: str, total: u64) -> Page needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { Error, badbloodcad.Error, std.json.Bad } {
+    let p = test_page("[page]\noutputs = [$outputs]")?
+    let (t, b) = test_chapter(p.build.rubric)?
+    p.make(mut Progress { total }, t, b)?
+    p
+}
+
+/// A page with all the outputs that are not pictures or print files.
+priv fn make_full_page() -> Page needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { Error, badbloodcad.Error, std.json.Bad } {
+    make_page("\"stl\", \"step\", \"glyphs\", \"bound\", \"reagents\", \"text\"", 5)?
+}
+
+test "a page has the files of all its outputs in the order of the stages" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, Familiar.None, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        let p = make_full_page()?
+        assert paths(p) == [
+            "parts/big-lid.stl", "parts/big-lid.step", "parts/base.stl", "parts/base.step", "outlines/big-lid.dxf", "outlines/base.dxf",
+            "assembly/x.stl", "assembly/x.3mf", "assembly/x.step", "bom.csv", "bom.json", "bom.md", "README.md", "build.json",
+        ]
+    }
+}
+
+test "each file of a page has contents" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, Familiar.None, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        let p = make_full_page()?
+        assert p.files.all({ f => !f.bytes.is_empty() })
+    }
+}
+
+test "each file of a page has a note" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, Familiar.None, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        let p = make_full_page()?
+        assert p.files.all({ f => !f.note.is_empty() })
+    }
+}
+
+test "a page of exact solids has no warnings" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, Familiar.None, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        let p = make_full_page()?
+        assert p.build.warnings.is_empty()
+    }
+}
+
+test "a page shows its stages from the STL files to the bound form" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, Familiar.None, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        make_full_page()?
+        let log = std.sys.Stdio.CaptureControl.stdout_text()?
+        assert log.starts_with("[1/5] STL and STEP of each talisman — 0.0 s\n[2/5] glyphs (DXF outlines) — 0.0 s\n[3/5] the bound form")
+    }
+}
+
+test "a page shows the cost and the reagents without a price in the stage of the reagents" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, Familiar.None, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        make_full_page()?
+        let log = std.sys.Stdio.CaptureControl.stdout_text()?
+        assert log.ends_with("[4/5] reagents (BOM) — 0.0 s  $$0.01, no price: pin\n[5/5] page text and colophon — 0.0 s\n")
+    }
+}
+
+test "a page with an entrapped item has the pause of the print in its text" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, Familiar.None, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        let p = test_page("[page]\noutputs = ['text']")?
+        let (t, b) = test_chapter(p.build.rubric)?
+        p.make(mut Progress { total: 1 }, t, Bound { trapped: test_trapped(), ..b })?
+        assert p.files[0].bytes.to_str()?.contains("### Pause 1: Big Lid at 6.55 mm\n")
+    }
+}
+
+test "a page without outputs has only its build record" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, Familiar.None, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        let p = make_page("", 0)?
+        assert paths(p) == ["build.json"]
+    }
+}
+
+test "a page without outputs shows no stages" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, Familiar.None, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        make_page("", 0)?
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == ""
+    }
+}
+
+/// A page with only the pictures of these outputs. The talisman `base` is in the rite `one`. `total` is the number of the stages.
+priv fn make_pictures(outputs: str, total: u64) -> Page needs { badbloodcad.Kernel, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { Error, badbloodcad.Error } {
+    let p = test_page("[scrying]\nsize = 30\nsigil_size = 30\nsupersample = 1\n[page]\noutputs = [$outputs]")?
+    let t = Talismans.of([("base", badbloodcad.cube(10.0, 10.0, 2.0)?)])
+    let r = Ritual.new()
+    r.rite("one")?
+    r.talisman("base", t.solid("base")?, rite: "one")?
+    p.add_pictures(mut Progress { total }, t, r.bind(p.build.rubric)?, [], .None)?
+    p
+}
+
+test "a page with the sigil and the rites has these two pictures" {
+    provide { std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        let p = make_pictures("'sigil', 'rites'", 2)?
+        assert paths(p) == ["images/thumbnail.png", "images/steps/01-one.png"]
+    }
+}
+
+test "the sigil and the rites have two stages" {
+    provide { std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        make_pictures("'sigil', 'rites'", 2)?
+        let log = "[1/2] sigil and illuminations — 0.0 s  scrying soft\n[2/2] rites (exploded views) — 0.0 s  1 rites\n"
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == log
+    }
+}
+
+test "a page with the sigil and the rites has two cameras" {
+    provide { std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        let p = make_pictures("'sigil', 'rites'", 2)?
+        assert p.build.cameras.len() == 2
+    }
+}
+
+test "a page with the unveiling has the exploded view of all the rites" {
+    provide { std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        let p = make_pictures("'unveiling'", 1)?
+        assert paths(p) == ["images/exploded.png"]
+    }
+}
+
+test "the unveiling has one stage" {
+    provide { std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        make_pictures("'unveiling'", 1)?
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == "[1/1] rites (exploded views) — 0.0 s  1 rites\n"
+    }
+}
+
+test "a page with the unveiling also has the camera of each rite" {
+    provide { std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        let p = make_pictures("'unveiling'", 1)?
+        assert [c.0.clone() for c in p.build.cameras] == ["rite:one", "unveiling"]
+    }
+}
+
+test "a page with the illuminations has the picture of each talisman" {
+    provide { std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        let p = make_pictures("'illuminations'", 1)?
+        assert paths(p) == ["images/parts/base.png"]
+    }
+}
+
+test "the illuminations have one stage" {
+    provide { std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        make_pictures("'illuminations'", 1)?
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == "[1/1] sigil and illuminations — 0.0 s  scrying soft\n"
+    }
+}
+
+test "a page with the illuminations has the camera of each talisman" {
+    provide { std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        let p = make_pictures("'illuminations'", 1)?
+        assert p.build.cameras.len() == 1
+    }
+}
+
+test "a page without pictures has no files of pictures" {
+    provide { std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        let p = make_pictures("'stl'", 0)?
+        assert paths(p).is_empty()
+    }
+}
+
+test "a page without pictures shows no stages of pictures" {
+    provide { std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        make_pictures("'stl'", 0)?
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == ""
+    }
+}
+
+test "a page without pictures has no cameras" {
+    provide { std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        let p = make_pictures("'stl'", 0)?
+        assert p.build.cameras.is_empty()
+    }
+}
+
+/// A page with only the pictures of the pauses. The print has one pause for the talisman `base`.
+priv fn make_pauses(outputs: str, pauses: Vec<Pause>) -> Page needs { badbloodcad.Kernel, std.tasks.Tasks } fails { Error, badbloodcad.Error } {
+    let p = test_page("[scrying]\nsize = 30\nsupersample = 1\n[page]\noutputs = [$outputs]")?
+    let (t, b) = test_chapter(p.build.rubric)?
+    p.add_pause_pictures(t, Bound { pauses: pauses.clone(), ..b })?
+    p
+}
+
+priv const MAKE_PAUSE: Pause = Pause { talisman: "base", z: 1.0, top: 1.0, items: ["nut"], parts: [] }
+
+test "a page with the rites has a picture of each pause" {
+    provide { badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        let p = make_pauses("'rites'", [MAKE_PAUSE])?
+        assert paths(p) == ["images/pauses/01-base.png"]
+    }
+}
+
+test "the items over a pause move by 0.6 of the exploded distance, which is 0.35 of the size of the part" {
+    provide { badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        let p = test_page("[scrying]\nsize = 30\nsupersample = 1\n[page]\noutputs = ['rites']")?
+        let t = Talismans.of([("base", badbloodcad.cube(100.0, 10.0, 2.0)?)])
+        let nut = FastenerPart { name: "nut", solid: badbloodcad.cube(4.0, 4.0, 2.0)?, at: ORIGIN, axis: UP, direction: UP, color: STEEL.clone(), role: .End }
+        let bound = Bound { pauses: [Pause { parts: [nut], ..MAKE_PAUSE.clone() }], ..Ritual.of(t)?.bind(p.build.rubric)? }
+        p.add_pause_pictures(t, bound)?
+        let (album, files) = (Album { figures: [], talismans: 0 }, Vec.new<PageFile>())
+        add_pauses(mut album, p.build.rubric, bound, t, 21.0)?
+        draw_album(mut files, album, p.build.rubric.scrying.style, .None)?
+        assert p.files[0].bytes == files[0].bytes
+    }
+}
+
+test "a page without the rites has no pictures of the pauses" {
+    provide { badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        let p = make_pauses("'sigil'", [MAKE_PAUSE])?
+        assert paths(p).is_empty()
+    }
+}
+
+test "a print without pauses has no pictures of the pauses" {
+    provide { badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        let p = make_pauses("'rites'", [])?
+        assert paths(p).is_empty()
+    }
+}
+
+/// A page with numbers for a nut in a closed box. The nut has this place in the exploded view. For the tests.
+priv fn make_numbers(place: Unveiled) -> Page needs { badbloodcad.Kernel, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { Error, badbloodcad.Error } {
+    let p = test_page("[scrying]\nsize = 60\nsupersample = 1\n[page]\noutputs = ['unveiling']\nnumbers = true")?
+    let t = Talismans.of([("box", badbloodcad.cube(10.0, 10.0, 10.0)?)])
+    let r = Ritual.new()
+    r.talisman("box", t.solid("box")?)?
+    r.rite("one")?
+    r.reagent("nut", at: (5.0, 5.0, 5.0), solid: .Some(badbloodcad.cube(1.0, 1.0, 1.0)?), rite: "one", place: place)?
+    p.add_pictures(mut Progress { total: 1 }, t, r.bind(p.build.rubric)?, [numbers_badge("1", "box"), numbers_badge("2", "nut")], .Some(font_for_tests()?))?
+    p
+}
+
+test "a page shows a warning for a part that the exploded view with numbers does not show" {
+    provide { std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        assert make_numbers(.At(ORIGIN))?.build.warnings == ["the numbered exploded view does not show nut, because other parts are in front; change the camera, or set `place` in the incantation"]
+    }
+}
+
+test "a page has no warning if the exploded view shows each part with a number" {
+    provide { std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic } {
+        let p = make_numbers(.At((0.0, 0.0, 30.0)))?
+        assert paths(p).contains(NUMBERED) && p.build.warnings.is_empty()
+    }
+}

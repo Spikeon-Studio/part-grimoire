@@ -1,0 +1,287 @@
+/// The exploded view of each rite, and of all the rites.
+namespace grimoire
+
+/// The exploded view of each rite, and of all the rites. The rites with the same camera have the same view, so that
+/// the assembled part does not move from one picture to the next one.
+priv fn add_rites(mut album: Album, mut b: Build, bound: Bound, distance: f64, badges: Vec<Badge>) needs { std.sys.Stdio } fails { Error } {
+    let s = b.rubric.scrying.clone()
+    let scenes = [rite_scene(bound, n, rite_view(b.rubric, bound.rites[n].key, distance)) for n in 0..bound.rites.len()]
+    let specs: Vec<ViewSpec> = []
+    for scene in scenes { specs.push(choose_view(mut b, album.figures, scene, "rite:${scene.key}", step_text(bound, b.rubric, "rite:${scene.key}"))?) }
+    if needs_steps(b.rubric) {
+        for n in 0..scenes.len() {
+            let same = [scenes[k].clone() for k in 0..scenes.len() if has_same_view(specs[k], specs[n])]
+            let view = frame(album, same, specs[n], s.size, false, s.style.margin)
+            album.shots.push(Shot { path: step_picture(n, scenes[n].key), note: "exploded view of step ${n + 1}", scene: scenes[n].clone(), view })
+        }
+    }
+    if !scenes.is_empty() && (b.rubric.wants("unveiling") || needs_numbers(b.rubric)) { add_unveiling(mut album, mut b, bound, distance, badges)? }
+    if needs_steps(b.rubric) { add_wirings(mut album, b.rubric, bound)? }
+}
+
+/// The largest size of the numbered exploded view, if the rubric does not have a larger one. The view fills a page of the guide.
+priv const NUMBERED_SIZE: f64 = 2400.0
+
+/// The exploded view of all the rites, and the same view with the number of each part.
+priv fn add_unveiling(mut album: Album, mut b: Build, bound: Bound, distance: f64, badges: Vec<Badge>) needs { std.sys.Stdio } fails { Error } {
+    let s = b.rubric.scrying.clone()
+    let scene = unveiling_scene(bound, b.rubric.stored_view("unveiling").explode ?? distance, b.rubric)
+    let spec = choose_view(mut b, album.figures, scene, "unveiling", step_text(bound, b.rubric, "unveiling"))?
+    if b.rubric.wants("unveiling") {
+        let view = frame(album, [scene.clone()], spec, s.size, false, s.style.margin)
+        album.shots.push(Shot { path: EXPLODED.clone(), note: "exploded view of all the steps", scene: scene.clone(), view })
+    }
+    if !needs_numbers(b.rubric) { return }
+    let view = frame(album, [scene.clone()], spec, std.f64.max(s.size, NUMBERED_SIZE), false, s.style.margin)
+    album.shots.push(Shot { path: NUMBERED.clone(), note: "exploded view with the number of each part", scene, view, marks: .Numbers(badges.clone()) })
+}
+
+/// The camera of the pins looks from above.
+priv const WIRING_CAMERA: (f64, f64) = (0.0, 90.0)
+
+priv const WIRING_SIZE: f64 = 1500.0
+
+/// The picture of the pins and the wires of each rite that has them.
+priv fn add_wirings(mut album: Album, rubric: Rubric, bound: Bound) fails { Error } {
+    for w in bound.wirings {
+        let .Some(n) = bound.rites.find_index({ r => r.key == w.rite }) else { continue }
+        let scene = wiring_scene(bound, w, rite_view(rubric, w.rite, 0.0).hide)?
+        let spec = ViewSpec { camera: .Some(w.options.camera ?? WIRING_CAMERA) }
+        let view = frame(album, [scene.clone()], spec, WIRING_SIZE, false, rubric.scrying.style.margin)
+        album.shots.push(Shot { path: wiring_picture(n, w.rite), note: "the pins and the wires of step ${n + 1}", scene, view, marks: .Pins(w.clone()) })
+    }
+}
+
+/// How the rubric moves the items of a rite.
+priv fn rite_view(rubric: Rubric, key: str, distance: f64) -> RiteView {
+    let view = rubric.stored_view("rite:$key")
+    let hide: Vec<str> = if rubric.rite(key) is .Some(r) { r.hide.clone() } else { [] }
+    RiteView { explode: view.explode ?? distance, view, hide }
+}
+
+priv fn has_same_view(a: ViewSpec, b: ViewSpec) -> bool { a.camera == b.camera && a.zoom == b.zoom && a.center == b.center }
+
+/// The page of `test_album` with the exploded views. The distance of the items is 10 mm.
+priv fn steps_album(tables: str) -> (Build, Album) needs { badbloodcad.Kernel, std.sys.Stdio } fails { Error, badbloodcad.Error } {
+    let (b, bound, album) = test_album(tables)?
+    add_rites(mut album, mut b, bound, 10.0, [])?
+    (b, album)
+}
+
+test "the exploded views of a page are the picture of each rite, then the picture of all the rites" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (_, album) = steps_album("")?
+        assert [s.path.clone() for s in album.shots] == ["images/steps/01-one.png", "images/steps/02-two.png", "images/exploded.png"]
+    }
+}
+
+test "the note of an exploded view has the number of its step" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (_, album) = steps_album("")?
+        assert [s.note.clone() for s in album.shots] == ["exploded view of step 1", "exploded view of step 2", "exploded view of all the steps"]
+    }
+}
+
+test "the build record gets the key of each exploded view" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (b, _) = steps_album("")?
+        assert [c.0.clone() for c in b.cameras] == ["rite:one", "rite:two", "unveiling"]
+    }
+}
+
+test "two rites with the same camera have the same view" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        // the incantation gives the camera (10, 20) to the rite `two`
+        let (_, album) = steps_album("[rites.one]\ncamera = [10, 20]")?
+        assert album.shots[0].view.px == album.shots[1].view.px && album.shots[0].view.width == album.shots[1].view.width
+    }
+}
+
+test "two rites with different cameras have the size of their own scenes" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (_, next) = steps_album("[rites.one]\ncamera = [10, 20]\n[rites.two]\ncamera = [0, 0]")?
+        assert next.shots[0].view.px > next.shots[1].view.px
+    }
+}
+
+test "the items of a rite move by the distance of the page" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (_, album) = steps_album("")?
+        // the pin has the factor 2
+        assert album.shots[1].scene.items[2].shift == (20.0, 0.0, 0.0)
+    }
+}
+
+test "the items in the view of all the rites move by the distance of [scrying.unveiling]" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (_, album) = steps_album("[scrying.unveiling]\nexplode = 1")?
+        // the pin has the factor 2, and it is in the second rite
+        assert album.shots[2].scene.items[2].shift == (4.0, 0.0, 0.0)
+    }
+}
+
+test "the items in the view of all the rites move by the distance of the page if the rubric gives none" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (_, album) = steps_album("")?
+        assert album.shots[2].scene.items[2].shift == (40.0, 0.0, 0.0)
+    }
+}
+
+test "an exploded view is not a square, because it has the shape of its scene" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (_, album) = steps_album("[rites.one]\ncamera = [10, 20]")?
+        for shot in album.shots { assert shot.view.width != shot.view.height }
+    }
+}
+
+test "the longer side of an exploded view has the size of [scrying]" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (_, album) = steps_album("")?
+        for shot in album.shots { assert std.num.max(shot.view.width, shot.view.height) == 40 }
+    }
+}
+
+test "a ritual without rites has no exploded views" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (b, bound, album) = test_album("")?
+        add_rites(mut album, mut b, Bound { rites: [], ..bound }, 10.0, [])?
+        assert album.shots.is_empty()
+    }
+}
+
+test "a ritual without rites adds no cameras to the build record" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (b, bound, album) = test_album("")?
+        add_rites(mut album, mut b, Bound { rites: [], ..bound }, 10.0, [])?
+        assert b.cameras.is_empty()
+    }
+}
+
+/// The number of pictures of a page with these outputs.
+priv fn steps_picture_count(outputs: str) -> u64 needs { badbloodcad.Kernel, std.sys.Stdio } fails { Error, badbloodcad.Error } {
+    let (b, bound, album) = test_album("[page]\noutputs = [$outputs]")?
+    add_portraits(mut album, mut b, bound)?
+    add_rites(mut album, mut b, bound, 10.0, [])?
+    album.shots.len()
+}
+
+test "a page with only the sigil has one picture" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        assert steps_picture_count("'sigil'")? == 1
+    }
+}
+
+test "a page with only the illuminations has one picture for each talisman" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        assert steps_picture_count("'illuminations'")? == 2
+    }
+}
+
+test "a page with only the rites has one picture for each rite" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        assert steps_picture_count("'rites'")? == 2
+    }
+}
+
+test "a page with only the unveiling has one picture" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        assert steps_picture_count("'unveiling'")? == 1
+    }
+}
+
+test "a page without outputs has no pictures" { provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } { assert steps_picture_count("")? == 0 } }
+
+test "a rite in the rubric can have its own distance" {
+    let r = test_rubric("[rites.a]\nexplode = 4\nhide = ['x']\nitems = { y = 2 }")?
+    let v = rite_view(r, "a", 10.0)
+    assert v.explode == 4.0
+}
+
+test "a rite in the rubric can hide items" {
+    let r = test_rubric("[rites.a]\nexplode = 4\nhide = ['x']\nitems = { y = 2 }")?
+    let v = rite_view(r, "a", 10.0)
+    assert v.hide == ["x"]
+}
+
+test "a rite in the rubric can have the factor of an item" {
+    let r = test_rubric("[rites.a]\nexplode = 4\nhide = ['x']\nitems = { y = 2 }")?
+    let v = rite_view(r, "a", 10.0)
+    assert v.view.factor("y", 0.0) == 2.0
+}
+
+test "a rite that is not in the rubric has the distance of the page" {
+    let r = test_rubric("[rites.a]\nexplode = 4\nhide = ['x']\nitems = { y = 2 }")?
+    assert rite_view(r, "b", 10.0).explode == 10.0
+}
+
+test "a rite that is not in the rubric hides no items" {
+    let r = test_rubric("[rites.a]\nexplode = 4\nhide = ['x']\nitems = { y = 2 }")?
+    assert rite_view(r, "b", 10.0).hide.is_empty()
+}
+
+/// A view with a camera, a zoom, and a center.
+priv fn steps_view() -> ViewSpec { ViewSpec { camera: .Some((1.0, 2.0)), zoom: .Some(2.0), center: .Some(UP) } }
+
+test "two views with the same camera, zoom, and center are the same view" { assert has_same_view(steps_view(), steps_view()) }
+
+test "two views with different cameras are not the same view" {
+    assert !has_same_view(steps_view(), ViewSpec { camera: .Some((1.0, 3.0)), ..steps_view() })
+}
+
+test "two views with different zooms are not the same view" { assert !has_same_view(steps_view(), ViewSpec { zoom: .Some(3.0), ..steps_view() }) }
+
+test "two views with different centers are not the same view" { assert !has_same_view(steps_view(), ViewSpec { center: .None, ..steps_view() }) }
+
+/// The exploded views of the ritual of `guide_of`, with these tables of the rubric. For the tests.
+priv fn steps_with_wires(tables: str, size: u64) -> Album needs { badbloodcad.Kernel, std.sys.Stdio } fails { Error, badbloodcad.Error } {
+    let bound = guide_of("")?.bound.clone()
+    let b = Build { rubric: test_rubric("[scrying]\nsize = $size\nsupersample = 1\n$tables")?, aspect: Aspect { values: [] }, seal: "", warnings: [] }
+    let album = new_album(bound, Talismans.of([]), b.rubric)?
+    add_rites(mut album, mut b, bound, 10.0, [Badge { number: "1", names: ["shell"] }])?
+    album
+}
+
+/// The keys of a page with the unveiling and its numbers. For the tests.
+priv const STEPS_NUMBERS: str = "[page]\noutputs = ['unveiling']\nnumbers = true\n"
+
+test "the numbered exploded view is after the usual one" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } { assert [s.path.clone() for s in steps_with_wires(STEPS_NUMBERS, 40)?.shots] == ["images/exploded.png", "images/exploded-numbered.png"] }
+}
+
+test "the numbered exploded view has the numbers of the parts" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let shots = steps_with_wires(STEPS_NUMBERS, 40)?.shots
+        assert shots[0].marks is .None
+        assert shots[1].marks is .Numbers(b) && b[0].names == ["shell"]
+    }
+}
+
+test "the long side of the numbered exploded view has 2400 pixels" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let v = steps_with_wires(STEPS_NUMBERS, 40)?.shots[1].view
+        assert std.num.max(v.width, v.height) == 2400
+    }
+}
+
+test "the numbered exploded view has the size of the rubric if that size is larger" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let v = steps_with_wires(STEPS_NUMBERS, 3000)?.shots[1].view
+        assert std.num.max(v.width, v.height) == 3000
+    }
+}
+
+test "a rite with wires has a picture of its pins after the exploded views" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let shots = steps_with_wires("[page]\noutputs = ['rites', 'unveiling']", 40)?.shots
+        assert [s.path.clone() for s in shots] == ["images/steps/01-lid.png", "images/steps/02-wires.png", "images/exploded.png", "images/wiring/02-wires.png"]
+        assert shots[3].note == "the pins and the wires of step 2"
+    }
+}
+
+test "a page without the rites has no picture of the pins" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } { assert steps_with_wires("[page]\noutputs = ['unveiling']", 40)?.shots.len() == 1 }
+}
+
+test "the picture of the pins usually looks from above" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } { assert steps_with_wires("[page]\noutputs = ['rites']", 40)?.shots[2].view.axes.forward.2 < -0.99 }
+}

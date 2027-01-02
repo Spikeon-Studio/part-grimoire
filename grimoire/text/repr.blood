@@ -1,0 +1,65 @@
+/// A value of the rubric in an error message. The text agrees with the Python version.
+namespace grimoire
+
+/// A text in single quotes. A text with a single quote gets double quotes.
+priv fn quoted(text: str) -> str {
+    let mark = if text.contains("'") && !text.contains("\"") { "\"" } else { "'" }
+    let plain = text.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    let inside = if mark == "'" { plain.replace("'", "\\'") } else { plain }
+    "$mark$inside$mark"
+}
+
+priv fn shown(value: toml.Value) -> str {
+    match value {
+        .Str(v) => quoted(v),
+        .Int(v) => "$v",
+        .Float(v) => "$v",
+        .Bool(v) => if v { "True" } else { "False" },
+        .DateTime { raw, .. } => raw.clone(),
+        .Array(items) => "[${std.text.join([shown(i) for i in items], ", ")}]",
+        .Table(entries) => "{${std.text.join(["${quoted(e.key)}: ${shown(e.value)}" for e in entries], ", ")}}",
+    }
+}
+
+/// A value as the page shows it: a text has no quotes.
+priv fn plain(value: toml.Value) -> str {
+    if value is .Str(v) { v.clone() } else { shown(value) }
+}
+
+test "a quoted text has single quotes" { assert quoted("lid") == "'lid'" }
+
+test "an empty quoted text has two single quotes" { assert quoted("") == "''" }
+
+test "a quoted text with a single quote in it has double quotes" { assert quoted("it's") == "\"it's\"" }
+
+test "a quoted text with double quotes in it has single quotes" { assert quoted("a \"b\"") == "'a \"b\"'" }
+
+test "a quoted text with the two kinds of quotes in it has a backslash before the single quote" { assert quoted("it's \"b\"") == "'it\\'s \"b\"'" }
+
+test "a quoted text shows a backslash and the characters for a new line, a return, and a tab with a backslash" {
+    assert quoted("a\\b\n\r\t") == "'a\\\\b\\n\\r\\t'"
+}
+
+test "a text of the rubric shows its quotes" { assert shown(.Str("x")) == "'x'" }
+
+test "an integer of the rubric shows its sign and its digits" { assert shown(.Int(-3)) == "-3" }
+
+test "a whole number with a point of the rubric keeps its point" { assert shown(.Float(2.0)) == "2.0" }
+
+test "the value true of the rubric shows as in Python" { assert shown(.Bool(true)) == "True" }
+
+test "the value false of the rubric shows as in Python" { assert shown(.Bool(false)) == "False" }
+
+test "a list of the rubric shows its values in brackets" { assert shown(.Array([.Bool(true), .Bool(false)])) == "[True, False]" }
+
+test "a table of the rubric shows each key and its value" {
+    assert shown(toml.parse("t = { a = 1, 'b c' = \"d\" }")?) == "{'t': {'a': 1, 'b c': 'd'}}"
+}
+
+test "a date of the rubric shows no quotes" { assert shown(toml.parse("d = 2026-01-02")?) == "{'d': 2026-01-02}" }
+
+test "a text on the page has no quotes around it" { assert plain(.Str("a 'b'")) == "a 'b'" }
+
+test "an integer on the page shows its digits" { assert plain(.Int(4)) == "4" }
+
+test "a number with a point on the page shows its digits" { assert plain(.Float(2.5)) == "2.5" }

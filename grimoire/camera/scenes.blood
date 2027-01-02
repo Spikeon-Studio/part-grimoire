@@ -1,0 +1,72 @@
+/// The scenes that need a camera.
+namespace grimoire
+
+/// The scenes of all the pictures that have a camera, and the keys of their views.
+priv fn all_scenes(album: Album, bound: Bound, rubric: Rubric, distance: f64) -> Vec<(str, Scene)> {
+    let out: Vec<(str, Scene)> = [("sigil", bound_scene(bound))]
+    for i in album.talismans..album.figures.len() { out.push(("talisman:${album.figures[i].name}", one_scene(album, i))) }
+    for n in 0..bound.rites.len() {
+        let key = bound.rites[n].key.clone()
+        out.push(("rite:$key", rite_scene(bound, n, rite_view(rubric, key, distance))))
+    }
+    if !bound.rites.is_empty() { out.push(("unveiling", unveiling_scene(bound, rubric.stored_view("unveiling").explode ?? distance, rubric))) }
+    out
+}
+
+/// The scenes of all the pictures of two rites. The rubric has the distance 1 for the unveiling. For the tests.
+priv fn camera_test_scenes() -> Vec<(str, Scene)> needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let (b, bound, album) = test_album("[scrying.unveiling]\nexplode = 1")?
+    all_scenes(album, bound, b.rubric, 10.0)
+}
+
+test "the camera search has a scene for the part, for each talisman, for each rite, and for the unveiling" {
+    provide { badbloodcad.Kernel.Exact } {
+        let list = camera_test_scenes()?
+        assert [s.0.clone() for s in list] == ["sigil", "talisman:base", "talisman:top", "rite:one", "rite:two", "unveiling"]
+    }
+}
+
+test "the scene of a talisman in the camera search shows its own figure" {
+    provide { badbloodcad.Kernel.Exact } {
+        let list = camera_test_scenes()?
+        assert list[1].1.items[0].figure == 3
+    }
+}
+
+test "the scene of a rite in the camera search has the distance of the caller" {
+    provide { badbloodcad.Kernel.Exact } {
+        let list = camera_test_scenes()?
+        // the factor of the pin is 2
+        assert list[4].1.items[2].shift == (20.0, 0.0, 0.0)
+    }
+}
+
+test "the scene of the unveiling in the camera search has the distance of the rubric" {
+    provide { badbloodcad.Kernel.Exact } {
+        let list = camera_test_scenes()?
+        // the pin is in the second rite, and its factor is 2
+        assert list[5].1.items[2].shift == (4.0, 0.0, 0.0)
+    }
+}
+
+test "the scene of the unveiling in the camera search has the distance of the caller if the rubric has none" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (b, bound, album) = test_album("")?
+        assert all_scenes(album, bound, b.rubric, 10.0)[5].1.items[2].shift == (40.0, 0.0, 0.0)
+    }
+}
+
+test "a ritual with no rites has only the scenes of the part and of the talismans" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (b, bound, album) = test_album("[scrying.unveiling]\nexplode = 1")?
+        assert all_scenes(album, Bound { rites: [], ..bound }, b.rubric, 10.0).len() == 3
+    }
+}
+
+test "the camera search has no scene for a figure before the first talisman" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (b, bound, album) = test_album("")?
+        let list = all_scenes(Album { talismans: 4, ..album }, bound, b.rubric, 10.0)
+        assert [s.0.clone() for s in list][..2].to_vec() == ["sigil", "talisman:top"]
+    }
+}

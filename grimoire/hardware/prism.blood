@@ -1,0 +1,88 @@
+/// Prisms along the z axis: the shapes of nuts, bolts, and bits.
+namespace grimoire
+
+/// The corners of a regular polygon. `start` is the angle of the first corner in degrees.
+priv fn corners(count: u64, radius: f64, start: f64) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    for k in 0..count {
+        let angle = (start + 360.0 * k.to_f64() / count.to_f64()) * std.f64.PI / 180.0
+        out.push((radius * std.f64.cos(angle), radius * std.f64.sin(angle)))
+    }
+    out
+}
+
+/// The solid of a polygon from the height `z0` to `z0` + `h`.
+priv fn prism(points: Vec<(f64, f64)>, h: f64, z0: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    badbloodcad.polygon(points)?.extrude(h)?.translate(z: z0)?
+}
+
+/// A hexagon prism with two flat sides at ±`across` / 2 on the x axis.
+priv fn hexagon(across: f64, h: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    prism(corners(6, across / std.f64.sqrt(3.0), 30.0), h, 0.0)?
+}
+
+/// The corners of a rectangle around the origin.
+priv fn rectangle(x: f64, y: f64) -> Vec<(f64, f64)> {
+    let (a, b) = (x / 2.0, y / 2.0)
+    [(-a, -b), (a, -b), (a, b), (-a, b)]
+}
+
+/// A star with six lobes, the shape of a Torx bit.
+priv fn star(across: f64) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    for k in 0..12u64 {
+        let r = if k % 2 == 0 { across / 2.0 } else { 0.36 * across }
+        let angle = std.f64.PI * k.to_f64() / 6.0
+        out.push((r * std.f64.cos(angle), r * std.f64.sin(angle)))
+    }
+    out
+}
+
+test "a regular polygon has the number of corners that the caller gives" {
+    let p = corners(4, 2.0, 90.0)
+    assert p.len() == 4
+}
+
+test "the first corner of a regular polygon is at the start angle" {
+    let p = corners(4, 2.0, 90.0)
+    assert distance(p[0], (0.0, 2.0)) < 1e-12
+}
+
+test "the corners of a regular polygon go counterclockwise" {
+    let p = corners(4, 2.0, 90.0)
+    assert distance(p[1], (-2.0, 0.0)) < 1e-12
+}
+
+test "the corners of a rectangle are around the origin" { assert rectangle(4.0, 2.0) == [(-2.0, -1.0), (2.0, -1.0), (2.0, 1.0), (-2.0, 1.0)] }
+
+test "a star has 12 corners" {
+    let s = star(10.0)
+    assert s.len() == 12
+}
+
+test "the first lobe of a star is on the x axis" {
+    let s = star(10.0)
+    assert s[0] == (5.0, 0.0)
+}
+
+test "the corner between two lobes of a star is 0.36 of its width from the center" {
+    let s = star(10.0)
+    assert is_near(distance(s[1], (0.0, 0.0)), 3.6)
+}
+
+test "the second lobe of a star is as long as the first lobe" {
+    let s = star(10.0)
+    assert is_near(distance(s[2], (0.0, 0.0)), 5.0)
+}
+
+test "a hexagon prism has its flat sides on the x axis" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(hexagon(6.0, 2.0)?, 62.3538290725, [-3.0, -3.4641016, 0.0, 3.0, 3.4641016, 2.0])?
+    }
+}
+
+test "a prism starts at the height that the caller gives" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(prism(rectangle(4.0, 2.0), 3.0, -1.0)?, 24.0, [-2.0, -1.0, -1.0, 2.0, 1.0, 2.0])?
+    }
+}

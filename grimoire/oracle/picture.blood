@@ -1,0 +1,222 @@
+/// The pictures of the glass.
+namespace grimoire
+
+/// The number of files that stay in the folder of the pictures.
+priv const KEEP: u64 = 6
+
+/// The answer to `render`: the picture of a view. The picture of a rite also has a map of its items.
+pub fn Oracle.render(mut o: Oracle, f: Fields) -> str needs { std.sys.Fs } fails { Error, badbloodcad.Error } {
+    let key = o.key_of(f)?
+    let camera = camera_of(f)?
+    let change = read_change(f, key)?
+    let size = picture_size(f)?
+    let spec = sight_of(o.rubric, key, o.own_camera(key)).view
+    let scene = o.scene(key, change)
+    let view = frame(o.album, [scene.clone()], ViewSpec { camera: .Some(camera), ..spec }, size, !moves_items(key), o.rubric.scrying.style.margin)
+    o.count += 1
+    let picture = o.keep("view", render(o.album.figures, scene, view, o.rubric.scrying.style)?)?
+    let (map, groups) = ("null", "[]")
+    if key.starts_with("rite:") {
+        let list = o.groups(key, scene)
+        map = std.json.encode(o.keep("ids", item_map(o.album.figures, scene, view, list)?)?)
+        groups = json_list([group_row(g, view) for g in list[..std.num.min(list.len(), MOST_GROUPS)]])
+    }
+    o.clean()
+    json_object([
+        ("png", std.json.encode(picture)), ("width", "${view.width}"), ("height", "${view.height}"), ("renderer", "\"soft\""),
+        ("ids", map), ("groups", groups),
+    ])
+}
+
+/// Write a picture to the folder of the pictures, and give its path.
+priv fn Oracle.keep(mut o: Oracle, name: str, bytes: Vec<u8>) -> str needs { std.sys.Fs } fails { Error } {
+    let number = "${o.count}"
+    let path = "${o.scratch}/$name-${"00000"[std.num.min(number.len(), 5)..]}$number.png"
+    write_work_file(path, bytes)?
+    o.drawn.push(path.clone())
+    path
+}
+
+/// Remove the oldest pictures.
+priv fn Oracle.clean(mut o: Oracle) needs { std.sys.Fs } {
+    let extra = if o.drawn.len() > KEEP { o.drawn.len() - KEEP } else { 0 }
+    for path in o.drawn[..extra] { let _: Option<()> = try std.sys.Fs.remove(path) }
+    o.drawn = [p.clone() for p in o.drawn[extra..]]
+}
+
+/// The answer to the request for a picture of the rite `lid` with 120 pixels. For the tests.
+priv fn picture_of_lid(mut o: Oracle) -> std.json.Value needs { std.sys.Fs } fails { Error, badbloodcad.Error, std.json.Bad } {
+    std.json.Value.parse(o.render(test_fields("{\"key\": \"rite:lid\", \"camera\": [-50, 30], \"explode\": 5, \"size\": 120}")?)?)?
+}
+
+test "the answer for a picture gives the path of the first picture" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        let answer = picture_of_lid(mut o)?
+        assert answer.get_view("png") is .Some(png) && png.as_str() == .Some("/s/views/view-00001.png")
+    }
+}
+
+test "the answer for the picture of a rite gives the path of its map" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        let answer = picture_of_lid(mut o)?
+        assert answer.get_view("ids") is .Some(ids) && ids.as_str() == .Some("/s/views/ids-00001.png")
+    }
+}
+
+test "the answer for a picture gives the width of the file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        let answer = picture_of_lid(mut o)?
+        let bytes = std.sys.Fs.read("/s/views/view-00001.png")?
+        assert answer.get_view("width") is .Some(w) && w.as_u64() == .Some(bytes[18].to_u64() * 256 + bytes[19].to_u64())
+    }
+}
+
+test "the answer for a picture gives the height of the request" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        let answer = picture_of_lid(mut o)?
+        assert answer.get_view("height") is .Some(h) && h.as_u64() == .Some(120)
+    }
+}
+
+test "the map of a rite has the size of its picture" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        picture_of_lid(mut o)?
+        let bytes = std.sys.Fs.read("/s/views/view-00001.png")?
+        let map = std.sys.Fs.read("/s/views/ids-00001.png")?
+        assert map[16..24] == bytes[16..24]
+    }
+}
+
+test "the map of a rite is grey, and its picture has alpha values" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        picture_of_lid(mut o)?
+        let bytes = std.sys.Fs.read("/s/views/view-00001.png")?
+        let map = std.sys.Fs.read("/s/views/ids-00001.png")?
+        assert map[25] == 0 && bytes[25] == 6
+    }
+}
+
+test "the answer for the picture of a rite starts its groups with the first item" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        let answer = picture_of_lid(mut o)?
+        let groups = (answer.get_view("groups") ?? answer).encode()
+        assert groups.starts_with("[{\"name\":\"shell\",\"vector\":[")
+    }
+}
+
+test "the answer for the picture of a rite has the groups that move" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        let answer = picture_of_lid(mut o)?
+        let groups = (answer.get_view("groups") ?? answer).encode()
+        assert groups.contains("\"moves\":true}")
+    }
+}
+
+test "the picture of the sigil is a square without a map" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        let part = o.render(test_fields("{\"key\": \"sigil\", \"camera\": [0, 30], \"size\": 96}")?)?
+        assert part.ends_with("\"width\":96,\"height\":96,\"renderer\":\"soft\",\"ids\":null,\"groups\":[]}")
+    }
+}
+
+test "the answer for a picture with a size that is too small is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert o.answer("{\"op\": \"render\", \"key\": \"sigil\", \"camera\": [0, 0], \"size\": 63}").contains("\"error\":\"size ")
+    }
+}
+
+test "the answer for a picture with a size that is too large is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert o.answer("{\"op\": \"render\", \"key\": \"sigil\", \"camera\": [0, 0], \"size\": 4097}").contains("\"error\":\"size ")
+    }
+}
+
+test "the answer for a picture with a size that is not a number is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert o.answer("{\"op\": \"render\", \"key\": \"sigil\", \"camera\": [0, 0], \"size\": \"a\"}").contains("\"error\":\"size ")
+    }
+}
+
+/// The oracle after 8 pictures. For the tests.
+priv fn picture_oracle() -> Oracle needs { badbloodcad.Kernel, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error, std.sys.IoError } {
+    let o = box_oracle("")?
+    for _ in 0..8 { let _ = o.render(test_fields("{\"key\": \"sigil\", \"camera\": [0, 30], \"size\": 64}")?)? }
+    o
+}
+
+test "an oracle remembers the last 6 pictures" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = picture_oracle()?
+        assert o.drawn.len() == 6 && o.drawn[0] == "/s/views/view-00003.png"
+    }
+}
+
+test "an oracle removes the files of the old pictures" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        picture_oracle()?
+        assert !is_file("/s/views/view-00002.png")
+    }
+}
+
+test "an oracle keeps the file of the newest picture" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        picture_oracle()?
+        assert is_file("/s/views/view-00008.png")
+    }
+}
+
+test "a picture with a number of 6 digits keeps all its digits" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        o.count = 123456
+        assert o.keep("view", [1, 2])? == "/s/views/view-123456.png"
+    }
+}
+
+test "the file of a picture has the bytes of the picture" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        let file = o.keep("ids", [1, 2])?
+        assert std.sys.Fs.read(file)? == [1, 2]
+    }
+}
+
+/// The bytes of the picture for a request. For the tests.
+priv fn picture_file(request: str) -> Vec<u8> needs { badbloodcad.Kernel, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error, std.sys.IoError } {
+    let o = box_oracle("")?
+    let _ = o.render(test_fields(request)?)?
+    std.sys.Fs.read("/s/views/view-00001.png")?
+}
+
+test "the camera of a request changes the picture" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let front = picture_file("{\"key\": \"sigil\", \"camera\": [0, 30], \"size\": 64}")?
+        assert picture_file("{\"key\": \"sigil\", \"camera\": [45, 30], \"size\": 64}")? != front
+    }
+}
+
+test "the distance of a request changes the picture of a rite" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let near = picture_file("{\"key\": \"rite:lid\", \"camera\": [0, 30], \"explode\": 1, \"size\": 64}")?
+        assert picture_file("{\"key\": \"rite:lid\", \"camera\": [0, 30], \"explode\": 20, \"size\": 64}")? != near
+    }
+}
+
+test "the hidden items of a request are not in the groups of the picture" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert !o.render(test_fields("{\"key\": \"rite:lid\", \"camera\": [0, 30], \"hide\": [\"shell\"], \"size\": 64}")?)?.contains("shell")
+    }
+}

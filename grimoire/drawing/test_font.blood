@@ -1,0 +1,68 @@
+/// A small TrueType font for the tests, so that the repository has no font file.
+namespace grimoire
+
+priv const FONT_FIRST: i64 = 0x20
+
+priv const FONT_LAST: i64 = 0x7e
+
+priv fn font_words(v: Vec<i64>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for n in v {
+        out.push((n >> 8 & 255).to_u8())
+        out.push((n & 255).to_u8())
+    }
+    out
+}
+
+priv fn font_pairs(v: Vec<i64>) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for n in v {
+        out.push(n >> 16 & 0xffff)
+        out.push(n & 0xffff)
+    }
+    out
+}
+
+/// A font with the size 1000. Each letter is a rectangle of 400 x 700 with the width `advance`, and it starts at 100. The space has
+/// the width 300. The letter V is 100 nearer to the letter A before it. With `has_joined` one letter is also the joined letters `fi`.
+/// `ascent` is the height of the font above the line on which the letters stand.
+priv fn font_bytes(advance: i64, has_joined: bool = false, ascent: i64 = 800) -> Vec<u8> {
+    let count = FONT_LAST - FONT_FIRST + 2
+    // one outline with four corners: the ends of the outlines, no instructions, the kinds of the corners, and the distances
+    let letter = font_words([1, 100, 0, 500, 700, 3, 0])
+    for _ in 0..4 { letter.push(1) }
+    for b in font_words([100, 0, 400, 0, 0, 700, 0, -700]) { letter.push(b) }
+    let glyf: Vec<u8> = []
+    let places: Vec<i64> = [0, 0, 0]
+    for _ in 2..count {
+        for b in letter { glyf.push(b) }
+        places.push(glyf.len().to_i64() / 2)
+    }
+    let widths: Vec<i64> = [500, 0, 300, 0]
+    for _ in 2..count { for n in [advance, 100] { widths.push(n) } }
+    let groups: Vec<i64> = if has_joined { [40, 0, 2, FONT_FIRST, FONT_LAST, 1, 0xfb01, 0xfb01, 2] } else { [28, 0, 1, FONT_FIRST, FONT_LAST, 1] }
+    let cmap: Vec<i64> = [0, 1, 3, 10, 0, 12, 12, 0]
+    for n in font_pairs(groups) { cmap.push(n) }
+    let tables: Vec<(str, Vec<u8>)> = [
+        ("cmap", font_words(cmap)), ("glyf", glyf),
+        ("head", font_words([1, 0, 1, 0, 0, 0, 0x5f0f, 0x3cf5, 0, 1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1000, 1000, 0, 8, 2, 0, 0])),
+        ("hhea", font_words([1, 0, ascent, -200, 0, 1000, 0, 0, 1000, 1, 0, 0, 0, 0, 0, 0, 0, count])), ("hmtx", font_words(widths)),
+        ("kern", font_words([0, 1, 0, 20, 1, 1, 6, 0, 0, 0x41 - FONT_FIRST + 1, 0x56 - FONT_FIRST + 1, -100])),
+        ("loca", font_words(places)), ("maxp", font_words([1, 0, count, 8, 2, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0])),
+    ]
+    let out = font_words([1, 0, tables.len().to_i64(), 128, 3, 0])
+    let at = 12 + 16 * tables.len()
+    for (name, data) in tables {
+        for b in std.bytes.of_str(name) { out.push(b) }
+        for b in font_words(font_pairs([0, at.to_i64(), data.len().to_i64()])) { out.push(b) }
+        at += (data.len() + 3) / 4 * 4
+    }
+    for (_, data) in tables {
+        for b in data { out.push(b) }
+        while out.len() % 4 != 0 { out.push(0) }
+    }
+    out
+}
+
+/// The normal letters have the width 600, and the bold letters have the width 700.
+priv fn font_for_tests() -> Fonts fails { Error } { Fonts.of(font_bytes(600), font_bytes(700, true))? }

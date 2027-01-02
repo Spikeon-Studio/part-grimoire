@@ -1,0 +1,100 @@
+[chapter]
+name = "grid"
+title = "Grid of fasteners"
+version = "1.0"
+incantation = "grid.blood"
+
+[reagents.bolt]
+kind = "bolt"
+d = 6
+length = 16
+price = 1.5
+
+[reagents.extrusion]
+kind = "extrusion"
+length = 30
+series = "2020"
+
+[reagents."flat washer"]
+kind = "flat_washer"
+size = "1/4"
+system = "imperial"
+
+[reagents."heat-set insert"]
+kind = "heat_set_insert"
+size = "M5"
+
+[reagents."hex nut"]
+kind = "hex_nut"
+size = 8
+
+[reagents.insert]
+kind = "insert"
+d = 6
+length = 8
+bore = 3
+
+[reagents.jack]
+kind = "jack"
+
+[reagents."machine screw"]
+kind = "machine_screw"
+size = "#10"
+length = "3/4"
+head = "button"
+bit = "torx"
+system = "imperial"
+tincture = "#aa3311"
+
+[reagents.magnet]
+kind = "magnet"
+d = 12
+h = 3
+
+[reagents.nut]
+kind = "nut"
+d = 5
+
+[reagents.pad]
+kind = "pad"
+d = 10
+t = 2
+
+[reagents.rod]
+kind = "rod"
+d = 4
+length = 25
+
+[reagents.screw]
+kind = "screw"
+d = 4
+length = 14
+head_d = 9
+price = 12
+pack = 50
+
+[reagents."square nut"]
+kind = "square_nut"
+size = "M4"
+
+[reagents."strap button"]
+kind = "strap_button"
+
+[reagents."T-nut"]
+kind = "t_nut"
+size = "M4"
+style = "drop_in"
+
+[reagents.washer]
+kind = "washer"
+d = 6
+
+[scrying]
+size = 500
+sigil_size = 500
+
+[page]
+outputs = ["stl", "step", "glyphs", "bound", "sigil", "rites", "manifestation", "reagents", "text", "spell"]
+
+[manifestation]
+orient = false

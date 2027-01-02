@@ -126,4 +126,4 @@ The numbers are in the bill of materials.
 | [README.md](README.md) | the page text (documentation) |
 | [build.json](build.json) | the build record: build hash, cameras, warnings, and file checksums |
 
-Made by part-grimoire. Build hash: `wires`.
+Made by part-grimoire. Build hash: `2450309bb4ba`.

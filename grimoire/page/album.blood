@@ -1,0 +1,211 @@
+/// The pictures of a page: the camera of each one, and the pictures of the part and of its talismans.
+namespace grimoire
+
+/// A picture that the page needs.
+priv struct Shot {
+    priv path: str
+    priv note: str
+    priv scene: Scene
+    priv view: View
+    priv marks: ShotMarks = .None
+}
+
+/// What a picture has on its scene.
+priv enum ShotMarks {
+    None
+    /// The number of each part.
+    Numbers(Vec<Badge>)
+    /// The connector with the wires, and more labels.
+    Pins(Wiring)
+    Labels { marks: Vec<Mark>, size: f64 }
+}
+
+priv struct Album {
+    /// The items of the ritual, then the talismans.
+    priv figures: Vec<Body>
+    /// The number of the first talisman in the figures.
+    priv talismans: u64
+    priv shots: Vec<Shot> = []
+}
+
+/// Make the meshes of all the pictures.
+priv fn new_album(b: Bound, talismans: Talismans, rubric: Rubric) -> Album needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let out = Album { figures: [], talismans: b.items.len() }
+    for i in b.items { out.figures.push(figure_of(i.name, i.solid, i.color)?) }
+    for t in talismans.list { out.figures.push(figure_of(t.name, t.solid, rubric.tincture(t.name))?) }
+    out
+}
+
+priv fn figure_of(name: str, solid: badbloodcad.Solid, color: str) -> Body needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let mesh = if solid.is_empty()? { badbloodcad.Mesh { points: [], triangles: [] } } else { solid.mesh()? }
+    Body { name: name.clone(), mesh, color: color.clone() }
+}
+
+/// The picture of the assembled part, and the picture of each talisman.
+priv fn add_portraits(mut album: Album, mut b: Build, bound: Bound) needs { std.sys.Stdio } fails { Error } {
+    let s = b.rubric.scrying.clone()
+    if needs_thumbnail(b.rubric) {
+        let scene = bound_scene(bound)
+        let spec = choose_view(mut b, album.figures, scene, "sigil", "")?
+        let view = frame(album, [scene.clone()], spec, s.sigil_size, true, s.style.margin)
+        album.shots.push(Shot { path: THUMBNAIL.clone(), note: "thumbnail of the assembled part", scene, view })
+    }
+    if !b.rubric.wants("illuminations") { return }
+    for i in album.talismans..album.figures.len() {
+        let name = album.figures[i].name.clone()
+        let scene = one_scene(album, i)
+        let spec = choose_view(mut b, album.figures, scene, "talisman:$name", "")?
+        let view = frame(album, [scene.clone()], spec, s.sigil_size, true, s.style.margin)
+        album.shots.push(Shot { path: part_picture(name), note: "$name: picture", scene, view })
+    }
+}
+
+/// The scene with one figure.
+priv fn one_scene(album: Album, i: u64) -> Scene {
+    Scene { key: "one", title: album.figures[i].name.clone(), items: [Placed { figure: i }], focus: [0] }
+}
+
+/// The page of `two_rites`, with small pictures. For the tests.
+priv fn test_album(tables: str) -> (Build, Bound, Album) needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let bound = two_rites()?
+    let build = test_page("[scrying]\nsize = 40\nsigil_size = 30\nsupersample = 1\nexplode = 10\n$tables")?.build.clone()
+    let parts = Talismans.of([(i.name.clone(), i.solid) for i in bound.items if i.is_printed])
+    let album = new_album(bound, parts, build.rubric)?
+    (build, bound, album)
+}
+
+test "an album has the items of the ritual, then the talismans" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (_, _, album) = test_album("")?
+        assert [f.name.clone() for f in album.figures] == ["base", "top", "pin", "base", "top"]
+    }
+}
+
+test "an album has the number of its first talisman" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (_, _, album) = test_album("")?
+        assert album.figures.len() == 5 && album.talismans == 3
+    }
+}
+
+test "a talisman in an album has the color of the rubric" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (_, _, album) = test_album("[tinctures]\ntop = \"#336699\"")?
+        assert album.figures[4].color == "#336699"
+    }
+}
+
+test "an empty solid has a figure without triangles" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert figure_of("a", badbloodcad.empty()?, "#111111")?.mesh.triangles.is_empty()
+    }
+}
+
+test "a cube has a figure with 12 triangles" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert figure_of("a", badbloodcad.cube(1.0, 1.0, 1.0)?, "#111111")?.mesh.triangle_count() == 12
+    }
+}
+
+test "a figure has the name of its solid" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert figure_of("a", badbloodcad.cube(1.0, 1.0, 1.0)?, "#111111")?.name == "a"
+    }
+}
+
+test "a figure has the color of its solid" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert figure_of("a", badbloodcad.cube(1.0, 1.0, 1.0)?, "#111111")?.color == "#111111"
+    }
+}
+
+test "the scene of one figure has the number of the figure" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (_, _, album) = test_album("")?
+        assert [i.figure for i in one_scene(album, 4).items] == [4]
+    }
+}
+
+test "the scene of one figure has the name of the figure as its title" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (_, _, album) = test_album("")?
+        assert one_scene(album, 4).title == "top"
+    }
+}
+
+/// The page of `test_album` with the picture of the part and the pictures of the talismans.
+priv fn album_portraits(tables: str) -> (Build, Album) needs { badbloodcad.Kernel, std.sys.Stdio } fails { Error, badbloodcad.Error } {
+    let (b, bound, album) = test_album(tables)?
+    add_portraits(mut album, mut b, bound)?
+    (b, album)
+}
+
+test "the portraits of a page are the sigil and the picture of each talisman" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (_, album) = album_portraits("")?
+        assert [s.path.clone() for s in album.shots] == ["images/thumbnail.png", "images/parts/base.png", "images/parts/top.png"]
+    }
+}
+
+test "the note of a portrait tells what the picture shows" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (_, album) = album_portraits("")?
+        assert [s.note.clone() for s in album.shots] == ["thumbnail of the assembled part", "base: picture", "top: picture"]
+    }
+}
+
+test "a portrait is a square with the size `sigil_size`" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (_, album) = album_portraits("")?
+        assert album.shots.all({ s => s.view.width == 30 && s.view.height == 30 })
+    }
+}
+
+test "the picture of a talisman shows only the figure of this talisman" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (_, album) = album_portraits("")?
+        assert [i.figure for i in album.shots[1].scene.items] == [3]
+    }
+}
+
+test "the sigil shows all the items of the ritual" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (_, album) = album_portraits("")?
+        assert [i.figure for i in album.shots[0].scene.items] == [0, 1, 2]
+    }
+}
+
+test "the build record gets the key of each portrait" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (b, _) = album_portraits("")?
+        assert [c.0.clone() for c in b.cameras] == ["sigil", "talisman:base", "talisman:top"]
+    }
+}
+
+test "the sigil has the usual camera if the rubric gives none" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (b, _) = album_portraits("")?
+        assert b.cameras[0].1.camera == .Some((-50.0, 30.0))
+    }
+}
+
+test "the picture of a talisman has the camera of the rubric" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (b, _) = album_portraits("[scrying.talismans.top]\ncamera = [10, 20]\nzoom = 2")?
+        assert b.cameras[2].1.camera == .Some((10.0, 20.0))
+    }
+}
+
+test "the picture of a talisman has the zoom of the rubric" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (b, _) = album_portraits("[scrying.talismans.top]\ncamera = [10, 20]\nzoom = 2")?
+        assert b.cameras[2].1.zoom == .Some(2.0)
+    }
+}
+
+test "the portraits show no text if the camera search is off" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        album_portraits("[scrying.talismans.top]\ncamera = [10, 20]\nzoom = 2")?
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == ""
+    }
+}

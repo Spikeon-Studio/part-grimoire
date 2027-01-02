@@ -1,0 +1,95 @@
+/// The files of a chapter that the cast reads.
+namespace grimoire
+
+/// All the Blood files of a chapter. `pages` is the folder of the pages.
+/// The cast writes its own manifests, so it does not read `package.blood` and `workspace.blood`.
+pub fn read_sources(folder: str, pages: str) -> Vec<ChapterFile> needs { std.sys.Fs } fails { Error } {
+    let files = chapter_files(folder, pages, ".blood")?
+    [f.clone() for f in files if is_source(std.path.file_name(f.path) ?? f.path)]
+}
+
+priv fn is_source(name: str) -> bool { name != "package.blood" && name != "workspace.blood" }
+
+/// The files that change the page: the Blood files, the files that the incantation can use, and the file of the views. A file that is
+/// not text gets its MD5 number in place of its contents.
+pub fn sealed_files(sources: Vec<ChapterFile>, folder: str, pages: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { Error } {
+    let out = [(s.path.clone(), s.text.clone()) for s in sources]
+    for f in read_data_files(folder, pages)? {
+        let text: Option<str> = try std.text.from_utf8(f.bytes)
+        out.push((f.name.clone(), text ?? md5_text(f.bytes)))
+    }
+    let views = "$folder/${VISIONS}"
+    if is_file(views) { out.push((VISIONS.clone(), read_text(views)?)) }
+    out
+}
+
+/// The build hash of the next cast. `auto` is the camera search.
+pub fn chapter_seal(file: str, rubric: Rubric, sources: Vec<ChapterFile>, auto: str) -> str needs { std.sys.Fs } fails { Error } {
+    seal(auto, read_text(file)?, sealed_files(sources, folder_of(file), rubric.folder)?)
+}
+
+/// Write a chapter in the folder `/c`, and read its Blood files. The contents of each file are its path.
+priv fn source_chapter() -> Vec<ChapterFile> needs { std.sys.Fs } fails { Error } {
+    for path in ["x.blood", "a/y.blood", "package.blood", "a/workspace.blood", "x.py", "pages/p.blood", "o.dxf"] { write_work_file("/c/$path", std.bytes.of_str(path))? }
+    read_sources("/c", "pages")?
+}
+
+test "the sources of a chapter are its Blood files without the manifests and the pages" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        let sources = source_chapter()?
+        assert [s.path.clone() for s in sources] == ["a/y.blood", "x.blood"]
+    }
+}
+
+test "the build hash uses the sources, then the data files of the chapter" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        let sources = source_chapter()?
+        assert sealed_files(sources, "/c", "pages")? == [("a/y.blood", "a/y.blood"), ("x.blood", "x.blood"), ("o.dxf", "o.dxf")]
+    }
+}
+
+test "the build hash uses the file visions.toml after the data files" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        source_chapter()?
+        write_work_file("/c/visions.toml", std.bytes.of_str("v"))?
+        assert sealed_files([], "/c", "pages")? == [("o.dxf", "o.dxf"), ("visions.toml", "v")]
+    }
+}
+
+test "the build hash uses the MD5 number of a data file that is not text" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        source_chapter()?
+        write_work_file("/c/a.ttf", [255])?
+        assert sealed_files([], "/c", "pages")?[0] == ("a.ttf", md5_text([255]))
+    }
+}
+
+test "the build hash does not use a data file in the folder of the pages" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_work_file("/c/leaves/o.dxf", std.bytes.of_str("o"))?
+        assert sealed_files([], "/c", "leaves")?.is_empty()
+    }
+}
+
+test "the sources of a folder that does not exist are an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        assert error_message(try read_sources("/d", "pages")) == "can not read the folder /d"
+    }
+}
+
+test "the build hash of a chapter comes from the camera search, the rubric, and the files" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_work_file("/c/rubric.toml", std.bytes.of_str("r"))?
+        write_work_file("/c/leaves/p.dxf", std.bytes.of_str("p"))?
+        write_work_file("/c/o.dxf", std.bytes.of_str("o"))?
+        let rubric = test_rubric("[page]\nfolder = \"leaves\"")?
+        let sources: Vec<ChapterFile> = [ChapterFile { path: "x.blood", text: "x" }]
+        assert chapter_seal("/c/rubric.toml", rubric, sources, "fit")? == seal("fit", "r", [("x.blood", "x"), ("o.dxf", "o")])
+    }
+}
+
+test "a Blood file of a chapter is a source" { assert is_source("a.blood") }
+
+test "the file package.blood is not a source of a chapter" { assert !is_source("package.blood") }
+
+test "the file workspace.blood is not a source of a chapter" { assert !is_source("workspace.blood") }

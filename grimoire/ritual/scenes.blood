@@ -1,0 +1,205 @@
+/// The scenes of a ritual: the assembled part, and the exploded view of all the rites.
+namespace grimoire
+
+/// The position of a rite among the rites that have items. An item with no rite has the position -1.
+priv fn order(b: Bound, rite: str) -> i64 {
+    let n: i64 = 0
+    for r in b.rites {
+        if r.key == rite && !r.is_free { return n }
+        if !r.is_free { n += 1 }
+    }
+    -1
+}
+
+/// All the items at their positions.
+priv fn bound_scene(b: Bound) -> Scene {
+    let focus = [i for i in 0..b.items.len() if b.items[i].is_printed && !b.items[i].is_phantom]
+    Scene {
+        key: "bound", title: "Bound", items: [Placed { figure: i } for i in 0..b.items.len()],
+        focus: if focus.is_empty() { [i for i in 0..b.items.len()] } else { focus },
+    }
+}
+
+/// The scene of all the rites. The items of each rite move farther than the items of the rite before it.
+priv fn unveiling_scene(b: Bound, explode: f64, rubric: Rubric) -> Scene {
+    let out = Scene { key: "unveiling", title: "The unveiling", items: [] }
+    for i in 0..b.items.len() {
+        let item = b.items[i].clone()
+        if item.place is .Hidden { continue }
+        if item.place.moves() is .Some((base, step)) {
+            out.items.push(Placed { figure: i, shift: moved(base, step, 1.0) })
+            if step != ORIGIN && item.line == .Always && item.seat is .Some(seat) { out.lines.push((moved(seat, base, 1.0), moved(seat, moved(base, step, 1.0), 1.0))) }
+            continue
+        }
+        let factor = if item.rite.is_empty() { item.explode } else { rubric.stored_view("rite:${item.rite}").factor(item.name, item.explode) }
+        place(mut out, item, i, item.direction, (order(b, item.rite) + 1).to_f64() * explode * factor, item.line == .Always)
+    }
+    out.focus = [i for i in 0..out.items.len()]
+    out
+}
+
+/// Add an item to a scene. A reagent that moves gets a line from its seat, if `has_line` is true.
+priv fn place(mut scene: Scene, item: BoundItem, figure: u64, line: (f64, f64, f64), by: f64, has_line: bool) {
+    scene.items.push(Placed { figure, shift: moved(ORIGIN, line, by) })
+    if has_line && by > 0.0 && item.seat is .Some(seat) { scene.lines.push((seat, moved(seat, line, by))) }
+}
+
+/// The distance of an exploded view that has no distance in the rubric: a part of the size of the assembled part.
+priv fn explode_distance(rubric: Rubric, box: badbloodcad.Bounds) -> f64 {
+    if rubric.scrying.view.explode is .Some(e) { return e }
+    let span = std.f64.max(box.x1 - box.x0, std.f64.max(box.y1 - box.y0, box.z1 - box.z0))
+    std.f64.max(10.0, rounded(0.35 * span, 1))
+}
+
+/// The ritual of `test_ritual.py`: a base, a top, and a pin. For the tests.
+priv fn two_rites() -> Bound needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let r = Ritual.new()
+    r.rite("one")?
+    r.rite("two", title: "Two", camera: .Some((10.0, 20.0)))?
+    r.talisman("base", badbloodcad.cube(10.0, 10.0, 2.0)?)?
+    r.talisman("top", badbloodcad.cube(10.0, 10.0, 2.0)?.translate(z: 2.0)?, rite: "one")?
+    r.reagent("pin", at: (5.0, 5.0, 4.0), axis: (1.0, 0.0, 0.0), rite: "two", explode: 2.0, solid: .Some(badbloodcad.cylinder(h: 4.0, d: 1.0)?.translate(z: -4.0)?))?
+    r.bind(test_rubric("")?)?
+}
+
+/// The two rites, and a free rite with the key `slide` at the start. For the tests.
+priv fn scenes_free_rite() -> Bound needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let b = two_rites()?
+    let rites: Vec<Rite> = [Rite { key: "slide", title: "", text: "", is_free: true }]
+    for x in b.rites { rites.push(x.clone()) }
+    b.rites = rites
+    b
+}
+
+test "the order of the rites does not count a free rite" {
+    provide { badbloodcad.Kernel.Exact } { assert order(scenes_free_rite()?, "two") == 1 }
+}
+
+test "a free rite has the order -1" {
+    provide { badbloodcad.Kernel.Exact } { assert order(scenes_free_rite()?, "slide") == -1 }
+}
+
+test "an item without a rite has the order -1" {
+    provide { badbloodcad.Kernel.Exact } { assert order(scenes_free_rite()?, "") == -1 }
+}
+
+test "the items of each rite move farther in the unveiling than the items of the rite before it" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert [i.shift for i in unveiling_scene(two_rites()?, 3.0, test_rubric("")?).items] == [ORIGIN, (0.0, 0.0, 3.0), (12.0, 0.0, 0.0)]
+    }
+}
+
+test "only the reagent that moves has a line in the unveiling" {
+    provide { badbloodcad.Kernel.Exact } { assert unveiling_scene(two_rites()?, 3.0, test_rubric("")?).lines.len() == 1 }
+}
+
+test "the focus of the unveiling is on all the items" {
+    provide { badbloodcad.Kernel.Exact } { assert unveiling_scene(two_rites()?, 3.0, test_rubric("")?).focus == [0, 1, 2] }
+}
+
+test "a factor of the rubric changes the distance of an item in the unveiling" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = two_rites()?
+        let rubric = test_rubric("[rites.two]\nitems = { pin = 0.5 }")?
+        assert unveiling_scene(b, 3.0, rubric).items[2].shift == (3.0, 0.0, 0.0)
+    }
+}
+
+test "an item that does not move has no line" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = two_rites()?
+        let s = Scene { items: [] }
+        place(mut s, b.items[2], 2, UP, 0.0, true)
+        assert s.lines.is_empty()
+    }
+}
+
+test "a reagent without a dash-dot line has no line when it moves" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = two_rites()?
+        let s = Scene { items: [] }
+        place(mut s, b.items[2], 2, UP, 5.0, false)
+        assert s.lines.is_empty() && s.items[0].shift == (0.0, 0.0, 5.0)
+    }
+}
+
+/// The unveiling of the two rites. The pin has this place and this line. For the tests.
+priv fn scenes_unveiled(place: Unveiled, line: DashLine) -> Scene needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let b = two_rites()?
+    b.items[2].place = place
+    b.items[2].line = line
+    unveiling_scene(b, 3.0, test_rubric("")?)
+}
+
+test "the unveiling does not show a hidden item" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = scenes_unveiled(.Hidden, .Always)?
+        assert [i.figure for i in s.items] == [0, 1] && s.focus == [0, 1]
+    }
+}
+
+test "an item with one move in the unveiling has no line" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = scenes_unveiled(.At((1.0, 2.0, 3.0)), .Always)?
+        assert s.items[2].shift == (1.0, 2.0, 3.0) && s.lines.is_empty()
+    }
+}
+
+test "the line of an item with two moves in the unveiling shows the second move" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = scenes_unveiled(.Out((0.0, 0.0, 10.0), (7.0, 0.0, 0.0)), .Always)?
+        assert s.items[2].shift == (7.0, 0.0, 10.0) && s.lines == [((5.0, 5.0, 14.0), (12.0, 5.0, 14.0))]
+    }
+}
+
+test "a reagent with a line only in the rites has no line in the unveiling" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert scenes_unveiled(.Automatic, .Rites)?.lines.is_empty() && scenes_unveiled(.Out(UP, UP), .Rites)?.lines.is_empty()
+    }
+}
+
+test "the assembled part shows all the items" {
+    provide { badbloodcad.Kernel.Exact } { assert bound_scene(two_rites()?).items.len() == 3 }
+}
+
+test "the focus of the assembled part is on its talismans" {
+    provide { badbloodcad.Kernel.Exact } { assert bound_scene(two_rites()?).focus == [0, 1] }
+}
+
+test "the focus of the assembled part is not on a phantom talisman" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = two_rites()?
+        b.items[1].is_phantom = true
+        assert bound_scene(b).focus == [0]
+    }
+}
+
+test "the focus of an assembled part without a talisman is on all the items" {
+    provide { badbloodcad.Kernel.Exact } { assert bound_scene(Bound { rites: [], items: [two_rites()?.items[2].clone()] }).focus == [0] }
+}
+
+/// The distance of an exploded view for a rubric without a distance. For the tests.
+priv fn scenes_distance(box: badbloodcad.Bounds) -> f64 fails { Error } { explode_distance(test_rubric("")?, box) }
+
+test "the distance of an exploded view is 0.35 times the width of a wide part" { assert scenes_distance(badbloodcad.Bounds { x0: 10.0, y0: 0.0, z0: -3.0, x1: 50.0, y1: 12.0, z1: 5.0 })? == 14.0 }
+
+test "the distance of an exploded view is 0.35 times the depth of a deep part" { assert scenes_distance(badbloodcad.Bounds { x0: 0.0, y0: -20.0, z0: -3.0, x1: 40.0, y1: 40.0, z1: 5.0 })? == 21.0 }
+
+test "the distance of an exploded view is 0.35 times the height of a high part" { assert scenes_distance(badbloodcad.Bounds { x0: 0.0, y0: 0.0, z0: 5.0, x1: 40.0, y1: 12.0, z1: 85.0 })? == 28.0 }
+
+test "the distance of an exploded view has one digit after the point" { assert scenes_distance(badbloodcad.Bounds { x0: 0.0, y0: 0.0, z0: -3.0, x1: 101.0, y1: 12.0, z1: 5.0 })? == 35.3 }
+
+test "the distance of an exploded view is 10 mm or more" { assert scenes_distance(badbloodcad.Bounds { x0: 0.0, y0: 0.0, z0: -3.0, x1: 1.0, y1: 12.0, z1: 5.0 })? == 10.0 }
+
+test "the distance of the rubric replaces the usual distance of an exploded view" {
+    let box = badbloodcad.Bounds { x0: 0.0, y0: 0.0, z0: -3.0, x1: 40.0, y1: 12.0, z1: 5.0 }
+    assert explode_distance(test_rubric("[scrying]\nexplode = 7")?, box) == 7.0
+}
+
+test "a new item of a scene shows the figure of the caller" {
+    provide { badbloodcad.Kernel.Exact } {
+        let scene = Scene { items: [] }
+        place(mut scene, two_rites()?.items[0], 5, UP, 1.0, true)
+        assert scene.items[0].figure == 5
+    }
+}

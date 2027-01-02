@@ -1,0 +1,56 @@
+/// The sensor board and its header with 10 pins. You buy these parts.
+namespace sensor_box
+
+/// The height of the board above the ground, and its thickness.
+priv const BOARD_Z: f64 = 6.4
+priv const BOARD_T: f64 = 1.6
+
+/// The screws of the board.
+priv const POSTS: [(f64, f64); 2] = [(-24.0, 0.0), (24.0, 0.0)]
+
+/// The point of the end of the pin `n`. The header has two rows of five pins.
+priv fn pin(n: i64) -> (f64, f64, f64) {
+    let (column, row) = ((n - 1) / 2, (n - 1) % 2)
+    (2.54 * (column - 2).to_f64(), 14.0 - 2.54 * row.to_f64(), BOARD_Z + BOARD_T + 8.5)
+}
+
+/// The board, with its bottom at zero.
+priv fn board() -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let plate = block((54.0, 34.0, BOARD_T), (0.0, 0.0, BOARD_T / 2.0))?
+    for (x, y) in POSTS { plate = plate.cut(badbloodcad.cylinder(h: 4.0, d: 2.2)?.translate(x: x, y: y, z: -1.0)?)? }
+    plate.add(block((9.0, 9.0, 3.0), (0.0, -5.0, BOARD_T + 1.5))?)?
+}
+
+/// The header, with the bottom of the board at zero.
+priv fn header() -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let out = block((12.7, 5.08, 2.5), (0.0, pin(1).1 - 1.27, BOARD_T + 1.25))?
+    for n in 1..11i64 { out = out.add(block((0.64, 0.64, 8.5), (pin(n).0, pin(n).1, BOARD_T + 4.25))?)? }
+    out
+}
+
+test "the pins 1 and 2 are in one column" { assert pin(1).0 == pin(2).0 && std.f64.abs(pin(1).1 - pin(2).1 - 2.54) < 1e-9 }
+
+test "the pins 1 and 9 are in one row with a distance of 4 pins" { assert pin(1).1 == pin(9).1 && std.f64.abs(pin(9).0 - pin(1).0 - 4.0 * 2.54) < 1e-9 }
+
+test "the middle column of the header is in the middle of the board" { assert pin(5).0 == 0.0 }
+
+test "the end of a pin is at the top of the header" {
+    provide { badbloodcad.Kernel.Exact } { assert std.f64.abs(header()?.bounds()?.z1 + BOARD_Z - pin(1).2) < 1e-6 }
+}
+
+test "the board has a hole for each of its screws" {
+    provide { badbloodcad.Kernel.Exact } {
+        for (x, y) in POSTS { assert board()?.common(badbloodcad.cylinder(h: 3.0, d: 2.0)?.translate(x: x, y: y, z: -1.0)?)?.is_empty()? }
+    }
+}
+
+test "the board has the sensor on its top" { provide { badbloodcad.Kernel.Exact } { assert std.f64.abs(board()?.bounds()?.z1 - BOARD_T - 3.0) < 1e-6 } }
+
+test "the board is on the top of the two posts" {
+    provide { badbloodcad.Kernel.Exact } {
+        for (x, y) in POSTS {
+            let post = base()?.common(badbloodcad.cylinder(h: 10.0, d: 6.0)?.translate(x: x, y: y, z: WALL)?)?
+            assert std.f64.abs(post.bounds()?.z1 - BOARD_Z) < 1e-6
+        }
+    }
+}

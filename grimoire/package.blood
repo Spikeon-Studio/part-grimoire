@@ -1,0 +1,16 @@
+Package {
+    name: "grimoire"
+    src: "."
+    caps: []
+    test_caps: [.Fs, .Stdio]
+    deps: [
+        Dep { name: "badbloodcad", allow_ffi: true }
+        Dep { name: "csv", source: .Blood }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "toml", source: .Blood }
+        Dep { name: "xml", source: .Blood }
+        Dep { name: "zip", source: .Blood }
+        Dep { name: "text.font", source: .Blood }
+        Dep { name: "svg", source: .Blood }
+    ]
+}

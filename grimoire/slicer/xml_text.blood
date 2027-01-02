@@ -1,0 +1,40 @@
+/// The text of an XML tree.
+namespace grimoire
+
+/// The text of the file, with one element in each line.
+pub fn Element.file(e: Element) -> str {
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+    e.write(mut out, "")
+    out
+}
+
+priv fn Element.write(e: Element, mut out: str, indent: str) {
+    out.push("$indent<${e.name}")
+    for (key, value) in e.attributes { out.push(" $key=\"${attribute_text(value)}\"") }
+    if e.children.is_empty() {
+        out.push("/>\n")
+        return
+    }
+    out.push(">\n")
+    for c in e.children { c.write(mut out, "$indent  ") }
+    out.push("$indent</${e.name}>\n")
+}
+
+/// A value between quote marks. A line end becomes a character reference, because a reader changes it to a space.
+priv fn attribute_text(value: str) -> str {
+    value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("\r", "&#13;").replace("\n", "&#10;").replace("\t", "&#9;")
+}
+
+test "the text of an XML tree has one element in each line, and references for the marks in the values" {
+    let e = xml_example()?
+    e.set("x", "2")
+    e.set("z", "&\t\r>")
+    assert e.file() == "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<a x=\"2\" z=\"&amp;&#9;&#13;&gt;\">\n  <b y=\"&lt;&quot;&#10;é\"/>\n  <c>\n    <d/>\n  </c>\n</a>\n"
+}
+
+test "the text of an XML tree gives the same tree again" {
+    let e = xml_example()?
+    e.set("x", "2")
+    e.set("z", "&\t\r>")
+    assert test_xml(e.file())?.file() == e.file()
+}

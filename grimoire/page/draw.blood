@@ -1,0 +1,193 @@
+/// Draw the pictures of a page.
+namespace grimoire
+
+/// Draw all the pictures at the same time, and add their files to the page. The result is the names of the parts that the numbered
+/// view does not show.
+priv fn draw_album(mut files: Vec<PageFile>, album: Album, style: Style, fonts: Option<Fonts>) -> Vec<str> needs { std.tasks.Tasks } fails { Error } {
+    let figures = album.figures.clone()
+    let done = std.tasks.par_map_dynamic(album.shots, 1, { s => draw_shot(figures, s, style, fonts) })
+    let lost: Vec<str> = []
+    for i in 0..done.len() {
+        match done[i] {
+            .Drawn(bytes, names) => {
+                files.push(file(album.shots[i].path, bytes.clone(), album.shots[i].note))
+                for n in names { lost.push(n.clone()) }
+            }
+            .Failed(message) => fail Error { message: "${album.shots[i].path}: $message" },
+        }
+    }
+    lost
+}
+
+/// The bytes of a picture and the names of its hidden parts, or the message of its error.
+priv enum Drawn { Drawn(Vec<u8>, Vec<str>), Failed(str) }
+
+priv fn draw_shot(figures: Vec<Body>, s: Shot, style: Style, fonts: Option<Fonts>) -> Drawn {
+    try {
+        let names: Vec<str> = []
+        let bytes = if s.marks is .None { render(figures, s.scene, s.view, style)? } else { draw_marks(figures, s, style, fonts, mut names)? }
+        .Drawn(bytes, names)
+    } catch {
+        Error { message } => .Failed(message)
+        badbloodcad.Error { message, .. } => .Failed(message)
+    }
+}
+
+/// The picture of a scene with its marks. The names of the parts that a numbered view does not show go to `lost`.
+priv fn draw_marks(figures: Vec<Body>, s: Shot, style: Style, fonts: Option<Fonts>, mut lost: Vec<str>) -> Vec<u8> fails { Error, badbloodcad.Error } {
+    let .Some(f) = fonts else { fail Error { message: "a picture with text needs a font" } }
+    let d = drawing_of(draw(figures, s.scene, s.view, style)?)
+    match s.marks {
+        .None => {}
+        .Numbers(badges) => {
+            let all = triangles(figures, s.scene)?
+            let names = [figures[i.figure].name.clone() for i in s.scene.items]
+            for b in number_parts(mut d, f, items_of(raster(all, s.view, 1), all), names, badges)? { lost.push(b.names[0].clone()) }
+        }
+        .Pins(w) => {
+            draw_pins(mut d, f, s.view, w)?
+            for m in w.options.marks { add_mark(mut d, f, s.view, m, 0.03 * s.view.width.to_f64()) }
+        }
+        .Labels { marks, size } => for m in marks { add_mark(mut d, f, s.view, m, size) },
+    }
+    png_bytes(d.image(f)?)?
+}
+
+/// The files of the sigil and of the pictures of the talismans.
+priv fn draw_portraits() -> Vec<PageFile> needs { badbloodcad.Kernel, std.sys.Stdio, std.tasks.Tasks } fails { Error, badbloodcad.Error } {
+    let (b, album) = album_portraits("")?
+    let files: Vec<PageFile> = []
+    let _ = draw_album(mut files, album, b.rubric.scrying.style, .None)?
+    files
+}
+
+test "each picture of an album has a file" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture, std.tasks.Tasks.Deterministic } {
+        let files = draw_portraits()?
+        assert files.len() == 3
+    }
+}
+
+test "the file of a picture has the path of the picture" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture, std.tasks.Tasks.Deterministic } {
+        let files = draw_portraits()?
+        assert files[2].path == "images/parts/top.png"
+    }
+}
+
+test "the file of a picture has the note of the picture" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture, std.tasks.Tasks.Deterministic } {
+        let files = draw_portraits()?
+        assert files[2].note == "top: picture"
+    }
+}
+
+test "the file of a picture is a PNG file" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture, std.tasks.Tasks.Deterministic } {
+        for f in draw_portraits()? { assert f.bytes[1..4].to_str()? == "PNG" }
+    }
+}
+
+test "a picture has the style of the rubric" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture, std.tasks.Tasks.Deterministic } {
+        let (b, album) = album_portraits("background = \"#102030\"")?
+        let files: Vec<PageFile> = []
+        draw_album(mut files, album, b.rubric.scrying.style, .None)?
+        assert files[0].bytes == render(album.figures, album.shots[0].scene, album.shots[0].view, Style { background: "#102030", supersample: 1 })?
+    }
+}
+
+test "a picture without items is an error with the path of the picture" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture, std.tasks.Tasks.Deterministic } {
+        let (b, album) = album_portraits("")?
+        let shot = Shot { scene: Scene { items: [] }, ..album.shots[0].clone() }
+        let files: Vec<PageFile> = []
+        let result = try draw_album(mut files, Album { shots: [shot], ..album }, b.rubric.scrying.style, .None)
+        assert error_message(result) == "images/thumbnail.png: the picture has no items"
+    }
+}
+
+/// The first portrait of the album with these marks: its bytes, and the names of the parts that it does not show. For the tests.
+priv fn draw_marked(marks: ShotMarks) -> (Vec<u8>, Vec<str>) needs { badbloodcad.Kernel, std.sys.Stdio, std.tasks.Tasks } fails { Error, badbloodcad.Error } {
+    let (b, album) = album_portraits("")?
+    let shot = Shot { marks: marks.clone(), ..album.shots[0].clone() }
+    let files: Vec<PageFile> = []
+    let lost = draw_album(mut files, Album { shots: [shot], ..album }, b.rubric.scrying.style, .Some(font_for_tests()?))?
+    (files[0].bytes.clone(), lost)
+}
+
+/// The width and the height of a PNG file. For the tests.
+priv fn drawn_size(bytes: Vec<u8>) -> (u64, u64) {
+    let number: Vec<u64> = [0, 0]
+    for i in 0..8u64 { number[i / 4] = number[i / 4] * 256 + bytes[16 + i].to_u64() }
+    (number[0], number[1])
+}
+
+test "a picture with marks and without a font is an error" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture, std.tasks.Tasks.Deterministic } {
+        let (b, album) = album_portraits("")?
+        let shot = Shot { marks: .Numbers([]), ..album.shots[0].clone() }
+        let files: Vec<PageFile> = []
+        assert error_message(try draw_album(mut files, Album { shots: [shot], ..album }, b.rubric.scrying.style, .None)) == "images/thumbnail.png: a picture with text needs a font"
+    }
+}
+
+test "a picture without marks needs no font" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture, std.tasks.Tasks.Deterministic } {
+        let (bytes, _) = draw_marked(.None)?
+        assert bytes == draw_portraits()?[0].bytes
+    }
+}
+
+test "a picture with numbers has more paper for the numbers" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture, std.tasks.Tasks.Deterministic } {
+        let (bytes, _) = draw_marked(.Numbers([numbers_badge("1", "base"), numbers_badge("2", "top")]))?
+        assert drawn_size(bytes).1 > drawn_size(draw_marked(.None)?.0).1
+    }
+}
+
+test "a picture with numbers gives the names of the parts that it does not show" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture, std.tasks.Tasks.Deterministic } {
+        let (_, lost) = draw_marked(.Numbers([numbers_badge("1", "base"), numbers_badge("2", "hidden part")]))?
+        assert lost == ["hidden part"]
+    }
+}
+
+test "a picture with a number for each visible part gives no names" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture, std.tasks.Tasks.Deterministic } {
+        let (_, lost) = draw_marked(.Numbers([numbers_badge("1", "base")]))?
+        assert lost.is_empty()
+    }
+}
+
+/// Two pins with a wire, and these labels. For the tests.
+priv fn drawn_pins(marks: Vec<Mark>) -> ShotMarks {
+    .Pins(Wiring { rite: "a", wires: [pins_wire("VCC", 1)], pins: pins_header(2, 1), options: WiringOptions { marks: marks.clone() } })
+}
+
+test "a picture with pins has more paper for the connector" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture, std.tasks.Tasks.Deterministic } {
+        let (bytes, _) = draw_marked(drawn_pins([]))?
+        assert drawn_size(bytes).1 > drawn_size(draw_marked(.None)?.0).1
+    }
+}
+
+test "a picture with pins also has the labels of the wiring" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture, std.tasks.Tasks.Deterministic } { assert draw_marked(drawn_pins([callout((0.0, 0.0, 0.0), "Board", (0.5, 0.5))]))?.0 != draw_marked(drawn_pins([]))?.0 }
+}
+
+test "a label outside a picture makes its paper wider" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture, std.tasks.Tasks.Deterministic } {
+        let (bytes, _) = draw_marked(.Labels { marks: [callout((0.0, 0.0, 0.0), "Board", (1.1, 0.5))], size: 8.0 })?
+        assert drawn_size(bytes).0 > drawn_size(draw_marked(.None)?.0).0
+    }
+}
+
+test "a label with larger text makes the paper wider" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture, std.tasks.Tasks.Deterministic } {
+        let label = callout((0.0, 0.0, 0.0), "Board", (1.1, 0.5))
+        let (small, _) = draw_marked(.Labels { marks: [label.clone()], size: 8.0 })?
+        let (large, _) = draw_marked(.Labels { marks: [label], size: 16.0 })?
+        assert drawn_size(large).0 > drawn_size(small).0
+    }
+}

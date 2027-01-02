@@ -1,0 +1,334 @@
+/// The entities of a DXF drawing as chains of points.
+namespace grimoire
+
+/// The angle between two points of an arc or a circle in degrees.
+priv const ARC_STEP: f64 = 5.0
+
+/// One entity: its name, and its group codes with their values.
+priv struct Entity {
+    priv kind: str
+    priv groups: Vec<(str, str)>
+}
+
+priv fn read_chains(text: str) -> Vec<Chain> fails { Error } {
+    let out: Vec<Chain> = []
+    let all = entities(text)
+    for i in 0..all.len() {
+        let e = all[i].clone()
+        let found: Option<Chain> = match e.kind {
+            "LWPOLYLINE" => .Some(e.polyline()?),
+            "POLYLINE" => e.old_polyline(all[i + 1..])?,
+            "LINE" => .Some(e.chain([(e.number("10")?, e.number("20")?), (e.number("11")?, e.number("21")?)], false)),
+            "ARC" => .Some(e.chain(e.arc(e.number("50")?, e.number("51")?)?, false)),
+            "CIRCLE" => .Some(e.chain(open_loop(e.arc(0.0, 360.0)?), true)),
+            "ELLIPSE" => .Some(e.curve(e.ellipse()?)),
+            "SPLINE" => .Some(e.curve(e.spline()?)),
+            _ => .None,
+        }
+        if found is .Some(c) { out.push(c.clone()) }
+    }
+    out
+}
+
+priv fn Entity.chain(e: Entity, points: Vec<(f64, f64)>, is_closed: bool) -> Chain { Chain { layer: e.layer(), points: points.clone(), is_closed } }
+
+/// A curve is closed if its two ends are the same point.
+priv fn Entity.curve(e: Entity, points: Vec<(f64, f64)>) -> Chain {
+    let is_closed = points.len() > 2 && distance(points[0], points[points.len() - 1]) <= JOIN
+    e.chain(if is_closed { open_loop(points) } else { points.clone() }, is_closed)
+}
+
+priv fn Entity.find(e: Entity, code: str) -> Option<str> {
+    for (c, v) in e.groups { if c == code { return .Some(v.clone()) } }
+    .None
+}
+
+priv fn Entity.layer(e: Entity) -> str { e.find("8") ?? "0" }
+
+priv fn Entity.number(e: Entity, code: str) -> f64 fails { Error } {
+    let .Some(text) = e.find(code) else { fail Error { message: "the drawing has the entity ${e.kind} with no group $code" } }
+    coordinate(text)?
+}
+
+/// The value of a group, or `usual` if the entity does not have it.
+priv fn Entity.number_or(e: Entity, code: str, usual: f64) -> f64 fails { Error } { if e.find(code) is .Some(text) { coordinate(text)? } else { usual } }
+
+/// The bits of the group 70. Bit 0 is 1 for a closed polyline.
+priv fn Entity.flags(e: Entity) -> u64 fails { Error } { std.num.max(e.number_or("70", 0.0)?, 0.0).to_u64() }
+
+priv fn Entity.polyline(e: Entity) -> Chain fails { Error } {
+    let corners: Vec<(f64, f64, f64)> = []
+    for (code, value) in e.groups {
+        if code == "10" { corners.push((coordinate(value)?, 0.0, 0.0)) }
+        if corners.is_empty() { continue }
+        let last = corners.len() - 1
+        if code == "20" { corners[last].1 = coordinate(value)? }
+        if code == "42" { corners[last].2 = coordinate(value)? }
+    }
+    let is_closed = e.flags()? % 2 == 1
+    e.chain(corner_points(corners, is_closed), is_closed)
+}
+
+/// A polyline of an old drawing. Each corner is an entity VERTEX after it. A mesh is not an outline.
+priv fn Entity.old_polyline(e: Entity, next: [Entity]) -> Option<Chain> fails { Error } {
+    let flags = e.flags()?
+    if flags / 16 % 2 == 1 || flags / 64 % 2 == 1 { return .None }
+    let corners: Vec<(f64, f64, f64)> = []
+    for v in next {
+        if v.kind != "VERTEX" { break }
+        // a control point of a round polyline is not on its edge
+        if v.flags()? / 16 % 2 == 0 { corners.push((v.number("10")?, v.number("20")?, v.number_or("42", 0.0)?)) }
+    }
+    .Some(e.chain(corner_points(corners, flags % 2 == 1), flags % 2 == 1))
+}
+
+priv fn Entity.ellipse(e: Entity) -> Vec<(f64, f64)> fails { Error } {
+    let major = (e.number("11")?, e.number("21")?)
+    // the short axis of an ellipse that looks down is at the other side
+    let side = if e.number_or("230", 1.0)? < 0.0 { -1.0 } else { 1.0 }
+    ellipse_points((e.number("10")?, e.number("20")?), major, side * e.number("40")?, e.number_or("41", 0.0)?, e.number_or("42", 2.0 * std.f64.PI)?)
+}
+
+/// The points of a spline from its control points, or from its fit points if it has no control points.
+priv fn Entity.spline(e: Entity) -> Vec<(f64, f64)> fails { Error } {
+    let same = badbloodcad.DxfEntity { kind: e.kind.clone(), codes: e.groups.clone() }
+    try {
+        if e.find("10") is .None && e.find("11") is .Some(_) {
+            let (x, y) = (same.numbers("11")?, same.numbers("21")?)
+            if x.len() < 2 || x.len() != y.len() { fail Error { message: "the drawing has a SPLINE with wrong fit points" } }
+            let points: Vec<(f64, f64)> = [(x[0], y[0])]
+            for i in 1..x.len() { if distance(points[points.len() - 1], (x[i], y[i])) > 0.0 { points.push((x[i], y[i])) } }
+            return fit_points(points, e.direction("12", "22")?, e.direction("13", "23")?)
+        }
+        same.spline()?.points_within(CURVE_STEP)
+    } catch {
+        badbloodcad.Error { message, .. } => fail Error { message: "the drawing has a wrong curve: $message" },
+        Error { message } => fail Error { message: message.clone() },
+    }
+}
+
+priv fn Entity.direction(e: Entity, x: str, y: str) -> Option<(f64, f64)> fails { Error } {
+    if e.find(x) is .None { return .None }
+    .Some((e.number(x)?, e.number(y)?))
+}
+
+/// The points of the arc from one angle to the other, counterclockwise.
+priv fn Entity.arc(e: Entity, from: f64, to: f64) -> Vec<(f64, f64)> fails { Error } {
+    let (x, y, r) = (e.number("10")?, e.number("20")?, e.number("40")?)
+    let end = if to > from { to } else { to + 360.0 }
+    let steps = std.num.max(std.f64.ceil((end - from) / ARC_STEP).to_u64(), 1)
+    let out: Vec<(f64, f64)> = []
+    for i in 0..steps + 1 {
+        let a = (from + (end - from) * i.to_f64() / steps.to_f64()) * std.f64.PI / 180.0
+        out.push((x + r * std.f64.cos(a), y + r * std.f64.sin(a)))
+    }
+    out
+}
+
+/// The chains of a drawing with a LINE, an ARC, a CIRCLE, a TEXT, and a LINE that is not in the section ENTITIES. For the tests.
+priv fn drawing_test_chains() -> Vec<Chain> fails { Error } {
+    read_chains("0\nSECTION\n2\nTABLES\n0\nLINE\n8\nno\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n8\na\n10\n1\n20\n2\n11\n3\n21\n4.5\n0\nARC\n10\n1\n20\n0\n40\n2\n50\n350\n51\n10\n0\nCIRCLE\n8\nc\n10\n0\n20\n0\n40\n5\n0\nTEXT\n1\nhi\n0\nENDSEC\n")?
+}
+
+test "each chain of a drawing has the layer of its entity" {
+    let all = drawing_test_chains()?
+    assert [c.layer.clone() for c in all] == ["a", "0", "c"]
+}
+
+test "a CIRCLE of a drawing is closed, and a LINE and an ARC are open" {
+    let all = drawing_test_chains()?
+    assert [c.is_closed for c in all] == [false, false, true]
+}
+
+test "a LINE of a drawing has its two ends" {
+    let all = drawing_test_chains()?
+    assert all[0].points == [(1.0, 2.0), (3.0, 4.5)]
+}
+
+test "an ARC of 20 degrees in a drawing has 5 points" {
+    let all = drawing_test_chains()?
+    assert all[1].points.len() == 5
+}
+
+test "an ARC of a drawing goes counterclockwise through the angle 0" {
+    let all = drawing_test_chains()?
+    assert distance(all[1].points[2], (3.0, 0.0)) < 1e-12
+}
+
+test "a CIRCLE of a drawing has 72 points" {
+    let all = drawing_test_chains()?
+    assert all[2].points.len() == 72
+}
+
+test "a quarter of the points of a CIRCLE of a drawing ends at its top" {
+    let all = drawing_test_chains()?
+    assert distance(all[2].points[18], (0.0, 5.0)) < 1e-12
+}
+
+test "a CIRCLE of a drawing has its center at the point of the drawing" {
+    let points = read_chains("0\nCIRCLE\n10\n3\n20\n7\n40\n2\n")?[0].points.clone()
+    assert distance(points[0], (5.0, 7.0)) < 1e-12 && distance(points[18], (3.0, 9.0)) < 1e-12
+}
+
+test "each point of a CIRCLE of a drawing is on its radius" {
+    let all = drawing_test_chains()?
+    for p in all[2].points { assert std.f64.abs(distance(p, (0.0, 0.0)) - 5.0) < 1e-12 }
+}
+
+/// A closed polyline with spaces and with the line ends of Windows. For the tests.
+priv fn drawing_test_polyline() -> Chain fails { Error } {
+    read_chains(" 0\r\nLWPOLYLINE\r\n  8\r\nedge\r\n 70\r\n1\r\n 10\r\n1.5\r\n 20\r\n-2\r\n 42\r\n0.0\r\n 10\r\n3\r\n 20\r\n4\r\n")?[0].clone()
+}
+
+test "the layer of a polyline in a drawing has no spaces and no line end of Windows" {
+    let c = drawing_test_polyline()?
+    assert c.layer == "edge"
+}
+
+test "a polyline of a drawing with the flag 1 is closed" {
+    let c = drawing_test_polyline()?
+    assert c.is_closed
+}
+
+test "a polyline of a drawing keeps its points" {
+    let c = drawing_test_polyline()?
+    assert c.points == [(1.5, -2.0), (3.0, 4.0)]
+}
+
+test "a polyline of a drawing with only the flag 128 is open" { assert !read_chains("0\nLWPOLYLINE\n70\n128\n10\n1\n20\n2\n")?[0].is_closed }
+
+/// The message for this wrong drawing. For the tests.
+priv fn drawing_refused(text: str) -> str {
+    let .Err(e) = try read_chains(text) else { return "" }
+    e.message
+}
+
+/// The only chain of a drawing with these entities. For the tests.
+priv fn one_chain(text: str) -> Chain fails { Error } {
+    let all = read_chains(text)?
+    assert all.len() == 1
+    all[0].clone()
+}
+
+/// A half circle with the radius 10 and a line, as a closed polyline. For the tests.
+priv const HALF_DISC: str = "0\nLWPOLYLINE\n8\nd\n70\n1\n10\n0\n20\n0\n42\n1\n10\n20\n20\n0\n"
+
+test "a polyline of a drawing with a bulge has an arc" {
+    let c = one_chain(HALF_DISC)?
+    assert c.points.len() > 20 && c.points.any({ p => distance(p, (10.0, -10.0)) < 0.5 })
+}
+
+test "a polyline of a drawing with a bulge has its first corner one time" { assert one_chain(HALF_DISC)?.points[1..].all({ p => distance(p, (0.0, 0.0)) > JOIN }) }
+
+/// An old polyline with the groups `own`, and with three corners. For the tests.
+priv fn old_triangle(own: str) -> str {
+    "0\nPOLYLINE\n8\nold\n${own}0\nVERTEX\n10\n0\n20\n0\n0\nVERTEX\n10\n4\n20\n0\n0\nVERTEX\n10\n4\n20\n3\n0\nSEQEND\n0\nVERTEX\n10\n9\n20\n9\n"
+}
+
+test "a POLYLINE of a drawing has the corners of its VERTEX entities" { assert one_chain(old_triangle(""))?.points == [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0)] }
+
+test "a POLYLINE of a drawing has its own layer" { assert one_chain(old_triangle(""))?.layer == "old" }
+
+test "a POLYLINE of a drawing without flags is open" { assert !one_chain(old_triangle(""))?.is_closed }
+
+test "a POLYLINE of a drawing with the flag 1 is closed" { assert one_chain(old_triangle("70\n1\n"))?.is_closed }
+
+test "a POLYLINE of a drawing that is a mesh has no outline" {
+    assert read_chains(old_triangle("70\n16\n"))?.is_empty()
+    assert read_chains(old_triangle("70\n64\n"))?.is_empty()
+}
+
+test "a VERTEX with a bulge gives an arc" {
+    let c = one_chain("0\nPOLYLINE\n0\nVERTEX\n10\n0\n20\n0\n42\n1\n0\nVERTEX\n10\n20\n20\n0\n")?
+    assert c.points.any({ p => distance(p, (10.0, -10.0)) < 0.5 })
+}
+
+test "a VERTEX that is only a control point is not in the outline" {
+    assert one_chain("0\nPOLYLINE\n0\nVERTEX\n10\n0\n20\n0\n0\nVERTEX\n70\n16\n10\n5\n20\n9\n0\nVERTEX\n10\n8\n20\n0\n")?.points.len() == 2
+}
+
+/// An ellipse at (1, 2) with the axes 10 and 4, and the groups `more`. For the tests.
+priv fn ellipse_text(more: str) -> str { "0\nELLIPSE\n10\n1\n20\n2\n11\n10\n21\n0\n40\n0.4\n$more" }
+
+test "a full ELLIPSE of a drawing is closed" { assert one_chain(ellipse_text(""))?.is_closed }
+
+test "a part of an ELLIPSE of a drawing is open" { assert !one_chain(ellipse_text("41\n0\n42\n1.5707963267948966\n"))?.is_closed }
+
+test "a part of an ELLIPSE of a drawing ends at its parameter" {
+    let points = one_chain(ellipse_text("41\n0\n42\n1.5707963267948966\n"))?.points.clone()
+    assert distance(points[points.len() - 1], (1.0, 6.0)) < 1e-9
+}
+
+test "an ELLIPSE of a drawing that looks down goes the other way" {
+    let points = one_chain(ellipse_text("230\n-1\n41\n0\n42\n1.5707963267948966\n"))?.points.clone()
+    assert distance(points[points.len() - 1], (1.0, -2.0)) < 1e-9
+}
+
+/// A spline of degree 3 with 4 control points. Python (ezdxf 1.4.3) gives the numbers of the test for it.
+priv const CONTROL_SPLINE: str = "0\nSPLINE\n71\n3\n40\n0\n40\n0\n40\n0\n40\n0\n40\n1\n40\n1\n40\n1\n40\n1\n41\n1\n41\n2\n41\n1\n41\n1\n10\n0\n20\n0\n10\n10\n20\n20\n10\n30\n20\n20\n10\n40\n20\n0\n"
+
+test "a SPLINE of a drawing with control points has the middle of the Python version" {
+    let points = one_chain(CONTROL_SPLINE)?.points.clone()
+    assert points.any({ p => distance(p, (17.272727273, 16.363636364)) < 1e-6 })
+}
+
+test "a SPLINE of a drawing with different ends is open" { assert !one_chain(CONTROL_SPLINE)?.is_closed }
+
+test "a SPLINE of a drawing with equal ends is closed" {
+    assert one_chain("0\nSPLINE\n11\n0\n21\n0\n11\n9\n21\n0\n11\n9\n21\n9\n11\n0\n21\n0\n")?.is_closed
+}
+
+test "a SPLINE of a drawing with only fit points goes through them" {
+    let points = one_chain("0\nSPLINE\n11\n0\n21\n0\n11\n10\n21\n10\n11\n20\n21\n0\n")?.points.clone()
+    assert points.contains((10.0, 10.0)) && points.len() > 10
+}
+
+test "a SPLINE of a drawing can have the same fit point two times" {
+    assert one_chain("0\nSPLINE\n11\n0\n21\n0\n11\n0\n21\n0\n11\n5\n21\n0\n")?.points == [(0.0, 0.0), (5.0, 0.0)]
+}
+
+test "a SPLINE of a drawing can have a direction at its start" {
+    let points = one_chain("0\nSPLINE\n12\n0\n22\n1\n11\n0\n21\n0\n11\n10\n21\n0\n")?.points.clone()
+    assert points.len() > 3 && points[1].1 > 0.0
+}
+
+test "a SPLINE of a drawing can have a direction at its end" {
+    let points = one_chain("0\nSPLINE\n13\n0\n23\n1\n11\n0\n21\n0\n11\n10\n21\n0\n")?.points.clone()
+    assert points.len() > 3 && points[points.len() - 2].1 < 0.0
+}
+
+test "a SPLINE of a drawing with a different number of x and y values is an error" {
+    assert drawing_refused("0\nSPLINE\n11\n0\n21\n0\n11\n1\n") == "the drawing has a SPLINE with wrong fit points"
+}
+
+test "a SPLINE of a drawing with an incorrect number of knots is an error" {
+    assert drawing_refused("0\nSPLINE\n71\n3\n40\n0\n10\n0\n20\n0\n").starts_with("the drawing has a wrong curve: SPLINE has 1 knots")
+}
+
+test "a LINE of a drawing with no y of its end is an error" {
+    assert drawing_refused("0\nLINE\n10\n1\n20\n2\n11\n3\n") == "the drawing has the entity LINE with no group 21"
+}
+
+test "a text for a number in a drawing is an error" {
+    assert drawing_refused("0\nCIRCLE\n10\nx\n20\n2\n40\n3\n") == "the drawing has a wrong number \"x\""
+}
+
+/// A LINE on the layer `q` with only one number. For the tests.
+priv fn drawing_test_entity() -> Entity { entities("0\nLINE\n8\nq\n10\n2\n")[0].clone() }
+
+test "an entity of a drawing has the group 8 as its layer" {
+    let e = drawing_test_entity()
+    assert e.layer() == "q"
+}
+
+test "an entity of a drawing with no group 8 is on the layer 0" { assert entities("0\nLINE\n")[0].layer() == "0" }
+
+test "a group of an entity can be a number" {
+    let e = drawing_test_entity()
+    assert e.number("10")? == 2.0
+}
+
+test "an entity of a drawing does not find a group that it does not have" {
+    let e = drawing_test_entity()
+    assert e.find("20") is .None
+}

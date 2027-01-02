@@ -1,0 +1,109 @@
+/// Escape the marks in the XML that the slicer writes.
+namespace grimoire
+
+/// Escape the quote marks and the ampersands in the values of the `<metadata>` lines. The slicer writes a list value,
+/// such as `compatible_printers`, with raw quote marks.
+priv fn escape_values(text: str) -> str { std.text.join([escaped_line(l) for l in text.split("\n")], "\n") }
+
+priv fn escaped_line(line: str) -> str {
+    let key = "<metadata key=\""
+    let .Ok(start) = try std.text.find(line, key) else { return line.clone() }
+    if !std.text.trim(line[..start]).is_empty() { return line.clone() }
+    let after = "\" value=\""
+    let .Ok(end) = try std.text.find_from(line, "\"", start + key.len()) else { return line.clone() }
+    if !line[end..].starts_with(after) { return line.clone() }
+    let from = end + after.len()
+    // the last quote mark before `/>` closes the value
+    let body = std.text.trim_end(line)
+    if !body.ends_with("/>") { return line.clone() }
+    let to = std.text.trim_end(body[..body.len() - 2]).len()
+    if to <= from || line.byte(to - 1) != '"' { return line.clone() }
+    "${line[..from]}${escape_marks(line[from..to - 1])}${line[to - 1..]}"
+}
+
+/// Escape the marks of a value. A reference, such as `&lt;` or `&#10;`, stays.
+priv fn escape_marks(value: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..value.len() {
+        let mark = match value.byte(i) {
+            '"' => "&quot;",
+            '<' => "&lt;",
+            '&' => if is_reference(value[i..].clone()) { "" } else { "&amp;" },
+            _ => "",
+        }
+        if mark.is_empty() { continue }
+        out.push("${value[from..i]}$mark")
+        from = i + 1
+    }
+    out.push(value[from..])
+    out
+}
+
+/// True if the text starts with a character reference.
+priv fn is_reference(text: str) -> bool {
+    let .Ok(end) = try std.text.find(text, ";") else { return false }
+    let name = text[1..end]
+    if ["amp", "lt", "gt", "quot", "apos"].any({ n => n == name }) { return true }
+    if name.starts_with("#x") { return name.len() > 2 && all_bytes(name[2..], { b => b >= '0' && b <= '9' || b >= 'a' && b <= 'f' || b >= 'A' && b <= 'F' }) }
+    name.starts_with("#") && name.len() > 1 && all_bytes(name[1..], { b => b >= '0' && b <= '9' })
+}
+
+priv fn all_bytes(text: str, test_byte: u8 -> bool) -> bool {
+    for i in 0..text.len() { if !test_byte(text.byte(i)) { return false } }
+    true
+}
+
+test "the raw quote marks in a value become references" {
+    assert escape_values("  <metadata key=\"a\" value=\"\"P 0.4\"\"/>\r") == "  <metadata key=\"a\" value=\"&quot;P 0.4&quot;\"/>\r"
+}
+
+test "the raw marks in a value become references, and the correct references stay" {
+    assert escape_values("<metadata key=\"a\" value=\"a & b &amp; &#10; &#xAf; &# &no; <\" />") == "<metadata key=\"a\" value=\"a &amp; b &amp; &#10; &#xAf; &amp;# &amp;no; &lt;\" />"
+}
+
+test "an empty value stays" { assert escape_values("<metadata key=\"a\" value=\"\"/>") == "<metadata key=\"a\" value=\"\"/>" }
+
+test "the marks in a different attribute than the value stay" {
+    assert escape_values("<metadata key=\"a\" other=\"\"b\"\"/>") == "<metadata key=\"a\" other=\"\"b\"\"/>"
+}
+
+test "the marks in metadata that is not at the start of the line stay" {
+    assert escape_values("<x/><metadata key=\"a\" value=\"\"b\"\"/>") == "<x/><metadata key=\"a\" value=\"\"b\"\"/>"
+}
+
+test "the marks in metadata without the characters /> at its end stay" {
+    assert escape_values("<metadata key=\"a\" value=\"\"b\"\">") == "<metadata key=\"a\" value=\"\"b\"\">"
+}
+
+test "a line without metadata stays" { assert escape_values("<plate>") == "<plate>" }
+
+test "a line that ends in the key stays" { assert escape_values("<metadata key=\"a") == "<metadata key=\"a" }
+
+test "a value without a quote mark at its end stays" { assert escape_values("<metadata key=\"a\" value=\"/>") == "<metadata key=\"a\" value=\"/>" }
+
+test "the line ends stay when the marks of a value become references" {
+    assert escape_values("<a>\n<metadata key=\"a\" value=\"&\"/>\n") == "<a>\n<metadata key=\"a\" value=\"&amp;\"/>\n"
+}
+
+test "each decimal digit is correct in a character reference" { for text in ["&#0;", "&#9;"] { assert is_reference(text) } }
+
+test "each hexadecimal digit is correct in a character reference with x" {
+    for text in ["&#x0;", "&#x9;", "&#xa;", "&#xf;", "&#xA;", "&#xF;"] { assert is_reference(text) }
+}
+
+test "a character next to the decimal digits is not correct in a character reference" { for text in ["&#/;", "&#:;"] { assert !is_reference(text) } }
+
+test "a character next to the hexadecimal digits is not correct in a character reference with x" {
+    for text in ["&#x/;", "&#x:;", "&#x`;", "&#xg;", "&#x@;", "&#xG;"] { assert !is_reference(text) }
+}
+
+test "a character reference with x can have one digit" { assert is_reference("&#x1;") }
+
+test "a character reference with x and without digits is not correct" { assert !is_reference("&#x;") }
+
+test "a character reference without digits is not correct" { assert !is_reference("&#;") }
+
+test "a hexadecimal digit in a character reference without x is not correct" { assert !is_reference("&#1a;") }
+
+test "a reference without a semicolon is not correct" { assert !is_reference("&amp") }

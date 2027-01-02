@@ -1,0 +1,280 @@
+/// Circles, rings, and rectangles in a picture. The pixels are the same as in the Python library Pillow.
+namespace grimoire
+
+/// A rectangle of whole pixels. The corner `high` is in it.
+@derive(Copy)
+priv struct PixelBox {
+    priv low: (i64, i64)
+    priv high: (i64, i64)
+}
+
+priv fn pixel_box(low: (f64, f64), high: (f64, f64)) -> PixelBox { PixelBox { low: (low.0.to_i64(), low.1.to_i64()), high: (high.0.to_i64(), high.1.to_i64()) } }
+
+/// Draw a row of pixels from `left` to `right`.
+priv fn fill_row(mut p: Picture, y: i64, left: i64, right: i64, color: (u8, u8, u8)) {
+    if y < 0 || y >= p.height.to_i64() { return }
+    for x in std.num.max(left, 0)..std.num.min(right + 1, p.width.to_i64()) { put_pixel(mut p, y.to_u64() * p.width + x.to_u64(), color) }
+}
+
+priv fn fill_box(mut p: Picture, b: PixelBox, color: (u8, u8, u8)) { for y in b.low.1..b.high.1 + 1 { fill_row(mut p, y, b.low.0, b.high.0, color) } }
+
+/// The points of a quarter of an oval in half pixels: from the right end to the top. Each step goes to the nearest point.
+priv fn quarter(a: i64, b: i64) -> Vec<(i64, i64)> {
+    if a < 0 || b < 0 { return [] }
+    let (x, y) = (a, b % 2)
+    let out: Vec<(i64, i64)> = [(x, y)]
+    while x != a % 2 || y != b {
+        let next: (i64, i64) = (x, y + 2)
+        if x > 1 { for c in [(x - 2, y + 2), (x - 2, y)] { if miss(a, b, c) < miss(a, b, next) { next = c } } }
+        x = next.0
+        y = next.1
+        out.push(next)
+    }
+    out
+}
+
+/// How far a point is from the oval.
+priv fn miss(a: i64, b: i64, p: (i64, i64)) -> i64 {
+    let n = a * a * p.1 * p.1 + b * b * p.0 * p.0 - a * a * b * b
+    if n < 0 { -n } else { n }
+}
+
+/// Draw an oval that touches the sides of the box. With `width` it is a ring, and without it the oval is full.
+priv fn draw_oval(mut p: Picture, box: PixelBox, color: (u8, u8, u8), width: Option<i64> = .None) {
+    let (a, b) = (box.high.0 - box.low.0, box.high.1 - box.low.1)
+    let inner: Vec<(i64, i64)> = if width is .Some(w) { quarter(a - 2 * (w - 1), b - 2 * (w - 1)) } else { [] }
+    let (at, last): (u64, i64) = (0, -1)
+    for (right, y) in quarter(a, b) {
+        // the first point of a row is the widest one
+        if y == last { continue }
+        last = y
+        let left = a % 2
+        while at < inner.len() && inner[at].1 <= y {
+            left = inner[at].0
+            at += 1
+        }
+        for (from, to) in [(left, right), (-right, -left)] {
+            for row in [y, -y] { fill_row(mut p, box.low.1 + (row + b) / 2, box.low.0 + (from + a) / 2, box.low.0 + (to + a) / 2, color) }
+        }
+    }
+}
+
+/// Draw a full rectangle with round corners.
+priv fn draw_round_box(mut p: Picture, low: (f64, f64), high: (f64, f64), radius: f64, color: (u8, u8, u8)) {
+    let across = std.f64.min(2.0 * radius, std.f64.min(high.0 - low.0, high.1 - low.1))
+    if across <= 0.0 { return fill_box(mut p, pixel_box(low, high), color) }
+    let (x0, y0, x1, y1) = (even(low.0), even(low.1), even(high.0), even(high.1))
+    let (is_wide, is_high) = (across >= (x1 - x0 - 1).to_f64(), across >= (y1 - y0 - 1).to_f64())
+    if is_wide { across = (x1 - x0).to_f64() }
+    if is_high { across = (y1 - y0).to_f64() }
+    if is_wide && is_high { return draw_oval(mut p, pixel_box(low, high), color) }
+    let r = std.f64.floor(across / 2.0).to_i64()
+    let (right, bottom) = (x1.to_f64() - across, y1.to_f64() - across)
+    // with two joined corners, the two places are the same
+    for x in [x0.to_f64(), right] {
+        for y in [y0.to_f64(), bottom] { draw_oval(mut p, pixel_box((x, y), (x + across, y + across)), color) }
+    }
+    if !is_wide { fill_box(mut p, PixelBox { low: (x0 + r + 1, y0), high: (x1 - r - 1, y1) }, color) }
+    if !is_high { fill_box(mut p, PixelBox { low: (x0, y0 + r + 1), high: (x1, y1 - r - 1) }, color) }
+}
+
+priv fn even(x: f64) -> i64 { std.f64.round_ties_even(x).to_i64() }
+
+/// The color of the shapes in the tests.
+priv const RED: (u8, u8, u8) = (255, 0, 0)
+
+test "a circle with an odd width has the pixels of Pillow" {
+    let p = empty_picture(9, 9)
+    draw_oval(mut p, PixelBox { low: (1, 1), high: (7, 7) }, RED)
+    assert sketch(p) == """
+        .........
+        ...###...
+        ..#####..
+        .#######.
+        .#######.
+        .#######.
+        ..#####..
+        ...###...
+        .........
+
+        """
+}
+
+test "a circle with an even width has the pixels of Pillow" {
+    let p = empty_picture(10, 10)
+    draw_oval(mut p, PixelBox { low: (1, 1), high: (8, 8) }, RED)
+    assert sketch(p) == """
+        ..........
+        ...####...
+        ..######..
+        .########.
+        .########.
+        .########.
+        .########.
+        ..######..
+        ...####...
+        ..........
+
+        """
+}
+
+test "an oval can be wider than high" {
+    let p = empty_picture(12, 7)
+    draw_oval(mut p, PixelBox { low: (1, 1), high: (10, 5) }, RED)
+    assert sketch(p) == """
+        ............
+        ...######...
+        ..########..
+        .##########.
+        ..########..
+        ...######...
+        ............
+
+        """
+}
+
+test "a ring has a hole" {
+    let p = empty_picture(11, 11)
+    draw_oval(mut p, PixelBox { low: (1, 1), high: (9, 9) }, RED, .Some(2))
+    assert sketch(p) == """
+        ...........
+        ....###....
+        ..#######..
+        ..##...##..
+        .##.....##.
+        .##.....##.
+        .##.....##.
+        ..##...##..
+        ..#######..
+        ....###....
+        ...........
+
+        """
+}
+
+test "a ring that is wider than its radius has no hole" {
+    let p = empty_picture(9, 9)
+    draw_oval(mut p, PixelBox { low: (1, 1), high: (7, 7) }, RED, .Some(6))
+    assert sketch(p) == """
+        .........
+        ...###...
+        ..#####..
+        .#######.
+        .#######.
+        .#######.
+        ..#####..
+        ...###...
+        .........
+
+        """
+}
+
+test "a rectangle can have round corners" {
+    let p = empty_picture(14, 10)
+    draw_round_box(mut p, (1.0, 1.0), (12.0, 8.0), 3.0, RED)
+    assert sketch(p) == """
+        ..............
+        ...########...
+        ..##########..
+        .############.
+        .############.
+        .############.
+        .############.
+        ..##########..
+        ...########...
+        ..............
+
+        """
+}
+
+test "a rectangle with a large radius has round ends" {
+    let p = empty_picture(14, 8)
+    draw_round_box(mut p, (1.0, 1.0), (12.0, 6.0), 9.0, RED)
+    assert sketch(p) == """
+        ..............
+        ...########...
+        ..##########..
+        .############.
+        .############.
+        ..##########..
+        ...########...
+        ..............
+
+        """
+}
+
+test "a high rectangle with a large radius has a round top" {
+    let p = empty_picture(8, 14)
+    draw_round_box(mut p, (1.0, 1.0), (6.0, 12.0), 9.0, RED)
+    assert sketch(p) == """
+        ........
+        ...##...
+        ..####..
+        .######.
+        .######.
+        .######.
+        .######.
+        .######.
+        .######.
+        .######.
+        .######.
+        ..####..
+        ...##...
+        ........
+
+        """
+}
+
+test "a square with a large radius is a circle" {
+    let p = empty_picture(9, 9)
+    draw_round_box(mut p, (1.0, 1.0), (7.0, 7.0), 9.0, RED)
+    assert sketch(p) == """
+        .........
+        ...###...
+        ..#####..
+        .#######.
+        .#######.
+        .#######.
+        ..#####..
+        ...###...
+        .........
+
+        """
+}
+
+test "a rectangle without a radius has its corners" {
+    let p = empty_picture(7, 5)
+    draw_round_box(mut p, (1.7, 1.2), (5.9, 3.9), 0.0, RED)
+    assert sketch(p) == """
+        .......
+        .#####.
+        .#####.
+        .#####.
+        .......
+
+        """
+}
+
+test "a circle has the color of the caller and is not transparent" {
+    let p = empty_picture(9, 9)
+    draw_oval(mut p, PixelBox { low: (1, 1), high: (7, 7) }, (10, 20, 30))
+    assert p.pixels[4 * (4 * 9 + 4)..4 * (4 * 9 + 4) + 4] == [10, 20, 30, 255]
+}
+
+test "a rectangle with round corners has the red, green, and blue values of the caller" {
+    let p = empty_picture(9, 9)
+    draw_round_box(mut p, (0.0, 0.0), (8.0, 8.0), 2.0, (10, 20, 30))
+    assert p.pixels[4 * (4 * 9 + 4)..4 * (4 * 9 + 4) + 4] == [10, 20, 30, 255]
+}
+
+test "a shape outside the picture draws only its visible part" {
+    let p = empty_picture(3, 3)
+    draw_oval(mut p, PixelBox { low: (-2, -2), high: (2, 2) }, RED)
+    assert sketch(p) == "###\n###\n##.\n"
+}
+
+test "a full rectangle has the red, green, and blue values of the caller" {
+    let p = empty_picture(1, 1)
+    fill_box(mut p, PixelBox { low: (0, 0), high: (0, 0) }, (10, 20, 30))
+    assert p.pixels == [10, 20, 30, 255]
+}

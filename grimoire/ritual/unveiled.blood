@@ -1,0 +1,39 @@
+/// Where the pictures show an item.
+namespace grimoire
+
+/// Where the picture of all the rites (the unveiling) shows an item.
+@derive(Copy)
+pub enum Unveiled {
+    /// The item moves along its line, farther than the items of the rites before it.
+    Automatic
+    /// The picture does not show the item.
+    Hidden
+    /// A move in mm. The item has no dash-dot line.
+    At((f64, f64, f64))
+    /// Two moves in mm. The dash-dot line shows only the second move: from the hole to the screw.
+    Out((f64, f64, f64), (f64, f64, f64))
+}
+
+/// The pictures that show the dash-dot line of a reagent.
+@derive(Copy, Eq)
+pub enum DashLine {
+    Always
+    /// The pictures of the rites, but not the picture of all the rites.
+    Rites
+    Never
+}
+
+/// The two moves of an item. An item with an automatic place, or with no place, has none.
+pub fn Unveiled.moves(u: Unveiled) -> Option<((f64, f64, f64), (f64, f64, f64))> {
+    match u {
+        .At(by) => .Some((by, ORIGIN)),
+        .Out(base, out) => .Some((base, out)),
+        _ => .None,
+    }
+}
+
+test "a place with one move has no second move" { assert Unveiled.At((1.0, 2.0, 3.0)).moves() == .Some(((1.0, 2.0, 3.0), ORIGIN)) }
+
+test "a place with two moves gives them in their order" { assert Unveiled.Out((1.0, 0.0, 0.0), UP).moves() == .Some(((1.0, 0.0, 0.0), UP)) }
+
+test "an automatic place and a hidden item have no moves" { assert Unveiled.Automatic.moves() is .None && Unveiled.Hidden.moves() is .None }

@@ -1,7 +1,7 @@
 """Copy the docs into the references of the grimoire skill.
 
-The wheel does not include docs/, and a plugin install does not include the Python package. Thus the skill
-carries its own copy of the docs. Run this script after a change in docs/:
+An installed plugin does not include docs/. Thus the skill carries its own copy of the docs. Run this script after a
+change in docs/:
 
     python claude/sync_references.py           write the references
     python claude/sync_references.py --check   exit 1 if a reference is not the same as its doc
@@ -15,18 +15,16 @@ DOCS = ROOT / 'docs'
 REFERENCES = ROOT / 'claude' / 'skills' / 'grimoire' / 'references'
 REPO = 'https://github.com/Spikeon-Studio/part-grimoire/blob/main'
 RAW = 'https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/docs'
-PAGES = ('getting-started', 'glossary', 'cli', 'rubric', 'incantation', 'reagents', 'fasteners', 'shells', 'interfaces',
+PAGES = ('getting-started', 'glossary', 'cli', 'rubric', 'incantation', 'blood', 'reagents', 'fasteners', 'shells', 'interfaces',
          'scrying', 'glass', 'guide', 'page', 'familiar', 'troubleshooting')
 
 HEADER = re.compile(r'^<h1><img [^>]*alt="([^"]+)"[^>]*></h1>$', re.M)
-MADE_BY = re.compile(r'^<!-- Made by .*-->\n\n?', re.M)
 UP_LINK = re.compile(r'\]\(\.\./([^)]+)\)')
 ASSET = re.compile(r'(\]\(|src=")assets/')
 
 
 def reference(name):
     text = (DOCS / f'{name}.md').read_text()
-    text = MADE_BY.sub('', text)
     text = HEADER.sub(lambda m: f'# {m.group(1)}', text, count=1)
     text = UP_LINK.sub(lambda m: f']({REPO}/{m.group(1)})', text)
     text = ASSET.sub(lambda m: f'{m.group(1)}{RAW}/assets/', text)
@@ -34,24 +32,21 @@ def reference(name):
 
 
 def main(argv):
-    check = '--check' in argv
-    stale = []
-    if not check:
-        REFERENCES.mkdir(parents=True, exist_ok=True)
-    for name in PAGES:
-        path = REFERENCES / f'{name}.md'
-        text = reference(name)
-        if check:
-            if not path.is_file() or path.read_text() != text:
-                stale.append(path.relative_to(ROOT))
-        elif not path.is_file() or path.read_text() != text:
-            path.write_text(text)
-            print(f'wrote {path.relative_to(ROOT)}')
-    if stale:
-        print('these references are not the same as docs/: ' + ', '.join(map(str, stale)), file=sys.stderr)
-        print('run: python claude/sync_references.py', file=sys.stderr)
-        return 1
-    return 0
+    wanted = {REFERENCES / f'{name}.md': reference(name) for name in PAGES}
+    stale = [p for p, text in wanted.items() if not p.is_file() or p.read_text() != text]
+    other = sorted(set(REFERENCES.glob('*.md')) - set(wanted))
+    if '--check' in argv:
+        if stale or other:
+            print('these references are not the same as docs/: ' + ', '.join(str(p.relative_to(ROOT)) for p in stale + other), file=sys.stderr)
+            print('run: python claude/sync_references.py', file=sys.stderr)
+        return 1 if stale or other else 0
+    REFERENCES.mkdir(parents=True, exist_ok=True)
+    for path in stale:
+        path.write_text(wanted[path])
+        print(f'wrote {path.relative_to(ROOT)}')
+    for path in other:
+        print(f'{path.relative_to(ROOT)} has no page in docs/: remove it', file=sys.stderr)
+    return 1 if other else 0
 
 
 if __name__ == '__main__':

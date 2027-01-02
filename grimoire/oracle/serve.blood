@@ -1,0 +1,171 @@
+/// The answers of the oracle to the requests.
+///
+/// A request is a JSON object with `id` and `op`. The answer is `{"id": 1, "ok": true, "data": {...}}` or
+/// `{"id": 1, "ok": false, "error": "..."}`. The program that started this program does the requests `aspect`, `reload`,
+/// and `cast`.
+namespace grimoire
+
+/// The answer with this data. `id` is JSON text.
+pub fn good_line(id: str, data: str) -> str { json_object([("id", id.clone()), ("ok", "true"), ("data", data.clone())]) }
+
+pub fn bad_line(id: str, message: str) -> str { json_object([("id", id.clone()), ("ok", "false"), ("error", std.json.encode(message))]) }
+
+/// The answer to one line.
+pub fn Oracle.answer(mut o: Oracle, line: str) -> str needs { badbloodcad.Kernel, std.sys.Fs } {
+    let id = "null"
+    try {
+        let f = Fields.parse(std.bytes.of_str(line)[..], "the request")?
+        if f.get("id") is .Some(v) { id = v.encode() }
+        good_line(id, o.act(f)?)
+    } catch {
+        Error { message } => bad_line(id, message)
+        badbloodcad.Error { op, message } => bad_line(id, "$op: $message")
+    }
+}
+
+/// Do a request, and give the data of its answer.
+priv fn Oracle.act(mut o: Oracle, f: Fields) -> str needs { badbloodcad.Kernel, std.sys.Fs } fails { Error, badbloodcad.Error } {
+    match f.text_of("op") ?? "" {
+        "views" => json_object(o.views()),
+        "render" => o.render(f)?,
+        "save" => o.save(f)?,
+        "divine" => o.divine(f, Search {})?,
+        "chapter" => o.chapter()?,
+        "edit" => {
+            o.change_rubric(read_changes(f)?)?
+            o.chapter()?
+        }
+        "page" => o.page()?,
+        "add_rite" => {
+            let key = o.add_rite(f)?
+            let out: Vec<(str, str)> = [("key", std.json.encode(key))]
+            for v in o.views() { out.push(v.clone()) }
+            json_object(out)
+        }
+        "remove_rite" => {
+            o.remove_rite(f)?
+            json_object(o.views())
+        }
+        // the program that started this program made these pages
+        "after_cast" => {
+            o.load()?
+            let out: Vec<(str, str)> = [("pages", if f.get("pages") is .Some(v) { v.encode() } else { "[]" })]
+            for v in o.views() { out.push(v.clone()) }
+            json_object(out)
+        }
+        _ => fail Error { message: "unknown op ${shown_json(f.get("op"))}" },
+    }
+}
+
+/// The answer of a new oracle to one line. For the tests.
+priv fn serve_answer(line: str) -> str needs { badbloodcad.Kernel, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error, std.sys.IoError } {
+    let o = box_oracle("")?
+    o.answer(line)
+}
+
+test "the request `views` gives the views of the chapter" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert serve_answer("{\"id\": 1, \"op\": \"views\"}")?.starts_with("{\"id\":1,\"ok\":true,\"data\":{\"title\":\"x\"")
+    }
+}
+
+test "the request `render` gives the path of a picture" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert serve_answer("{\"id\": 2, \"op\": \"render\", \"key\": \"sigil\", \"camera\": [0, 30], \"size\": 64}")?.starts_with("{\"id\":2,\"ok\":true,\"data\":{\"png\":\"/s/views/view-00001.png\"")
+    }
+}
+
+test "the request `save` gives the path of the saved views" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert serve_answer("{\"id\": 3, \"op\": \"save\", \"key\": \"sigil\", \"camera\": [0, 30]}")?.starts_with("{\"id\":3,\"ok\":true,\"data\":{\"visions\":")
+    }
+}
+
+test "the request `chapter` gives the data of the chapter, and the id can be a text" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert serve_answer("{\"id\": \"a\", \"op\": \"chapter\"}")?.starts_with("{\"id\":\"a\",\"ok\":true,\"data\":{\"file\":")
+    }
+}
+
+test "the request `edit` gives the chapter after the change" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert serve_answer("{\"id\": 4, \"op\": \"edit\", \"changes\": [{\"path\": [\"chapter\", \"title\"], \"value\": \"New\"}]}")?.starts_with("{\"id\":4,\"ok\":true,\"data\":{\"file\":\"/c/rubric.toml\",\"chapter\":{\"name\":\"x\",\"title\":\"New\"")
+    }
+}
+
+test "the request `page` gives the folder of the page" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert serve_answer("{\"id\": 5, \"op\": \"page\"}")?.starts_with("{\"id\":5,\"ok\":true,\"data\":{\"folder\":")
+    }
+}
+
+test "the request `add_rite` gives the key of the new rite and the views" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert serve_answer("{\"id\": 6, \"op\": \"add_rite\"}")?.starts_with("{\"id\":6,\"ok\":true,\"data\":{\"key\":\"rite:step-1\",\"title\":\"x\"")
+    }
+}
+
+test "the request `after_cast` gives the pages and the views" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert serve_answer("{\"id\": 7, \"op\": \"after_cast\", \"pages\": [\"/p\"]}")?.starts_with("{\"id\":7,\"ok\":true,\"data\":{\"pages\":[\"/p\"],\"title\":\"x\"")
+    }
+}
+
+test "the request `after_cast` without pages gives an empty list" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert serve_answer("{\"id\": 7, \"op\": \"after_cast\"}")?.starts_with("{\"id\":7,\"ok\":true,\"data\":{\"pages\":[],\"title\":\"x\"")
+    }
+}
+
+test "an unknown request is an error with its name" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert serve_answer("{\"id\": 8, \"op\": \"nothing\"}")?.starts_with("{\"id\":8,\"ok\":false,\"error\":\"unknown op 'nothing'\"}")
+    }
+}
+
+test "a request without `op` is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert serve_answer("{\"id\": 9}")?.starts_with("{\"id\":9,\"ok\":false,\"error\":\"unknown op None\"}")
+    }
+}
+
+test "a request with a wrong view key gives the error of the key" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert serve_answer("{\"id\": 10, \"op\": \"render\", \"key\": \"x\"}")?.starts_with("{\"id\":10,\"ok\":false,\"error\":\"'x' is not a view key")
+    }
+}
+
+test "a line that is not JSON gives an error without an id" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert serve_answer("not JSON")?.starts_with("{\"id\":null,\"ok\":false,\"error\":\"the request: ")
+    }
+}
+
+test "the request `remove_rite` gives the views without the rite" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        let _ = o.answer("{\"op\": \"add_rite\"}")
+        let answer = o.answer("{\"id\": 7, \"op\": \"remove_rite\", \"key\": \"rite:step-1\"}")
+        assert answer.starts_with("{\"id\":7,\"ok\":true,\"data\":{\"title\":\"x\"") && !answer.contains("step-1")
+    }
+}
+
+test "the request `after_cast` reads the rubric again" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        std.sys.Fs.write("/c/rubric.toml", std.bytes.of_str(read_text("/c/rubric.toml")?.replace("explode = 5", "explode = 8")))?
+        let _ = o.answer("{\"op\": \"after_cast\"}")
+        assert o.distance == 8.0
+    }
+}
+
+test "the request `divine` gives cameras for the view" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        assert o.answer("{\"id\": 11, \"op\": \"divine\", \"key\": \"talisman:lid\"}").starts_with("{\"id\":11,\"ok\":true,\"data\":{\"candidates\":[{\"camera\":[")
+    }
+}
+
+test "a good line has the id, `true`, and the data" { assert good_line("3", "[]") == "{\"id\":3,\"ok\":true,\"data\":[]}" }
+
+test "a bad line has the id, `false`, and the error as a JSON text" { assert bad_line("null", "a \"b\"") == "{\"id\":null,\"ok\":false,\"error\":\"a \\\"b\\\"\"}" }

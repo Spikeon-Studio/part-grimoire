@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# The Blood compiler in its container. It gets only the present folder, at the same path, and no network.
+# `part-grimoire` calls it to build the program of a chapter, so this computer needs no Blood compiler.
+# BADBLOODCAD_IMAGE is the image. `bin/part-grimoire` and the installed command set it.
+set -euo pipefail
+cpus="$(nproc)"
+if [ "$cpus" -gt 12 ]; then cpus=12; fi
+exec docker run --rm --network none --cpus "$cpus" --memory 12g --user "$(id -u):$(id -g)" -e HOME=/cache -e BLOOD_CC=/usr/bin/clang \
+    -v "${BADBLOODCAD_CACHE:-badbloodcad-cache}:/cache" -v "$PWD:$PWD" -w "$PWD" "$BADBLOODCAD_IMAGE" blood "$@"

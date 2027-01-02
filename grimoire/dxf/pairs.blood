@@ -1,0 +1,101 @@
+/// A DXF file is a list of pairs: a group code and a value, each on its own line.
+namespace grimoire
+
+priv struct Pairs {
+    priv text: str
+    /// The last handle. Each object of the file has its own handle, a hexadecimal number.
+    priv handle: u64
+}
+
+// The fixed handles: the tables are 1 to 9, and the root dictionary is A.
+priv const MODEL: str = "17"
+
+priv const PAPER: str = "1B"
+
+/// The layers and the lines have the handles after this one.
+priv const FREE: u64 = 0x30
+
+priv fn no_pairs() -> Pairs { Pairs { text: "", handle: FREE } }
+
+/// Add one pair.
+priv fn put(mut p: Pairs, code: u64, value: str) { p.text.push("$code\n$value\n") }
+
+/// Add many pairs: `0 SECTION|2 TABLES`. No value can have a `|`.
+priv fn put_all(mut p: Pairs, list: str) {
+    for pair in list.split("|") {
+        let at = std.text.find(pair, " ") ?? pair.len()
+        let value = if at < pair.len() { pair[at + 1..].clone() } else { "" }
+        p.text.push("${pair[..at]}\n$value\n")
+    }
+}
+
+/// The next free handle.
+priv fn next_handle(mut p: Pairs) -> str {
+    p.handle += 1
+    std.text.fmt_hex_u64_upper(p.handle, 1)
+}
+
+/// The pairs of a text. For the tests.
+priv fn read_pairs(text: str) -> Vec<(str, str)> {
+    let parts = text.split("\n")
+    let out: Vec<(str, str)> = []
+    let i: u64 = 0
+    while i + 1 < parts.len() {
+        out.push((parts[i].clone(), parts[i + 1].clone()))
+        i += 2
+    }
+    out
+}
+
+/// The values of all the pairs with this code. For the tests.
+priv fn values_of(text: str, code: str) -> Vec<str> { [p.1.clone() for p in read_pairs(text) if p.0 == code] }
+
+test "a DXF pair has the code and the value on two lines" {
+    let p = no_pairs()
+    put(mut p, 10, "2.5")
+    assert p.text == "10\n2.5\n"
+}
+
+test "the DXF writer adds each pair of a list at the end of the text" {
+    let p = no_pairs()
+    put(mut p, 10, "2.5")
+    put_all(mut p, "0 SECTION|2 A b|1 |3")
+    assert p.text == "10\n2.5\n0\nSECTION\n2\nA b\n1\n\n3\n\n"
+}
+
+test "a value in a list of DXF pairs can have a space" {
+    let p = no_pairs()
+    put_all(mut p, "2 A b")
+    assert p.text == "2\nA b\n"
+}
+
+test "a DXF pair with no value has an empty line" {
+    let p = no_pairs()
+    put_all(mut p, "1 |3")
+    assert p.text == "1\n\n3\n\n"
+}
+
+test "the first free DXF handle is after the fixed handles" {
+    let p = no_pairs()
+    assert next_handle(mut p) == "31"
+}
+
+/// The next handle after this one. For the tests.
+priv fn dxf_handle_after(handle: u64) -> str {
+    let p = Pairs { text: "", handle }
+    next_handle(mut p)
+}
+
+test "each new DXF handle is one more than the last one" {
+    let p = no_pairs()
+    let first = next_handle(mut p)
+    assert first == "31" && next_handle(mut p) == "32"
+}
+
+test "a DXF handle is a hexadecimal number with capital letters" { assert dxf_handle_after(0x39) == "3A" }
+
+test "a DXF handle can have three digits" { assert dxf_handle_after(0xFF) == "100" }
+
+test "the pairs of a DXF text keep an empty value" { assert read_pairs("0\nA\n2\n\n") == [("0", "A"), ("2", "")] }
+
+test "the values of a DXF code are in the order of the text" { assert values_of("0\nA\n2\nB\n0\nC\n", "0") == ["A", "C"] }

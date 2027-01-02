@@ -1,0 +1,76 @@
+/// The style of the pictures in the table [scrying].
+namespace grimoire
+
+priv fn read_style(row: Vec<toml.Entry>) -> Style {
+    let usual = Style {}
+    let dash = numbers(row, "dash")
+    Style {
+        supersample: number_or(row, "supersample", usual.supersample.to_f64()).to_u64()
+        margin: number_or(row, "margin", usual.margin)
+        background: text_or(row, "background", usual.background)
+        edge_color: text_or(row, "edge_color", usual.edge_color)
+        crease_angle: number_or(row, "crease_angle", usual.crease_angle)
+        lines: flag_or(row, "lines", usual.lines)
+        line_color: text_or(row, "line_color", usual.line_color)
+        line_width: number_or(row, "line_width", usual.line_width)
+        dash: if dash.is_empty() { usual.dash.clone() } else { dash }
+    }
+}
+
+/// The style of the pictures with these keys of [scrying].
+priv fn style_of(text: str) -> Style fails { toml.Error } { read_style(entries_of(text)?) }
+
+test "the usual dash of the lines in the pictures has 4 numbers" {
+    let style = style_of("")?
+    assert style.dash == [14.0, 4.0, 2.0, 4.0]
+}
+
+test "the usual style of the pictures is the style of the renderer" {
+    let (style, usual) = (style_of("")?, Style {})
+    assert style.supersample == usual.supersample && style.margin == usual.margin && style.background == usual.background
+}
+
+test "the key `supersample` of [scrying] sets the pixels for each pixel of a picture" {
+    let style = style_of("supersample = 3")?
+    assert style.supersample == 3
+}
+
+test "the key `margin` of [scrying] sets the margin of a picture" {
+    let style = style_of("margin = 0.1")?
+    assert style.margin == 0.1
+}
+
+test "the key `background` of [scrying] sets the color behind the parts" {
+    let style = style_of("background = '#ffffff'")?
+    assert style.background == "#ffffff"
+}
+
+test "the key `edge_color` of [scrying] sets the color of the edges" {
+    let style = style_of("edge_color = '#010203'")?
+    assert style.edge_color == "#010203"
+}
+
+test "the key `crease_angle` of [scrying] sets the angle of an edge" {
+    let style = style_of("crease_angle = 20")?
+    assert style.crease_angle == 20.0
+}
+
+test "the key `lines` of [scrying] removes the lines of the exploded views" {
+    let style = style_of("lines = false")?
+    assert !style.lines
+}
+
+test "the key `line_color` of [scrying] sets the color of the lines" {
+    let style = style_of("line_color = '#040506'")?
+    assert style.line_color == "#040506"
+}
+
+test "the key `line_width` of [scrying] sets the width of the lines" {
+    let style = style_of("line_width = 3")?
+    assert style.line_width == 3.0
+}
+
+test "the key `dash` of [scrying] sets the dash of the lines" {
+    let style = style_of("dash = [5, 2]")?
+    assert style.dash == [5.0, 2.0]
+}

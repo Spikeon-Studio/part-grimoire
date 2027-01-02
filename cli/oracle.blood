@@ -1,0 +1,73 @@
+/// The command `oracle`: the server for the scrying glass. The glass writes one request on each line of the input, and
+/// this program writes one answer on each line of the output.
+namespace grimoire_cli
+
+/// The longest request in bytes.
+priv const LONGEST_REQUEST: u64 = 16_777_216
+
+/// Answer the requests until the input closes. The result is the exit code.
+pub fn serve_glass(o: Options) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+    match try open_quiet(o) {
+        .Ok(s) => {
+            put_line(grimoire.good_line("0", "{\"ready\":true}"))
+            answer_all(mut s)
+            (move s).stop()
+            0
+        }
+        .Err(e) => {
+            put_line(grimoire.bad_line("0", e.message))
+            std.sys.Stdio.eprintln("\nERROR: ${e.message}")
+            1
+        }
+    }
+}
+
+/// Open the supervisor. The text of the compiler goes to the error output.
+priv fn open_quiet(o: Options) -> Supervisor needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { grimoire.Error } {
+    provide { ToErrors } { open_supervisor(o)? }
+}
+
+priv fn answer_all(mut s: Supervisor) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+    let reader = std.io.StdinLineReader.new(std.io.Options { max_line_bytes: LONGEST_REQUEST })
+    loop {
+        let line: Option<Option<str>> = try reader.next_line()
+        let .Some(.Some(text)) = line else { break }
+        if !std.text.trim(text).is_empty() { put_line(s.answer(text)) }
+    }
+}
+
+/// Write one line. If the reader of the output closed it, the input also closes.
+priv fn put_line(text: str) needs { std.sys.Stdio } { let _: Option<()> = try std.sys.Stdio.write_out_no_sigpipe(std.bytes.of_str("$text\n")) }
+
+/// The exit code, the output, and the errors of the server for a chapter that does not exist.
+priv fn oracle_error() -> (u8, str, str) fails { std.Malformed } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.Process.Test, std.sim.SimClockStore(), std.sim.SimClock, std.sys.Stdio.Capture } {
+        let code = serve_glass(small_cast())
+        (code, std.sys.Stdio.CaptureControl.stdout_text()?, std.sys.Stdio.CaptureControl.stderr_text()?)
+    }
+}
+
+test "a chapter with an error has no server" { assert oracle_error()?.0 == 1 }
+
+test "the glass gets the error of a chapter as the answer 0" { assert oracle_error()?.1 == "{\"id\":0,\"ok\":false,\"error\":\"/c: no rubric.toml or rubric.json found\"}\n" }
+
+test "the error of a chapter for the glass also goes to the error output" { assert oracle_error()?.2 == "\nERROR: /c: no rubric.toml or rubric.json found\n" }
+
+test "the server answers each line with the real compiler until the input closes" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        let o = oracle_chapter(folder)?
+        std.sys.Stdio.CaptureControl.feed_text("{\"id\": 1, \"op\": \"nothing\"}\n\n{\"id\": 2, \"op\": \"render\", \"key\": \"sigil\", \"camera\": [0, 0], \"size\": 64}\n{\"id\": 3, \"op\": \"reload\"}")
+        assert serve_glass(o) == 0
+        let lines = [l.clone() for l in std.sys.Stdio.CaptureControl.stdout_text()?.split("\n")]
+        assert lines.len() == 5
+        assert lines[0] == "{\"id\":0,\"ok\":true,\"data\":{\"ready\":true}}"
+        assert lines[1] == "{\"id\":1,\"ok\":false,\"error\":\"unknown op 'nothing'\"}"
+        assert lines[2].starts_with("{\"id\":2,\"ok\":true,\"data\":{\"png\":\"$folder.work/views/view-00001.png\"")
+        assert lines[3].starts_with("{\"id\":3,\"ok\":true,")
+        assert lines[4].is_empty()
+        assert std.sys.Stdio.CaptureControl.stderr_text()?.starts_with("compile the incantation — done\n")
+        remove_folder(folder)?
+        remove_folder("$folder.work")?
+    }
+}

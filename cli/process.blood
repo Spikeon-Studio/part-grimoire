@@ -1,0 +1,169 @@
+/// Start the compiler and the page program.
+namespace grimoire_cli
+
+/// Build the page program. The paths of the messages are the paths of the chapter, not of the workspace.
+pub fn build_program(work: str, chapter: str) needs { std.sys.Process } fails { grimoire.Error } {
+    let c = std.sys.command("blood")
+    c.args = ["build", "grimoire_page.main", "-o", "page.bin"]
+    c.cwd = work.clone()
+    c.timeout_ns = 600_000_000_000
+    let out = match try std.sys.Process.run_status(c) {
+        .Ok(o) => o,
+        .Err(e) => fail grimoire.Error { message: "can not run the compiler: $e" },
+    }
+    if is_success(out) { return }
+    fail grimoire.Error { message: "the chapter does not compile\n${chapter_paths("${out.stdout}${out.stderr}", chapter)}" }
+}
+
+priv fn is_success(o: std.sys.Output) -> bool { o.status is .Code { code } && code == 0 }
+
+/// Run the page program with a limit for its time and its memory, show its stages, and answer its questions. `chapter`
+/// is the folder of the chapter, for the messages. `work` is a folder for the files between the two programs. The result
+/// is the list of the lines for `scry`.
+pub fn run_program(program: str, args: Vec<str>, limits: Limits, chapter: str, work: str) -> Vec<str> needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { grimoire.Error } {
+    let child = start_child(program, args, limits, "$work/errors.txt")?
+    let deadline = std.sys.Clock.now() + limits.seconds * 1_000_000_000
+    let seen: Vec<str> = []
+    while true {
+        match try child.next(deadline) {
+            .Ok(.Text(t)) => grimoire.say(t),
+            .Ok(.Line(line)) if line.starts_with(grimoire.SEEN) => seen.push(line),
+            .Ok(.Line(line)) => {
+                // the work of a different program is not in the time of the chapter
+                let start = std.sys.Clock.now()
+                let answer = answer_question(line, scratch_folder(work))
+                deadline += std.sys.Clock.now() - start
+                let _: Option<()> = try child.answer(answer)
+            }
+            .Ok(.End) => break,
+            .Err(e) => {
+                (move child).stop()
+                fail grimoire.Error { message: if e.kind == .TimedOut { "the chapter did not stop in ${limits.seconds} s (--timeout)" } else { "can not read the page program: $e" } }
+            }
+        }
+    }
+    if (move child).end()? is .Some(message) { fail grimoire.Error { message: chapter_paths(message, chapter) } }
+    seen
+}
+
+/// The folder for the files that go to the slicer and come from it.
+priv fn scratch_folder(work: str) -> str { "$work/print" }
+
+/// The message of a shell command that runs as the page program.
+priv fn run_message(script: str, limits: Limits, work: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    match try run_program("/bin/sh", ["-c", script.clone()], limits, "/home/c", work) {
+        .Ok(_) => "",
+        .Err(e) => e.message,
+    }
+}
+
+test "the compiler builds the workspace, and its messages have the path of the chapter" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        let o = small_home_options(folder, small_cast())?
+        write_small_chapter(o.chapter, "namespace x\n\npub fn talismans() { none() }\n")?
+        let c = read_chapter(o.chapter)?
+        make_workspace(o.work, o.home, c.sources, plan_of(c.rubric, c.sources, c.name)?)?
+        let result = try build_program(o.work, "/my/c")
+        remove_folder(folder)?
+        let .Err(e) = result else { assert false }
+        assert e.message.starts_with("the chapter does not compile\n")
+        assert e.message.contains("/my/c/x.blood")
+    }
+}
+
+test "a program with the exit code 0 is a success" { assert is_success(test_output(0, "")) }
+
+test "a program with the exit code 1 is not a success" { assert !is_success(test_output(1, "")) }
+
+test "the files for the slicer are in the folder `print` of the workspace" { assert scratch_folder("/w") == "/w/print" }
+
+/// The message of a shell script that runs as the page program with this time limit and 2 GB, and the text that it shows.
+priv fn process_message(script: str, seconds: u64 = 20) -> (str, str) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        std.sys.Fs.make_dir_all(folder)?
+        let message = run_message(script, Limits { seconds, gigabytes: 2 }, folder)
+        remove_folder(folder)?
+        (message, std.sys.Stdio.CaptureControl.stdout_text()?)
+    }
+}
+
+test "a page program without an error has no message" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert process_message("exit 0")?.0 == ""
+    }
+}
+
+test "the errors of a page program are in its workspace" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        std.sys.Fs.make_dir_all(folder)?
+        let _ = run_message("echo a >&2", Limits { seconds: 20, gigabytes: 2 }, folder)
+        let errors = grimoire.read_text("$folder/errors.txt")?
+        remove_folder(folder)?
+        assert errors == "a\n"
+    }
+}
+
+test "a page program has a limit for its memory" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert process_message("[ $$(ulimit -v) = 2097152 ]")?.0 == ""
+    }
+}
+
+test "a page program gets no environment" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert process_message("[ -z \"$$HOME\" ]")?.0 == ""
+    }
+}
+
+test "the error of a page program is the message" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert process_message("echo 'ERROR: bad' >&2; exit 1")?.0 == "bad"
+    }
+}
+
+test "the message of a page program that stops with a trap has the path of the chapter" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let (message, _) = process_message("echo 'trap at chapter/a.blood:1' >&2; exit 101")?
+        assert message == "the chapter stopped with a trap\ntrap at /home/c/a.blood:1"
+    }
+}
+
+test "a page program that does not stop gives a message with the time limit" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let (message, _) = process_message("sleep 5", 1)?
+        assert message == "the chapter did not stop in 1 s (--timeout)"
+    }
+}
+
+test "the text of a page program goes to the output, and its question gets an answer" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let (message, text) = process_message("printf 'one\\n\\001{\"ask\": \"x\"}\\n'; read a; echo \"$$a\"")?
+        assert message == ""
+        assert text == "one\n{\"ok\":false,\"error\":\"there is no question 'x'\"}\n"
+    }
+}
+
+test "the lines for scry are the result of a page program" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Env.Test, std.sys.SystemFs, std.sys.Stdio.Capture } {
+        assert run_program("/bin/sh", ["-c", "printf '\\001{\"seen\":1}\\n'"], Limits { seconds: 20, gigabytes: 2 }, "/c", "/tmp")? == ["{\"seen\":1}"]
+    }
+}
+
+test "the time for an answer is not in the time of the page program" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Env.Test, std.sys.SystemFs, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        write_script("$folder/jev", "sleep 3.5")?
+        std.sys.Env.TestControl.set("PART_GRIMOIRE_JEV", "$folder/jev")
+        let order = std.json.encode(grimoire.JevOrder { text: "", pictures: [] })
+        let message = run_message("printf '\\001{\"ask\": \"jev\", \"data\": $order}\\n'; read a", Limits { seconds: 3, gigabytes: 2 }, folder)
+        remove_folder(folder)?
+        assert message == ""
+    }
+}
+
+test "the compiler does not start in a folder that does not exist" {
+    provide { std.sys.SystemProcess } { assert failure_text(try build_program("/does/not/exist", "/c")) == "can not run the compiler: /does/not/exist: No such file or directory" }
+}

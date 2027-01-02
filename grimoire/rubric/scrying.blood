@@ -1,0 +1,195 @@
+/// The table [scrying] of the rubric: how the cast makes the pictures.
+namespace grimoire
+
+pub struct Scrying {
+    /// The view of a picture that has no view of its own.
+    pub view: ViewSpec
+    /// The camera search: `off`, `fit`, or `jev`.
+    pub auto: str
+    /// The path of the Jev script in the rubric. `check_outputs` refuses it.
+    pub jev: str
+    /// The number of the best cameras that Jev selects from.
+    pub candidates: u64
+    /// The renderer: `auto`, `soft`, or `gl`.
+    pub renderer: str
+    /// The longer side of an exploded view in pixels.
+    pub size: f64
+    /// The sides of the picture of the part and of each talisman in pixels.
+    pub sigil_size: f64
+    pub style: Style
+}
+
+/// The camera of a rubric that has no camera.
+priv const DEFAULT_CAMERA: (f64, f64) = (-50.0, 30.0)
+
+/// Read [scrying], and the views in its tables and in the rites.
+priv fn read_scrying(raw: Vec<toml.Entry>, file: str) -> (Scrying, Vec<(str, ViewSpec)>) fails { Error } {
+    let all = table(raw, "scrying", file)?
+    let views: Vec<(str, ViewSpec)> = []
+    for e in table(raw, "rites", file)? { if e.value is .Table(row) { views.push(("rite:${e.key}", read_view(row))) } }
+    for (name, list) in [("sigil", view_keys()), ("unveiling", unveiling_keys())] {
+        let at = Place { file: file.clone(), table: "[scrying.$name]" }
+        let row = rows(find_value(all, name), at)?
+        check_table(row, list, at)?
+        views.push((name.clone(), read_view(row)))
+    }
+    for e in rows(find_value(all, "talismans"), Place { file: file.clone(), table: "[scrying.talismans]" })? {
+        let at = Place { file: file.clone(), table: "[scrying.talismans.\"${e.key}\"]" }
+        let row = rows(.Some(e.value.clone()), at)?
+        check_table(row, view_keys(), at)?
+        views.push(("talisman:${e.key}", read_view(row)))
+    }
+    let tables: Vec<str> = ["sigil", "unveiling", "talismans"]
+    let row = [e.clone() for e in all if !tables.contains(e.key)]
+    let at = Place { file: file.clone(), table: "[scrying]" }
+    check_table(row, scrying_keys(), at)?
+    check_scrying(row, at)?
+    let view = read_view(row).over(ViewSpec { camera: .Some(DEFAULT_CAMERA), zoom: .Some(1.0) })
+    let scrying = Scrying {
+        view, auto: text_or(row, "auto", "off"), jev: text_or(row, "jev", ""), candidates: number_or(row, "candidates", 4.0).to_u64(), renderer: text_or(row, "renderer", "auto"), size: number_or(row, "size", 1200.0),
+        sigil_size: number_or(row, "sigil_size", 600.0), style: read_style(row),
+    }
+    (scrying, views)
+}
+
+/// The values of [scrying] in this text.
+priv fn scrying_of(text: str) -> Scrying fails { Error, toml.Error } {
+    let (s, _) = read_scrying(entries_of(text)?, "r.toml")?
+    s
+}
+
+test "an error in [scrying] starts with the name of the file" {
+    assert error_message(try read_scrying(entries_of("scrying = 3")?, "other.toml")) == "other.toml: [scrying] must be a table"
+}
+
+test "the usual camera of the pictures is (-50, 30)" {
+    let s = scrying_of("")?
+    assert s.view.camera == .Some((-50.0, 30.0))
+}
+
+test "the usual zoom of the pictures is 1" {
+    let s = scrying_of("")?
+    assert s.view.zoom == .Some(1.0)
+}
+
+test "the usual view of the pictures has no distance for the exploded views" {
+    let s = scrying_of("")?
+    assert s.view.explode is .None
+}
+
+test "the usual camera search of the pictures is off" {
+    let s = scrying_of("")?
+    assert s.auto == "off"
+}
+
+test "the usual renderer of the pictures is `auto`" {
+    let s = scrying_of("")?
+    assert s.renderer == "auto"
+}
+
+test "the usual size of an exploded view is 1200 pixels" {
+    let s = scrying_of("")?
+    assert s.size == 1200.0
+}
+
+test "the usual size of the sigil is 600 pixels" {
+    let s = scrying_of("")?
+    assert s.sigil_size == 600.0
+}
+
+test "Jev usually selects from 4 cameras" {
+    let s = scrying_of("")?
+    assert s.candidates == 4
+}
+
+test "[scrying] has no usual script for Jev" {
+    let s = scrying_of("")?
+    assert s.jev == ""
+}
+
+test "the pictures have no views of their own if the rubric gives none" {
+    let (_, views) = read_scrying([], "r.toml")?
+    assert views.all({ v => v.1.is_empty() })
+}
+
+test "the key `camera` of [scrying] sets the camera of the pictures" {
+    let s = scrying_of("[scrying]\ncamera = [-35, 28]")?
+    assert s.view.camera == .Some((-35.0, 28.0))
+}
+
+test "the pictures keep the usual zoom if [scrying] has only a camera" {
+    let s = scrying_of("[scrying]\ncamera = [-35, 28]")?
+    assert s.view.zoom == .Some(1.0)
+}
+
+test "the key `explode` of [scrying] sets the distance of the exploded views" {
+    let s = scrying_of("[scrying]\nexplode = 5")?
+    assert s.view.explode == .Some(5.0)
+}
+
+test "the key `size` of [scrying] sets the size of an exploded view" {
+    let s = scrying_of("[scrying]\nsize = 1000")?
+    assert s.size == 1000.0
+}
+
+test "the key `sigil_size` of [scrying] sets the size of the sigil" {
+    let s = scrying_of("[scrying]\nsigil_size = 300")?
+    assert s.sigil_size == 300.0
+}
+
+test "the key `auto` of [scrying] selects the camera search" {
+    let s = scrying_of("[scrying]\nauto = \"fit\"")?
+    assert s.auto == "fit"
+}
+
+test "the key `renderer` of [scrying] selects the renderer" {
+    let s = scrying_of("[scrying]\nrenderer = \"soft\"")?
+    assert s.renderer == "soft"
+}
+
+test "the key `candidates` of [scrying] sets the number of cameras for Jev" {
+    let s = scrying_of("[scrying]\ncandidates = 7")?
+    assert s.candidates == 7
+}
+
+test "the key `jev` of [scrying] gives the script for Jev" {
+    let s = scrying_of("[scrying]\njev = \"./x\"")?
+    assert s.jev == "./x"
+}
+
+test "the style of the pictures comes from [scrying]" {
+    let s = scrying_of("[scrying]\nmargin = 0.1")?
+    assert s.style.margin == 0.1
+}
+
+/// The views of a rubric with one view of each kind.
+priv fn scrying_views() -> Vec<(str, ViewSpec)> fails { Error, toml.Error } {
+    let text = "[rites.lid]\ncamera = [1, 2]\n[scrying.sigil]\nzoom = 1.05\n[scrying.unveiling]\nexplode = 7\n[scrying.talismans.lid]\ncenter = [1, 2, 3]"
+    let (_, views) = read_scrying(entries_of(text)?, "r.toml")?
+    views
+}
+
+test "the views of the rubric are the rites, the sigil, the exploded view, and the talismans" {
+    let views = scrying_views()?
+    assert [v.0.clone() for v in views] == ["rite:lid", "sigil", "unveiling", "talisman:lid"]
+}
+
+test "the view of a rite comes from its table in [rites]" {
+    let views = scrying_views()?
+    assert find_view(views, "rite:lid").camera == .Some((1.0, 2.0))
+}
+
+test "the view of the sigil comes from [scrying.sigil]" {
+    let views = scrying_views()?
+    assert find_view(views, "sigil").zoom == .Some(1.05)
+}
+
+test "the view of all the rites comes from [scrying.unveiling]" {
+    let views = scrying_views()?
+    assert find_view(views, "unveiling").explode == .Some(7.0)
+}
+
+test "the view of a talisman comes from [scrying.talismans]" {
+    let views = scrying_views()?
+    assert find_view(views, "talisman:lid").center == .Some((1.0, 2.0, 3.0))
+}

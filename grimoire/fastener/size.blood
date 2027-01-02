@@ -1,0 +1,133 @@
+/// One size of screw, for example M3 or #6. All the dimensions are in mm.
+namespace grimoire
+
+@derive(Copy)
+pub struct HeadSize {
+    pub d: f64
+    pub h: f64
+    /// The size of the hex key.
+    pub key: f64
+}
+
+pub struct Size {
+    pub name: str
+    pub d: f64
+    /// The pitch of the coarse thread and of the fine thread.
+    pub coarse: f64
+    pub fine: f64
+    pub socket: HeadSize
+    pub short_socket: HeadSize
+    pub button: HeadSize
+    pub countersunk: HeadSize
+    pub grub_key: f64
+    /// The distance between two flat sides, and the height.
+    pub hex_nut: (f64, f64)
+    pub square_nut: (f64, f64)
+    /// The inner diameter, the outer diameter, and the thickness.
+    pub washer: (f64, f64, f64)
+    /// The outer diameter, the length, and the diameter of the hole in the plastic.
+    pub insert: (f64, f64, f64)
+    /// The hole that the screw goes through freely.
+    pub clearance: f64
+    /// The threads per inch of an imperial size: coarse and fine.
+    pub tpi: Option<(u32, u32)>
+}
+
+pub fn Size.head(s: Size, head: Head) -> HeadSize {
+    match head {
+        .Grub => HeadSize { d: s.d, h: 0.0, key: s.grub_key },
+        .Socket => s.socket,
+        .ShortSocket => s.short_socket,
+        .Button => s.button,
+        .Countersunk => s.countersunk,
+    }
+}
+
+pub fn Size.pitch(s: Size, thread: Thread) -> f64 { if thread == .Coarse { s.coarse } else { s.fine } }
+
+/// The diameter of the hole in printed plastic in which the screw cuts its own thread.
+pub fn Size.pilot(s: Size, tip: Tip, thread: Thread) -> f64 {
+    rounded(if tip == .SelfTapping { 0.8 * s.d } else { s.d - 0.8 * s.pitch(thread) }, 2)
+}
+
+/// The name of the thread: M3, M3x0.35, #6-32, or 1/4-20.
+priv fn thread_label(s: Size, thread: Thread) -> str {
+    if s.tpi is .Some((coarse, fine)) { return "${s.name}-${if thread == .Coarse { coarse } else { fine }}" }
+    if thread == .Coarse { s.name.clone() } else { "${s.name}x${general(s.fine)}" }
+}
+
+/// The size M3. For the tests.
+priv fn fastener_size_m3() -> Size fails { Error } { System.Metric.size("M3")? }
+
+test "an M3 socket head has a height of 3 mm" { assert fastener_size_m3()?.head(.Socket).h == 3.0 }
+
+test "an M3 short socket head has a height of 2 mm" { assert fastener_size_m3()?.head(.ShortSocket).h == 2.0 }
+
+test "an M3 button head has a height of 1.65 mm" { assert fastener_size_m3()?.head(.Button).h == 1.65 }
+
+test "an M3 countersunk head has a diameter of 6.72 mm" { assert fastener_size_m3()?.head(.Countersunk).d == 6.72 }
+
+test "a grub screw has the diameter of its thread as its head" { assert fastener_size_m3()?.head(.Grub).d == 3.0 }
+
+test "a grub screw has a head with no height" { assert fastener_size_m3()?.head(.Grub).h == 0.0 }
+
+test "an M3 grub screw has a hex key of 1.5 mm" { assert fastener_size_m3()?.head(.Grub).key == 1.5 }
+
+test "the pitch of a coarse M3 thread is 0.5 mm" { assert fastener_size_m3()?.pitch(.Coarse) == 0.5 }
+
+test "the pitch of a fine M3 thread is 0.35 mm" { assert fastener_size_m3()?.pitch(.Fine) == 0.35 }
+
+test "the pilot hole of a coarse M3 screw is 2.6 mm wide" { assert fastener_size_m3()?.pilot(.Flat, .Coarse) == 2.6 }
+
+test "the pilot hole of a fine M3 screw is 2.72 mm wide" { assert fastener_size_m3()?.pilot(.Flat, .Fine) == 2.72 }
+
+test "the pilot hole of a self-tapping M3 screw is 2.4 mm wide" { assert fastener_size_m3()?.pilot(.SelfTapping, .Coarse) == 2.4 }
+
+test "the name of a coarse metric thread has only the size" { assert thread_label(fastener_size_m3()?, .Coarse) == "M3" }
+
+test "the name of a fine metric thread has the pitch" { assert thread_label(fastener_size_m3()?, .Fine) == "M3x0.35" }
+
+test "the name of a coarse imperial thread has the threads per inch" { assert thread_label(System.Imperial.size("#6")?, .Coarse) == "#6-32" }
+
+test "the name of a fine imperial thread has the threads per inch" { assert thread_label(System.Imperial.size("#6")?, .Fine) == "#6-40" }
+
+/// The sum of all the numbers of a size. Each number has its own weight, so that one wrong number changes the sum. For
+/// the tests.
+priv fn weighted_sum(s: Size) -> f64 {
+    let all: Vec<f64> = [s.d, s.coarse, s.fine]
+    for h in [s.socket, s.short_socket, s.button, s.countersunk] { for v in [h.d, h.h, h.key] { all.push(v) } }
+    all.push(s.grub_key)
+    for v in [s.hex_nut.0, s.hex_nut.1, s.square_nut.0, s.square_nut.1] { all.push(v) }
+    for t in [s.washer, s.insert] { for v in [t.0, t.1, t.2] { all.push(v) } }
+    all.push(s.clearance)
+    let sum: f64 = 0.0
+    for i in 0..all.len() { sum += (i + 1).to_f64() * all[i] }
+    sum
+}
+
+/// Compare all the numbers of a system with the sums of the Python version. For the tests.
+priv fn has_sums(sizes: Vec<Size>, want: Vec<f64>) -> bool {
+    sizes.len() == want.len() && [i for i in 0..want.len()].all({ i => std.f64.abs(weighted_sum(sizes[i]) - want[i]) < 1e-3 })
+}
+
+priv fn total_length(s: System) -> f64 fails { Error } {
+    let sum: f64 = 0.0
+    for l in s.lengths() { sum += read_number(l)? }
+    sum
+}
+
+test "weighted_sum multiplies each number of a size by its position" { assert std.f64.abs(weighted_sum(System.Metric.size("M2")?) - 923.35) < 1e-9 }
+
+test "has_sums accepts a size with its sum" { assert has_sums([System.Metric.size("M2")?], [923.35]) }
+
+test "has_sums accepts two empty lists" { assert has_sums([], []) }
+
+test "has_sums refuses a sum that is 0.01 too large" { assert !has_sums([System.Metric.size("M2")?], [923.36]) }
+
+test "has_sums refuses a size with no sum" { assert !has_sums([System.Metric.size("M2")?], []) }
+
+test "has_sums refuses a sum with no size" { assert !has_sums([], [923.35]) }
+
+test "total_length adds the metric lengths in mm" { assert total_length(.Metric)? == 990.5 }
+
+test "total_length adds the imperial lengths in inches" { assert total_length(.Imperial)? == 19.6875 }

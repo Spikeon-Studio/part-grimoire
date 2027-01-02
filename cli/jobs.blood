@@ -1,0 +1,75 @@
+/// The pages that a cast makes: one for each aspect that agrees with the filters.
+namespace grimoire_cli
+
+/// One page to make: the number of its aspect, and its folder.
+pub struct PageJob {
+    priv aspect: u64
+    priv tag: str
+    priv folder: str
+}
+
+/// The pages for the aspects that agree with the filters.
+priv fn select_jobs(rubric: grimoire.Rubric, filters: Vec<(str, str)>, pages: str) -> Vec<PageJob> fails { grimoire.Error } {
+    let out: Vec<PageJob> = []
+    let aspects = grimoire.each_aspect(rubric.aspects)
+    for i in 0..aspects.len() {
+        if !aspects[i].agrees(filters) { continue }
+        let tag = aspects[i].tag()
+        // the tag is a part of the name of a folder
+        if tag.contains("/") { fail grimoire.Error { message: "the aspect $tag can not be the name of a folder, because it has a \"/\"" } }
+        out.push(PageJob { aspect: i, tag: tag.clone(), folder: "$pages/${grimoire.slug(rubric.chapter.name)}$tag" })
+    }
+    if out.is_empty() { fail grimoire.Error { message: "no aspect agrees with ${std.text.join(["${f.0}=${f.1}" for f in filters], ", ")}" } }
+    out
+}
+
+/// True if the page has the same build hash.
+priv fn is_done(folder: str, seal: str) -> bool needs { std.sys.Fs } {
+    let text: Option<str> = try grimoire.read_text("$folder/build.json")
+    text is .Some(t) && t.contains("\"build_hash\": \"$seal\"")
+}
+
+/// A rubric with two axes. For the tests.
+priv fn axes_rubric() -> grimoire.Rubric fails { grimoire.Error } {
+    grimoire.read_rubric("[chapter]\nname = \"X y\"\nversion = \"1\"\nincantation = \"x.blood\"\n[aspects]\nsize = [1, 2]\nend = ['a', 'b']\n", "r.toml")?
+}
+
+/// The folders of the pages in `/p` for the `axes_rubric` and these filters.
+priv fn job_folders(filters: Vec<(str, str)>) -> Vec<str> fails { grimoire.Error } { [j.folder.clone() for j in select_jobs(axes_rubric()?, filters, "/p")?] }
+
+test "without a filter each aspect has a page" {
+    assert job_folders([])? == ["/p/x-y--size-1--end-a", "/p/x-y--size-1--end-b", "/p/x-y--size-2--end-a", "/p/x-y--size-2--end-b"]
+}
+
+test "a filter selects the pages of the aspects that agree with it" { assert job_folders([("size", "2")])? == ["/p/x-y--size-2--end-a", "/p/x-y--size-2--end-b"] }
+
+test "a page has the number of its aspect in the list of all the aspects" {
+    assert [j.aspect for j in select_jobs(axes_rubric()?, [("size", "2")], "/p")?] == [2, 3]
+}
+
+test "a page has the tag of its aspect" { assert select_jobs(axes_rubric()?, [("size", "2")], "/p")?[1].tag == "--size-2--end-b" }
+
+test "filters that agree with no aspect are an error with the filters" {
+    let .Err(e) = try select_jobs(axes_rubric()?, [("size", "3"), ("end", "a")], "/p") else { assert false }
+    assert e.message == "no aspect agrees with size=3, end=a"
+}
+
+test "an aspect with a `/` can not have a page" {
+    let bad = grimoire.read_rubric("[chapter]\nname = \"x\"\nversion = \"1\"\nincantation = \"x.blood\"\n[aspects]\nend = ['/../../x']\n", "r.toml")?
+    let .Err(e) = try select_jobs(bad, [], "/p") else { assert false }
+    assert e.message.contains("can not be the name of a folder")
+}
+
+/// True if the page `/p` with the build hash `abc` is done for this folder and this hash.
+priv fn job_done(folder: str, seal: str) -> bool fails { std.sys.IoError } {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_test_file("/p/build.json", "{\n  \"build_hash\": \"abc\",\n}")?
+        is_done(folder, seal)
+    }
+}
+
+test "a page with the same build hash is done" { assert job_done("/p", "abc")? }
+
+test "a page with a different build hash is not done" { assert !job_done("/p", "abd")? }
+
+test "a folder without a build record is not done" { assert !job_done("/q", "abc")? }

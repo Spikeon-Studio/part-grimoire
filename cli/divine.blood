@@ -1,0 +1,79 @@
+/// The command `divine`: find the cameras of the pictures.
+namespace grimoire_cli
+
+/// Find the cameras of the pictures of the first aspect, and write them to `visions.toml` in the folder of the chapter.
+/// `everything` also replaces the cameras that a person selected. `o.auto` is `fit` or `jev`.
+pub fn divine(o: Options, everything: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock } fails { grimoire.Error } {
+    let c = read_chapter(o.chapter)?
+    check_options(o, c)?
+    let jobs = select_jobs(c.rubric, o.filters, "")?
+    let program = make_program(o, c)?
+    let work: grimoire.Work = if everything { .AllCameras } else { .Cameras }
+    let args = grimoire.JobArgs { file: c.file.clone(), folder: "", aspect: jobs[0].aspect, seal: "", allow_mesh: true, work, auto: if o.auto.is_empty() { "fit" } else { o.auto.clone() }, library: o.library.clone() }
+    let _ = run_program(program, args.to_list(), o.limits, c.folder, o.work)?
+}
+
+test "divine refuses a renderer that the program does not have" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.Process.Test, std.sim.SimClockStore(), std.sim.SimClock, std.sys.Stdio.Capture } {
+        write_small_chapter("/c", "namespace x\n\npub fn talismans() {}\n")?
+        let .Err(e) = try divine(Options { renderer: "cpu", ..small_cast() }, false) else { assert false }
+        assert e.message == "--renderer cpu: use auto, gl, soft"
+    }
+}
+
+test "divine gives its options to the page program" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        divine(small_home_options(folder, Options { auto: "jev", library: "/l", filters: [("n", "2")], ..small_cast() })?, true)?
+        assert small_home_shown(folder, [0, 2, 5, 8, 9])? == ["F/c/rubric.toml", "1", "all-cameras", "jev", "/l"]
+    }
+}
+
+test "divine usually finds the missing cameras of the first aspect with the search fit" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        divine(small_home_options(folder, small_cast())?, false)?
+        assert small_home_shown(folder, [2, 5, 8, 9])? == ["0", "cameras", "fit", ""]
+    }
+}
+
+test "divine makes its workspace in the folder of the options" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.Process.Test, std.sim.SimClockStore(), std.sim.SimClock, std.sys.Stdio.Capture } {
+        write_small_chapter("/c", "namespace x\n\npub fn talismans() {}\n")?
+        write_test_file("/g/package.lock", "")?
+        let .Err(e) = try divine(small_cast(), false) else { assert false }
+        assert e.message.starts_with("can not make the workspace /w: ")
+    }
+}
+
+/// Write a chapter for `divine` on the real disk, and give the options for its aspect `n=2`. The rubric has a camera for
+/// the talisman `a`, and it wants all the files.
+priv fn camera_chapter(folder: str) -> Options needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    write_test_file("$folder/rubric.toml", "[chapter]\nname = \"x\"\nversion = \"1\"\nincantation = \"x.blood\"\n[scrying.talismans.a]\ncamera = [1, 2]\n[aspects]\nn = [1, 2]\n")?
+    write_test_file("$folder/x.blood", CHAPTER_CODE)?
+    Options { chapter: folder.clone(), filters: [("n", "2")], home: std.sys.Env.var("GRIMOIRE_HOME") ?? "", work: "$folder.work", ..small_cast() }
+}
+
+test "divine finds only the cameras that a person did not select, and makes no page" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        divine(camera_chapter(folder)?, false)?
+        let text = std.sys.Stdio.CaptureControl.stdout_text()?
+        assert text.starts_with("compile the incantation — done\n[1/2] talismans — ")
+        assert text.contains("divining with fit\n  sigil: fit camera [")
+        assert [v.0.clone() for v in grimoire.read_visions(grimoire.read_text("$folder/visions.toml")?, "v")?] == ["sigil"]
+        assert !std.sys.Fs.exists("$folder/pages")?
+        remove_folder(folder)?
+        remove_folder("$folder.work")?
+    }
+}
+
+test "divine can also replace the cameras that a person selected" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        divine(camera_chapter(folder)?, true)?
+        assert grimoire.read_visions(grimoire.read_text("$folder/visions.toml")?, "v")?.len() == 2
+        remove_folder(folder)?
+        remove_folder("$folder.work")?
+    }
+}

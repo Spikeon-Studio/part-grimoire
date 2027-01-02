@@ -1,0 +1,194 @@
+/// The page text, `README.md`.
+namespace grimoire
+
+/// The facts that the page text shows, but that are not in the rubric.
+pub struct PageFacts {
+    pub build: Build
+    pub bound: Bound
+    pub bom: Bom
+    /// The size of the assembled part.
+    pub size: str
+    pub parts: Vec<PartFiles>
+    pub files: Vec<PageFile>
+}
+
+pub fn page_text(f: PageFacts) -> str {
+    let sections: Vec<str> = [
+        heading_text(f.build, f.files), facts_text(f), parts_text(f.parts, f.files), bom_text(f.bom), pauses_text(f.bound.pauses, f.files), rites_text(f.bound, f.build.rubric, f.files),
+        files_text(f.files), "Made by part-grimoire. Build hash: `${f.build.seal[..std.num.min(f.build.seal.len(), 12)]}`.\n",
+    ]
+    std.text.join([s.clone() for s in sections if !s.is_empty()], "\n")
+}
+
+/// The title, the version, and the description. The title has the values of the aspect.
+priv fn heading_text(b: Build, files: Vec<PageFile>) -> str {
+    let c = b.rubric.chapter
+    let aspect = std.text.join(["${e.key}-${plain(e.value)}" for e in b.aspect.values], ", ")
+    let byline = "Version ${c.version}"
+    if !c.author.is_empty() { byline.push(" · by ${c.author}") }
+    if !c.license.is_empty() { byline.push(" · license ${c.license}") }
+    let out = "# ${c.title}${if aspect.is_empty() { "" } else { " $aspect" }}\n\n$byline\n"
+    if !c.url.is_empty() { out.push("\n<${c.url}>\n") }
+    if !c.description.is_empty() { out.push("\n${c.description}\n") }
+    if has_file(files, THUMBNAIL) { out.push("\n![${c.title}]($THUMBNAIL)\n") }
+    let guide = if has_file(files, GUIDE_PDF) { GUIDE_PDF.clone() } else if has_file(files, GUIDE_HTML) { GUIDE_HTML.clone() } else { "" }
+    if !guide.is_empty() { out.push("\nGet the [assembly guide]($guide) to print.\n") }
+    out
+}
+
+priv fn facts_text(f: PageFacts) -> str {
+    let out = "## Specifications\n\n| Property | Value |\n| --- | --- |\n| Overall size | ${f.size} |\n"
+    out.push("| Printed parts | ${f.bom.printed_count()} |\n")
+    out.push("| Filament (${f.build.rubric.materia.name}, solid volume, 100 % infill) | ${fixed(f.bom.grams(), 1)} g |\n")
+    out.push("| Cost of the parts | ${dollars(f.bom.total())} |\n")
+    for e in f.build.aspect.values { out.push("| ${e.key} | ${plain(e.value)} |\n") }
+    if f.build.print is .Some(p) && p.times is .Some(t) {
+        out.push("| Print time (${f.build.rubric.manifestation.printer}) | ${t.text()} |\n| Filament from the slicer | ${fixed(t.grams, 1)} g |\n")
+    }
+    let unpriced = f.bom.unpriced()
+    if !unpriced.is_empty() { out.push("\n> These parts have no price: ${std.text.join(unpriced, ", ")}.\n") }
+    out
+}
+
+priv fn has_file(files: Vec<PageFile>, path: str) -> bool { files.any({ f => f.path == path }) }
+
+priv fn bom_text(b: Bom) -> str {
+    "## Bill of materials\n\n${b.markdown()}\nGet the bill of materials as [CSV](bom.csv) or [JSON](bom.json).\n"
+}
+
+/// The facts of a chapter with one rite. For the tests.
+priv fn test_facts(tables: str) -> PageFacts needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error, toml.Error } {
+    let bound = test_bound()?
+    let rubric = test_rubric(tables)?
+    let bom = Bom { lines: [test_line("a", true, 2, .Some(0.5)), test_line("pin", false, 1, .None)] }
+    PageFacts {
+        build: Build { rubric, aspect: Aspect { values: entries_of("size = 10\nend = 'x'")? }, seal: "0123456789abcdef", warnings: [] },
+        bound: Bound { rites: [Rite { key: "r", title: "", text: "", camera: .None }], ..bound },
+        bom, size: "S",
+        parts: [PartFiles { name: "a", size: "P", grams: .Some(1.25), links: [("stl", "a.stl"), ("dxf", "a.dxf")] }],
+        files: [PageFile { path: "a.stl", bytes: [], note: "mesh" }, PageFile { path: "a.dxf", bytes: [], note: "outline" }],
+    }
+}
+
+priv fn test_file(path: str) -> PageFile { PageFile { path: path.clone(), bytes: [], note: "" } }
+
+test "the page text has a heading for each section" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = page_text(test_facts("")?)
+        let headings = [l.clone() for l in text.split("\n") if l.starts_with("#")]
+        assert headings == [
+            "# x size-10, end-x", "## Specifications", "## Printed parts", "## Bill of materials", "## Assembly", "### Step 1: r", "## Contents of this page",
+        ]
+    }
+}
+
+test "the page text has the table of the printed parts" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = page_text(test_facts("")?)
+        assert text.contains("\n| a |  | P | 1.2 g | [STL](a.stl) · [DXF](a.dxf) |\n")
+    }
+}
+
+test "the page text ends with the first 12 digits of the build hash" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = page_text(test_facts("")?)
+        assert text.ends_with("| outline |\n\nMade by part-grimoire. Build hash: `0123456789ab`.\n")
+    }
+}
+
+test "the page text has one empty line between two sections" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = page_text(test_facts("")?)
+        assert !text.contains("\n\n\n")
+    }
+}
+
+/// The page text of `test_facts` with a pause for a nut.
+priv fn text_with_pause() -> str needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error, toml.Error } {
+    let facts = test_facts("")?
+    facts.bound.pauses.push(Pause { talisman: "a", z: 2.0, top: 2.0, items: ["nut"], parts: [] })
+    page_text(facts)
+}
+
+test "the page text has the pauses of the print after the bill of materials" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert text_with_pause()?.contains(".\n\n## During the print\n")
+    }
+}
+
+test "the page text has the pauses of the print before the assembly" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert text_with_pause()?.contains("- 1 × nut\n\n## Assembly\n")
+    }
+}
+
+/// The start of the page text for a chapter with these keys.
+priv fn text_heading(keys: str, files: Vec<PageFile>) -> str fails { Error } {
+    heading_text(Build { rubric: test_rubric(keys)?, aspect: Aspect { values: [] }, seal: "", warnings: [] }, files)
+}
+
+test "the page text starts with the title and the version of the chapter" { assert text_heading("", [])? == "# x\n\nVersion 1\n" }
+
+test "the page text has the author after the version" { assert text_heading("author = \"A\"", [])? == "# x\n\nVersion 1 · by A\n" }
+
+test "the page text has the license after the version" { assert text_heading("license = \"L\"", [])? == "# x\n\nVersion 1 · license L\n" }
+
+test "the page text has the link of the chapter" { assert text_heading("url = \"U\"", [])? == "# x\n\nVersion 1\n\n<U>\n" }
+
+test "the page text has the description of the chapter" { assert text_heading("description = \"D\"", [])? == "# x\n\nVersion 1\n\nD\n" }
+
+test "the page text has the author, the license, the link, and the description in this order" {
+    let keys = "title = \"T\"\nauthor = \"A\"\nlicense = \"L\"\nurl = \"U\"\ndescription = \"D\""
+    assert text_heading(keys, [])? == "# T\n\nVersion 1 · by A · license L\n\n<U>\n\nD\n"
+}
+
+test "the page text has the sigil if the page has its file" {
+    assert text_heading("", [test_file(THUMBNAIL)])? == "# x\n\nVersion 1\n\n![x](images/thumbnail.png)\n"
+}
+
+test "the title of the page text has the values of the aspect" {
+    let a = Build { rubric: test_rubric("")?, aspect: Aspect { values: entries_of("size = 10")? }, seal: "", warnings: [] }
+    assert heading_text(a, []) == "# x size-10\n\nVersion 1\n"
+}
+
+test "the specifications have the size, the parts, the filament, the cost, the aspect, and the parts without a price" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = facts_text(test_facts("[materia]\nname = \"PETG\"")?)
+        assert text.ends_with("""
+            | Overall size | S |
+            | Printed parts | 2 |
+            | Filament (PETG, solid volume, 100 % infill) | 0.0 g |
+            | Cost of the parts | $$1.00 |
+            | size | 10 |
+            | end | x |
+
+            > These parts have no price: pin.
+
+            """)
+    }
+}
+
+test "the specifications have the time and the filament of the slicer" {
+    provide { badbloodcad.Kernel.Exact } {
+        let f = test_facts("[manifestation]\nprinter = \"P\"")?
+        let times = SliceTimes { seconds: 3900.0, grams: 5.75, plates: 2 }
+        f.build.print = .Some(PrintReport { backend: "fake", times: .Some(times), layers: Layers { first: 0.2, height: 0.2 } })
+        assert facts_text(f).contains("| Print time (P) | 1 h 5 min |\n| Filament from the slicer | 5.8 g |\n")
+    }
+}
+
+test "the page text has links to the files of the bill of materials" {
+    provide { badbloodcad.Kernel.Exact } {
+        let f = test_facts("")?
+        assert bom_text(f.bom).ends_with("**$$1.00** |\n\nGet the bill of materials as [CSV](bom.csv) or [JSON](bom.json).\n")
+    }
+}
+
+test "the page text has a link to the PDF file of the guide after the sigil" {
+    let text = text_heading("", [test_file(THUMBNAIL), test_file(GUIDE_PDF), test_file(GUIDE_HTML)])?
+    assert text == "# x\n\nVersion 1\n\n![x](images/thumbnail.png)\n\nGet the [assembly guide](guide/assembly-guide.pdf) to print.\n"
+}
+
+test "the page text has a link to the HTML file of the guide if there is no PDF file" {
+    assert text_heading("", [test_file(GUIDE_HTML)])? == "# x\n\nVersion 1\n\nGet the [assembly guide](guide/assembly-guide.html) to print.\n"
+}

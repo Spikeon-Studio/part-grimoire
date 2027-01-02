@@ -1,0 +1,136 @@
+/// Do the commands `cast` and `divine`.
+namespace grimoire_cli
+
+/// Cast the pages, and remove the workspace also after an error. `temporary` is the folder for the workspace.
+priv fn run_cast(c: Cast, temporary: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let work = work_folder(temporary)
+    let result = try cast_pages(c, work)
+    clean_up(work, result)
+}
+
+priv fn run_divine(d: Divine, temporary: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let work = work_folder(temporary)
+    let result = try find_cameras(d, work)
+    clean_up(work, result)
+}
+
+priv fn cast_pages(c: Cast, work: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } fails { grimoire.Error } {
+    let usual = usual_options(c.chapter, c.aspect, c.renderer, Limits { seconds: c.timeout, gigabytes: c.memory }, work)?
+    let o = Options { out: c.out.clone(), force: c.force, allow_mesh: c.allow_mesh, print: !c.no_manifest, auto: c.auto.clone(), ..usual }
+    for page in cast(o)? {
+        grimoire.say("page: $page\n")
+        if grimoire.is_file(grimoire.zip_path(page)) { grimoire.say("spell: ${grimoire.zip_path(page)}\n") }
+    }
+}
+
+priv fn find_cameras(d: Divine, work: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } fails { grimoire.Error } {
+    let usual = usual_options(d.chapter, d.aspect, d.renderer, Limits { seconds: d.timeout, gigabytes: d.memory }, work)?
+    divine(Options { auto: search_name(d.jev), ..usual }, d.all)?
+}
+
+test "the command cast is an error for a chapter that does not exist" {
+    assert main_error(["cast", "/does/not/exist"])? == (1, "\nERROR: /does/not/exist: no rubric.toml or rubric.json found\n")
+}
+
+test "the command divine is an error for a chapter that does not exist" {
+    assert main_error(["divine", "/does/not/exist"])? == (1, "\nERROR: /does/not/exist: no rubric.toml or rubric.json found\n")
+}
+
+test "the command cast is an error for an aspect without a value" { assert main_error(["cast", "/c", "--aspect", "a"])? == (1, "\nERROR: --aspect a: use AXIS=VALUE\n") }
+
+test "the command divine is an error for an aspect without a value" { assert main_error(["divine", "/c", "--aspect", "a"])? == (1, "\nERROR: --aspect a: use AXIS=VALUE\n") }
+
+test "the command cast makes its workspace in the temporary folder" {
+    assert main_error(["cast", "/c"])?.1.starts_with("\nERROR: can not make the workspace /t/grimoire-1-")
+}
+
+test "the command cast is an error for an unknown renderer" {
+    assert main_error(["cast", "/c", "--renderer", "cpu"])? == (1, "\nERROR: --renderer cpu: use auto, gl, soft\n")
+}
+
+test "the command divine makes its workspace in the temporary folder" {
+    assert main_error(["divine", "/c"])?.1.starts_with("\nERROR: can not make the workspace /t/grimoire-1-")
+}
+
+test "the command divine is an error for an unknown renderer" {
+    assert main_error(["divine", "/c", "--renderer", "cpu"])? == (1, "\nERROR: --renderer cpu: use auto, gl, soft\n")
+}
+
+/// The text of the command `cast` with these options. The page of the aspect `n=2` is done, and there is no home folder.
+priv fn main_cast_again(options: Vec<str>) -> str fails { grimoire.Error, cli.Usage, std.sys.IoError, std.Malformed } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.Process.Test, std.sim.SimClockStore(), std.sim.SimClock, std.sys.Stdio.Capture } {
+        write_small_chapter("/c", "namespace x\n\npub fn talismans() {}\n")?
+        let c = read_chapter("/c")?
+        write_test_file("/c/pages/x--n-2/build.json", "{\"build_hash\": \"${grimoire.chapter_seal(c.file, c.rubric, c.sources, "off")?}\"}")?
+        write_test_file("/c/pages/x--n-2.zip", "")?
+        let _ = main_in_test(all_words([["cast", "/c", "--aspect", "n=2"], options.clone()]), "/t")?
+        std.sys.Stdio.CaptureControl.stdout_text()?
+    }
+}
+
+test "the command cast shows the page and the spell of a page that is done" {
+    assert main_cast_again([])?.ends_with("page: /c/pages/x--n-2\nspell: /c/pages/x--n-2.zip\n")
+}
+
+test "the option --force of the command cast compiles the chapter again" { assert main_cast_again(["--force"])? == "compile the incantation" }
+
+test "the command cast gives its options to the page program, and stops the program at the time limit" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let (text, errors) = main_small(["cast", "F/c", "-o", "F/o", "--aspect", "n=2", "--allow-mesh", "--no-manifest", "--auto", "fit", "--timeout", "2", "--memory", "4"], 30)?
+        assert small_home_words(text, [0, 1, 2, 4, 5, 7, 8, 9]) == ["F/c/rubric.toml", "F/o/x--n-2", "1", "allow-mesh", "page", "no-print", "fit", "/r"]
+        assert small_home_words(text, [11]) == ["4294967296"]
+        assert errors == "\nERROR: the chapter did not stop in 2 s (--timeout)\n"
+    }
+}
+
+test "the command cast permits no mesh and makes print files if no option changes this" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let (text, _) = main_small(["cast", "F/c", "--aspect", "n=1"], 0)?
+        assert small_home_words(text, [1, 2, 4, 7, 8]) == ["F/c/pages/x--n-1", "0", "exact", "print", "off"]
+    }
+}
+
+test "the command divine gives its options to the page program, and stops the program at the time limit" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let (text, errors) = main_small(["divine", "F/c", "--aspect", "n=2", "--jev", "--all", "--timeout", "2", "--memory", "4"], 30)?
+        assert small_home_words(text, [0, 2, 4, 5, 8, 9]) == ["F/c/rubric.toml", "1", "allow-mesh", "all-cameras", "jev", "/r"]
+        assert small_home_words(text, [11]) == ["4294967296"]
+        assert errors == "\nERROR: the chapter did not stop in 2 s (--timeout)\n"
+    }
+}
+
+test "the command divine finds the missing cameras with the search fit if no option changes this" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let (text, _) = main_small(["divine", "F/c"], 0)?
+        assert small_home_words(text, [2, 5, 8]) == ["0", "cameras", "fit"]
+    }
+}
+
+test "a cast with the real compiler makes two pages with one program, shows them, and leaves no workspace" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        write_test_file("$folder/rubric.toml", "[chapter]\nname = \"x\"\nversion = \"1\"\nincantation = \"x.blood\"\n[aspects]\nn = [1, 2]\n[page]\noutputs = [\"stl\", \"spell\"]\n")?
+        write_test_file("$folder/x.blood", CHAPTER_CODE)?
+        std.sys.Fs.make_dir_all("$folder.temporary")?
+        assert main_in_test(["cast", folder.clone()], "$folder.temporary")? == 0
+        let text = std.sys.Stdio.CaptureControl.stdout_text()?
+        let pages = "$folder/pages/x--n"
+        assert text.ends_with("page: $pages-1\nspell: $pages-1.zip\npage: $pages-2\nspell: $pages-2.zip\n")
+        assert std.text.split(text, "compile the incantation").len() == 2
+        assert std.sys.Fs.list("$folder.temporary")?.is_empty()
+        remove_folder("$folder.temporary")?
+        remove_folder(folder)?
+    }
+}
+
+test "an error of the compiler gives the exit code 1 and leaves no workspace" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        write_small_chapter(folder, "namespace x\n\npub fn talismans() {")?
+        std.sys.Fs.make_dir_all("$folder.temporary")?
+        assert main_in_test(["cast", folder.clone()], "$folder.temporary")? == 1
+        assert std.sys.Fs.list("$folder.temporary")?.is_empty()
+        remove_folder("$folder.temporary")?
+        remove_folder(folder)?
+    }
+}

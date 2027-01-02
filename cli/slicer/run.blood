@@ -1,0 +1,126 @@
+/// Run a program, and get all that it wrote.
+namespace grimoire_cli
+
+/// The result of a program that stopped.
+pub struct Ran {
+    pub status: std.sys.Exit
+    pub out: Vec<u8>
+    pub errors: Vec<u8>
+    pub timed_out: bool
+}
+
+/// The largest output of a program: the profiles of a slicer have 20 MB.
+priv const OUTPUT_LIMIT: u64 = 1_073_741_824
+
+/// Run a command. An empty `folder` is the present folder. `seconds` is the time limit.
+priv fn run_words(words: Vec<str>, folder: str, seconds: u64) -> Ran needs { std.sys.Process } fails { grimoire.Error } {
+    let c = std.sys.command(words[0])
+    c.args = words[1..].to_vec()
+    if !folder.is_empty() { c.cwd = folder.clone() }
+    c.timeout_ns = seconds * 1_000_000_000
+    match try std.sys.run_bytes(c, OUTPUT_LIMIT) {
+        .Ok(r) => {
+            if r.spawn is .Some(e) { fail grimoire.Error { message: "${words[0]}: $e" } }
+            Ran { status: r.status, out: r.stdout.clone(), errors: r.stderr.clone(), timed_out: r.timed_out }
+        }
+        .Err(e) => {
+            if e.kind == .TimedOut { return Ran { status: .Code { code: 1 }, out: [], errors: [], timed_out: true } }
+            fail grimoire.Error { message: "${words[0]}: $e" }
+        }
+    }
+}
+
+pub fn Ran.is_good(r: Ran) -> bool { !r.timed_out && r.status is .Code { code } && code == 0 }
+
+pub fn Ran.out_text(r: Ran) -> str { std.text.from_utf8_lossy(r.out[..]) }
+
+/// The lines that say what is wrong. If there are none, the end of the output.
+pub fn Ran.message(r: Ran) -> str {
+    let text = "${std.text.from_utf8_lossy(r.errors[..])}${r.out_text()}"
+    let lines: Vec<str> = []
+    for line in text.split("\n") {
+        let small = std.text.ascii_lower_str(line)
+        if small.contains("error") || small.contains("fail") || small.contains("invalid") { lines.push(line.clone()) }
+    }
+    if !lines.is_empty() { return std.text.join(lines[last(lines.len(), 8)..].to_vec(), "\n") }
+    if text.is_empty() { return if r.status is .Code { code } { "exit code $code" } else { "a signal stopped it" } }
+    std.text.from_utf8_lossy(std.bytes.of_str(text)[last(text.len(), 800)..])
+}
+
+/// The start of the last `count` items.
+priv fn last(len: u64, count: u64) -> u64 { if len > count { len - count } else { 0 } }
+
+priv fn test_run(code: u8, out: str, errors: str) -> Ran { Ran { status: .Code { code }, out: std.bytes.of_str(out), errors: std.bytes.of_str(errors), timed_out: false } }
+
+/// A program that writes its folder and an error, and stops with the exit code 3. For the tests.
+priv fn run_example() -> Ran needs { std.sys.Process } fails { grimoire.Error } { run_words(["sh", "-c", "pwd; echo no >&2; exit 3"], "/tmp", 5)? }
+
+test "a program runs in its folder, and its output is a text" {
+    provide { std.sys.SystemProcess } {
+        let r = run_example()?
+        assert r.out_text() == "/tmp\n"
+    }
+}
+
+test "the errors of a program are not in its output" {
+    provide { std.sys.SystemProcess } {
+        let r = run_example()?
+        assert r.errors == std.bytes.of_str("no\n")
+    }
+}
+
+test "a program with the exit code 3 is not good" {
+    provide { std.sys.SystemProcess } {
+        let r = run_example()?
+        assert !r.is_good()
+    }
+}
+
+test "a program that stops before its time limit has no time error" {
+    provide { std.sys.SystemProcess } {
+        let r = run_example()?
+        assert !r.timed_out
+    }
+}
+
+test "a program with an empty folder runs in the present folder" {
+    provide { std.sys.SystemProcess } { assert run_words(["pwd"], "", 5)?.out_text() == run_words(["pwd"], ".", 5)?.out_text() }
+}
+
+test "a program with the exit code 0 is good" {
+    provide { std.sys.SystemProcess } { assert run_words(["true"], "", 5)?.is_good() }
+}
+
+test "a program that does not stop before its time limit is not good" {
+    provide { std.sys.SystemProcess } { assert !run_words(["sleep", "2"], "", 1)?.is_good() }
+}
+
+test "a program that the time limit stopped is not good, also with the exit code 0" {
+    assert !(Ran { timed_out: true, ..test_run(0, "", "") }).is_good()
+}
+
+test "a program that is not on the computer is an error" {
+    provide { std.sys.SystemProcess } { assert failure_text(try run_words(["/does/not/exist"], "", 5)) == "/does/not/exist: /does/not/exist: No such file or directory" }
+}
+
+test "the message of a program without output is its exit code" { assert test_run(2, "", "").message() == "exit code 2" }
+
+test "the message of a program without an error line is its output" { assert test_run(1, "some text", "").message() == "some text" }
+
+test "the message of a program is only its error lines" { assert test_run(1, "a\nInvalid b\nc", "the ERROR\nx\n").message() == "the ERROR\nInvalid b" }
+
+test "the message of a program has a maximum of 8 error lines" {
+    assert test_run(1, "error 1\nerror 2\nerror 3\nerror 4\nerror 5\nerror 6\nerror 7\nerror 8\nerror 9", "").message().starts_with("error 2\nerror 3\n")
+}
+
+test "the message of a program without an error line has a maximum of 800 bytes" {
+    assert test_run(1, std.text.join(Vec.filled(900, "a"), ""), "").message().len() == 800
+}
+
+test "the message of a program that a signal stopped says this" {
+    assert (Ran { status: .Signal { number: 9 }, ..test_run(0, "", "") }).message() == "a signal stopped it"
+}
+
+test "the last 8 of 10 items start at the item 2" { assert last(10, 8) == 2 }
+
+test "the last 8 of 3 items start at the first item" { assert last(3, 8) == 0 }

@@ -1,0 +1,41 @@
+/// The colors of the talismans.
+namespace grimoire
+
+/// The color of a talisman that has no color in the rubric.
+pub const DEFAULT_TINCTURE: str = "#8f9296"
+
+priv fn read_tinctures(raw: Vec<toml.Entry>, file: str) -> Vec<(str, str)> fails { Error } {
+    let out: Vec<(str, str)> = []
+    for e in table(raw, "tinctures", file)? {
+        check_value(.Color, e.value, [], Place { file: file.clone(), table: "[tinctures] ${e.key}" })?
+        out.push((e.key.clone(), std.text.ascii_lower_str(plain(e.value))))
+    }
+    out
+}
+
+/// The color of a talisman: its own color, the color `default` of the rubric, or gray.
+pub fn Rubric.tincture(r: Rubric, talisman: str) -> str {
+    let color = DEFAULT_TINCTURE.clone()
+    for (name, value) in r.tinctures {
+        if name == talisman { return value.clone() }
+        if name == "default" { color = value.clone() }
+    }
+    color
+}
+
+test "a talisman has its own color of the rubric" {
+    let r = test_rubric("[tinctures]\ndefault = \"#ABCDEF\"\nlid = \"#336699\"")?
+    assert r.tincture("lid") == "#336699"
+}
+
+test "a talisman without a color has the color `default` of the rubric, with small letters" {
+    let r = test_rubric("[tinctures]\ndefault = \"#ABCDEF\"\nlid = \"#336699\"")?
+    assert r.tincture("base") == "#abcdef"
+}
+
+test "a talisman is gray if the rubric has no colors" { assert test_rubric("")?.tincture("lid") == "#8f9296" }
+
+test "the name of a color in [tinctures] is an error" {
+    let message = error_message(try read_tinctures(entries_of("[tinctures]\nlid = \"blue\"")?, "rubric.toml"))
+    assert message == "rubric.toml: [tinctures] lid must be a colour \"#rrggbb\", not 'blue'"
+}

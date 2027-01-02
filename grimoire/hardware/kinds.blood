@@ -1,0 +1,147 @@
+/// The kinds of reagents that a rubric can define, and their dimensions.
+namespace grimoire
+
+/// The color of a reagent with no color in the rubric.
+pub const STEEL: str = "#b8bcc2"
+
+priv const MAGNET_GRAY: str = "#6f747c"
+priv const BLACK: str = "#3a3d42"
+
+priv const ALUMINUM: str = "#9ea3a8"
+
+priv struct ReagentKind {
+    priv name: str
+    priv color: str
+    priv keys: Vec<Key>
+}
+
+/// The dimensions that a kind needs, and the dimensions that it can have.
+priv fn dimensions(needed: Vec<(str, Kind)>, optional: Vec<(str, Kind)>) -> Vec<Key> {
+    let out: Vec<Key> = [Key { needed: true, ..k.clone() } for k in keys(needed)]
+    for k in keys(optional) { out.push(k.clone()) }
+    out
+}
+
+priv fn new_kind(name: str, color: str, keys: Vec<Key>) -> ReagentKind { ReagentKind { name: name.clone(), color: color.clone(), keys: keys.clone() } }
+
+priv fn reagent_kinds() -> Vec<ReagentKind> {
+    let (d, size, system) = (("d", Kind.Number), ("size", Kind.Size), ("system", Kind.Text))
+    let screw_keys = dimensions([size.clone(), ("length", .Size)], [("head", .Text), ("bit", .Text), ("tip", .Text), ("thread", .Text), ("thread_length", .Size), system.clone()])
+    let standard = dimensions([size.clone()], [system])
+    [
+        new_kind("bolt", STEEL, dimensions([d.clone(), ("length", .Number)], [("s", .Number), ("head_h", .Number)])),
+        new_kind("extrusion", ALUMINUM, dimensions([("length", .Number)], [("series", .Text)])),
+        new_kind("flat_washer", STEEL, standard),
+        new_kind("heat_set_insert", BRASS, standard),
+        new_kind("hex_nut", STEEL, standard),
+        new_kind("insert", BRASS, dimensions([d.clone(), ("length", .Number)], [("bore", .Number)])),
+        new_kind("jack", STEEL, dimensions([], [d.clone(), ("length", .Number), ("thread", .Number), ("nut", .Number)])),
+        new_kind("machine_screw", STEEL, screw_keys),
+        new_kind("magnet", MAGNET_GRAY, dimensions([d.clone(), ("h", .Number)], [])),
+        new_kind("nut", STEEL, dimensions([d.clone()], [("s", .Number), ("h", .Number)])),
+        new_kind("pad", BLACK, dimensions([d.clone(), ("t", .Number)], [])),
+        new_kind("rod", STEEL, dimensions([d.clone(), ("length", .Number)], [])),
+        new_kind("screw", STEEL, dimensions([d.clone(), ("length", .Number)], [("head_d", .Number), ("head_h", .Number)])),
+        new_kind("square_nut", STEEL, standard),
+        new_kind("strap_button", BLACK, dimensions([], [d.clone(), ("h", .Number), ("neck", .Number), ("screw", .Number)])),
+        new_kind("t_nut", STEEL, dimensions([], [size, ("style", .Text), ("series", .Text)])),
+        new_kind("washer", STEEL, dimensions([d], [("od", .Number), ("t", .Number)])),
+    ]
+}
+
+/// The kind of a reagent. Its dimensions are correct.
+priv fn kind_of(r: Reagent) -> ReagentKind fails { Error } {
+    let name = plain(find_value(r.model, "kind") ?? .Str(""))
+    let all = reagent_kinds()
+    let at = all.find_index({ k => k.name == name }) ?? fail Error {
+        message: "reagent \"${r.name}\": there is no kind ${quoted(name)}; use one of ${std.text.join([k.name.clone() for k in all], ", ")}"
+    }
+    check_table([e.clone() for e in r.model if e.key != "kind"], all[at].keys, Place { file: "reagent \"${r.name}\"", table: "the $name" })?
+    all[at].clone()
+}
+
+/// The color of a reagent that has a model in the rubric.
+priv fn model_color(r: Reagent) -> str fails { Error } { if r.color.is_empty() { kind_of(r)?.color } else { r.color.clone() } }
+
+/// A reagent with this model. For the tests.
+priv fn test_reagent(model: str) -> Reagent fails { toml.Error } { Reagent { name: "s", price: .None, color: "", model: entries_of(model)? } }
+
+/// The message for a reagent with this wrong model. For the tests.
+priv fn reagent_refused(model: str) -> str fails { toml.Error } {
+    let .Err(e) = try kind_of(test_reagent(model)?) else { return "" }
+    e.message
+}
+
+test "a reagent of an unknown kind is an error that lists the kinds" {
+    let names = "bolt, extrusion, flat_washer, heat_set_insert, hex_nut, insert, jack, machine_screw, magnet, nut, pad, rod, screw, square_nut, strap_button, t_nut, washer"
+    assert reagent_refused("kind = 'rivet'")? == "reagent \"s\": there is no kind 'rivet'; use one of $names"
+}
+
+test "a screw reagent with no length is an error" { assert reagent_refused("kind = 'screw'\nd = 3")? == "reagent \"s\": the screw needs \"length\"" }
+
+test "a screw reagent with no diameter is an error" { assert reagent_refused("kind = 'screw'\nlength = 3")? == "reagent \"s\": the screw needs \"d\"" }
+
+test "a magnet reagent with no height is an error" { assert reagent_refused("kind = 'magnet'\nd = 3")? == "reagent \"s\": the magnet needs \"h\"" }
+
+test "an unknown dimension of a reagent is an error with a suggestion" {
+    assert reagent_refused("kind = 'screw'\nd = 3\nlenth = 3")? == "reagent \"s\": the screw has an unknown key \"lenth\" (did you mean \"length\"?)"
+}
+
+test "a text for the diameter of a screw reagent is an error" {
+    assert reagent_refused("kind = 'screw'\nd = 'M3'\nlength = 3")? == "reagent \"s\": the screw d must be a number, not 'M3'"
+}
+
+test "a truth value for the size of a reagent is an error" {
+    assert reagent_refused("kind = 'hex_nut'\nsize = true")? == "reagent \"s\": the hex_nut size must be a number or a string, not True"
+}
+
+test "a rubric can define 17 kinds of reagents" {
+    let all = reagent_kinds()
+    assert all.len() == 17
+}
+
+test "each kind of reagent has a color" {
+    let all = reagent_kinds()
+    assert all.all({ k => is_color(k.color) })
+}
+
+test "the kinds of reagents are in the order of their names" {
+    let all = reagent_kinds()
+    for i in 1..all.len() { assert std.text.cmp(all[i - 1].name, all[i].name) == .Less }
+}
+
+test "an insert reagent has the color of brass" { assert model_color(test_reagent("kind = 'insert'\nd = 4\nlength = 5")?)? == BRASS }
+
+test "a jack reagent needs no dimensions" { assert kind_of(test_reagent("kind = 'jack'")?)?.name == "jack" }
+
+test "the color of the rubric replaces the color of the kind" {
+    assert model_color(Reagent { color: "#000000", ..test_reagent("kind = 'pad'\nd = 5\nt = 1")? })? == "#000000"
+}
+
+/// The keys of a kind that needs the number `a`, and that can have the text `b`. For the tests.
+priv fn kind_test_keys() -> Vec<Key> { dimensions([("a", .Number)], [("b", .Text)]) }
+
+test "a kind of reagent has its needed and its optional dimensions" {
+    let k = kind_test_keys()
+    assert k.len() == 2
+}
+
+test "a dimension in the first list of a kind is needed" {
+    let k = kind_test_keys()
+    assert k[0].needed
+}
+
+test "a dimension in the second list of a kind is optional" {
+    let k = kind_test_keys()
+    assert !k[1].needed
+}
+
+test "an optional dimension of a kind keeps its name" {
+    let k = kind_test_keys()
+    assert k[1].name == "b"
+}
+
+test "an optional dimension of a kind keeps its type" {
+    let k = kind_test_keys()
+    assert k[1].kind == .Text
+}

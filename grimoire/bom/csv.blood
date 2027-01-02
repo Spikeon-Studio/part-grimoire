@@ -1,0 +1,69 @@
+/// The file `bom.csv`.
+namespace grimoire
+
+/// The text of `bom.csv`.
+pub fn Bom.csv(b: Bom) -> str {
+    let has_numbers = b.has_numbers()
+    let out = "name,kind,qty,used_in,unit_price,cost,pack,packs,grams,url${if has_numbers { ",number" } else { "" }}\r\n"
+    for l in b.lines {
+        let grams = if l.grams is .Some(g) { "${rounded(g, 1)}" } else { "" }
+        let cells: Vec<str> = [
+            l.name.clone(), l.kind(), "${l.qty}", std.text.join(l.used_in, " "), money(l.unit_price), money(l.cost()), "${l.pack}",
+            "${l.packs()}", grams, l.url.clone(),
+        ]
+        if has_numbers { cells.push(l.number.clone()) }
+        out.push(csv_row(cells))
+    }
+    out
+}
+
+/// One row, with its line end. A cell with a comma, a quote, or a new line gets quotes.
+priv fn csv_row(cells: Vec<str>) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..cells.len() {
+        if i > 0 { out.push_str(",") }
+        csv.write_field(mut out, cells[i], csv.Options.rfc4180())
+    }
+    out.push_str("\r\n")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn money(value: Option<f64>) -> str { if value is .Some(v) { fixed(v, 2) } else { "" } }
+
+test "the file bom.csv has one row for each line of the bill of materials" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = test_bom()?
+        assert b.csv() == "name,kind,qty,used_in,unit_price,cost,pack,packs,grams,url\r\n"
+            .concat("block,printed,2,start s,0.01,0.02,1,2,1.0,\r\nlid,printed,1,s,1.25,1.25,1,1,0.1,\r\n")
+            .concat("M2 screw,hardware,51,s,0.10,5.10,50,2,,https://example.com/m2\r\nspacer,hardware,1,start,,,1,1,,\r\n")
+    }
+}
+
+/// The two kinds of items with the numbers 1, 2, and A. For the tests.
+priv fn bom_numbered() -> Bom {
+    let b = bom_of_two_kinds()
+    let given: [str; 3] = ["1", "2", "A"]
+    for i in 0..3u64 { b.lines[i].number = given[i].clone() }
+    b
+}
+
+test "the file bom.csv has the numbers in its last column" {
+    let rows = [r.clone() for r in bom_numbered().csv().split("\r\n")]
+    assert rows[0].ends_with(",url,number") && rows[1].ends_with(",1") && rows[3].ends_with(",A")
+}
+
+test "a CSV cell with a space has no quotes" { assert csv_row(["a b", "x"]) == "a b,x\r\n" }
+
+test "a CSV cell with a comma has quotes" { assert csv_row(["a,b", "x"]) == "\"a,b\",x\r\n" }
+
+test "a CSV cell with a quote has two quotes for it" { assert csv_row(["a\"b", "x"]) == "\"a\"\"b\",x\r\n" }
+
+test "a CSV cell with a new line has quotes" { assert csv_row(["a\nb", "x"]) == "\"a\nb\",x\r\n" }
+
+test "a CSV cell with a carriage return has quotes" { assert csv_row(["a\rb", "x"]) == "\"a\rb\",x\r\n" }
+
+test "an empty CSV cell has no quotes" { assert csv_row(["", "x"]) == ",x\r\n" }
+
+test "a price in bom.csv has two decimals" { assert money(.Some(1.005)) == "1.00" }
+
+test "an item with no price has an empty cell in bom.csv" { assert money(.None) == "" }

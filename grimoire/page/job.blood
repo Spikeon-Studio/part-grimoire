@@ -1,0 +1,185 @@
+/// The work of the program that `part-grimoire cast` builds for each chapter. The program calls the chapter between these steps.
+namespace grimoire
+
+pub struct Job {
+    pub page: Page
+    /// The folder of the page.
+    pub folder: str
+    pub progress: Progress
+    /// The folder of the chapter.
+    pub source: str
+    /// The rubric.
+    pub file: str
+    pub work: Work
+    /// The folder of the remix library, for `Remixes.In`.
+    pub library: str = ""
+}
+
+/// Read the rubric, and start the stage of the talismans.
+pub fn Job.open(list: Vec<str>) -> Job needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error } {
+    let a = read_args(list)?
+    let rubric = load_rubric(a.file)?
+    if !a.auto.is_empty() { rubric.scrying.auto = a.auto.clone() }
+    if !a.print { rubric.outputs.retain({ o => o != "manifestation" }) }
+    if a.work == .Page { check_outputs(rubric, a.file)? }
+    let aspects = each_aspect(rubric.aspects)
+    if a.aspect >= aspects.len() { fail Error { message: "wrong aspect ${a.aspect}" } }
+    let progress = Progress { total: if a.work == .Page { stage_count(rubric) } else { 2 } }
+    progress.stage("talismans")
+    let build = Build { rubric, aspect: aspects[a.aspect].clone(), seal: a.seal.clone(), warnings: [] }
+    Job { page: Page { build, files: [], allow_mesh: a.allow_mesh, scratch: a.scratch.clone(), fonts: a.fonts.clone() }, folder: a.folder.clone(), progress, source: folder_of(a.file), file: a.file.clone(), work: a.work, library: a.library.clone() }
+}
+
+/// The aspect of this page. The chapter gets its values.
+pub fn Job.aspect(j: Job) -> Aspect { j.page.build.aspect.clone() }
+
+/// True if the page has a guide. Then the program calls the function `figures` of the incantation.
+pub fn Job.wants_figures(j: Job) -> bool { j.work == .Page && j.page.build.rubric.wants("guide") }
+
+/// The files that the incantation can use. It reads them with `grimoire.Files`.
+pub fn Job.files(j: Job) -> Vec<DataFile> needs { std.sys.Fs } fails { Error } { read_data_files(j.source, j.page.build.rubric.folder)? }
+
+/// A disk with a chapter that has two aspects. For the tests.
+priv fn write_job(outputs: str) -> JobArgs needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_chapter()?
+    std.sys.Fs.write("/c/rubric.toml", std.bytes.of_str("$HEAD[aspects]\nsize = [1, 2]\n[page]\noutputs = [$outputs]\n"))?
+    JobArgs { file: "/c/rubric.toml", folder: "/c/pages/x--size-2", aspect: 1, seal: "0123456789abcdef", allow_mesh: false }
+}
+
+test "a job gives the aspect with the number of its arguments" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } {
+        let job = Job.open(write_job("'stl'")?.to_list())?
+        assert job.aspect().int("size")? == 2
+    }
+}
+
+test "a chapter without data files gives no files to its incantation" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } {
+        let job = Job.open(write_job("'stl'")?.to_list())?
+        assert job.files()?.is_empty()
+    }
+}
+
+test "a job gives the data files of the chapter to its incantation" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } {
+        let job = Job.open(write_job("'stl'")?.to_list())?
+        std.sys.Fs.write("/c/a.dxf", std.bytes.of_str("0\nEOF\n"))?
+        assert [(f.name.clone(), f.bytes.clone()) for f in job.files()?] == [("a.dxf", std.bytes.of_str("0\nEOF\n"))]
+    }
+}
+
+test "a job with an unknown renderer can not start" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } {
+        let args = write_job("'stl'")?
+        std.sys.Fs.write("/c/rubric.toml", std.bytes.of_str("$HEAD[scrying]\nrenderer = 'gl'\n"))?
+        assert error_message(try Job.open(args.to_list())).contains("there is only the renderer 'soft'")
+    }
+}
+
+test "a job with a number after the last aspect can not start" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } {
+        let args = write_job("'stl'")?
+        assert error_message(try Job.open(JobArgs { aspect: 2, ..args }.to_list())) == "wrong aspect 2"
+    }
+}
+
+test "a job without print files removes the print files from the outputs" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } {
+        let job = Job.open(JobArgs { print: false, ..write_job("'stl', 'manifestation'")? }.to_list())?
+        assert job.page.build.rubric.outputs == ["stl"]
+    }
+}
+
+test "a job with print files keeps all the outputs" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } {
+        let job = Job.open(write_job("'stl', 'manifestation'")?.to_list())?
+        assert job.page.build.rubric.outputs == ["stl", "manifestation"]
+    }
+}
+
+test "the camera search of a job replaces the camera search of the rubric" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } {
+        let job = Job.open(JobArgs { auto: "fit", ..write_job("'stl'")? }.to_list())?
+        assert job.page.build.rubric.scrying.auto == "fit"
+    }
+}
+
+test "a job without a camera search keeps the camera search of the rubric" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } {
+        let args = write_job("'stl'")?
+        std.sys.Fs.write("/c/rubric.toml", std.bytes.of_str("$HEAD[scrying]\nauto = 'fit'\n"))?
+        let job = Job.open(JobArgs { aspect: 0, ..args }.to_list())?
+        assert job.page.build.rubric.scrying.auto == "fit"
+    }
+}
+
+test "a job keeps the build hash" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } {
+        let job = Job.open(write_job("'stl'")?.to_list())?
+        assert job.page.build.seal == "0123456789abcdef"
+    }
+}
+
+test "a job keeps the folder for the files of the slicer" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } {
+        let job = Job.open(JobArgs { scratch: "/s", ..write_job("'stl'")? }.to_list())?
+        assert job.page.scratch == "/s"
+    }
+}
+
+test "a job keeps the permission for meshes" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } {
+        let job = Job.open(JobArgs { allow_mesh: true, ..write_job("'stl'")? }.to_list())?
+        assert job.page.allow_mesh
+    }
+}
+
+test "a job refuses meshes if the arguments refuse them" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } {
+        let job = Job.open(write_job("'stl'")?.to_list())?
+        assert !job.page.allow_mesh
+    }
+}
+
+test "a job keeps the folder of the page" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } {
+        let job = Job.open(write_job("'stl'")?.to_list())?
+        assert job.folder == "/c/pages/x--size-2"
+    }
+}
+
+test "a job keeps the path of the rubric" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } {
+        let job = Job.open(write_job("'stl'")?.to_list())?
+        assert job.file == "/c/rubric.toml"
+    }
+}
+
+test "a job keeps the folder of the remix library" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } {
+        let job = Job.open(JobArgs { library: "/lib", ..write_job("'stl'")? }.to_list())?
+        assert job.library == "/lib"
+    }
+}
+
+test "the folder of the chapter of a job is the folder of the rubric" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } {
+        let job = Job.open(write_job("'stl'")?.to_list())?
+        assert job.source == "/c"
+    }
+}
+
+/// The outputs of a chapter with a guide. For the tests.
+priv const JOB_GUIDE: str = "'stl', 'guide']\n[guide]\ntools = ['a key'"
+
+test "a job wants the figures of the incantation if the page has a guide" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } { assert Job.open(write_job(JOB_GUIDE)?.to_list())?.wants_figures() }
+}
+
+test "a job without a guide does not want the figures of the incantation" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } { assert !Job.open(write_job("'stl'")?.to_list())?.wants_figures() }
+}
+
+test "a job that finds cameras does not want the figures of the incantation" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } { assert !Job.open(JobArgs { work: .Cameras, ..write_job(JOB_GUIDE)? }.to_list())?.wants_figures() }
+}

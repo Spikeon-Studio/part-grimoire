@@ -1,0 +1,160 @@
+/// Draw a scene.
+namespace grimoire
+
+/// The picture of a scene as a PNG file.
+priv fn render(figures: Vec<Body>, scene: Scene, view: View, style: Style) -> Vec<u8> fails { Error, badbloodcad.Error } {
+    let p = draw(figures, scene, view, style)?
+    if style.background == "transparent" { return png_bytes(p)? }
+    png_bytes(on_background(p, color_bytes(style.background)?))?
+}
+
+priv fn draw(figures: Vec<Body>, scene: Scene, view: View, style: Style) -> Picture fails { Error, badbloodcad.Error } {
+    let scale = std.num.max(style.supersample, 1)
+    let all = triangles(figures, scene)?
+    let values: Vec<(f64, f64, f64)> = []
+    for item in scene.items { values.push(badbloodcad.color_values(figures[item.figure].color)?) }
+    let colors = shade(all, values, view.axes)
+    let r = raster(all, view, scale)
+    let p = empty_picture(r.width, r.height)
+    for i in 0..r.shows.len() { if r.shows[i] != NOTHING { put_pixel(mut p, i, colors[r.shows[i].to_u64()]) } }
+    // the depth that a surface at a normal angle has in one pixel
+    let step = 1.5 / (view.px * scale.to_f64()) / (view.far - view.near)
+    let edge = color_bytes(style.edge_color)?
+    let hit = edges(r, all, std.f64.max(6.0 * step, 1e-5), style.crease_angle)
+    for i in 0..hit.len() { if hit[i] { put_pixel(mut p, i, edge) } }
+    if style.lines { for (a, b) in scene.lines { draw_dashes(mut p, project(view, a), project(view, b), style, scale)? } }
+    resize(p, view.width, view.height)?
+}
+
+/// Put a color behind the picture.
+priv fn on_background(p: Picture, color: (u8, u8, u8)) -> Picture {
+    let back = [color.0.to_u64(), color.1.to_u64(), color.2.to_u64()]
+    let out: Vec<u8> = Vec.with_capacity(p.pixels.len())
+    for i in 0..p.pixels.len() / 4 {
+        let alpha = p.pixels[4 * i + 3].to_u64()
+        for c in 0..3u64 { out.push(((p.pixels[4 * i + c].to_u64() * alpha + back[c] * (255 - alpha) + 127) / 255).to_u8()) }
+        out.push(255)
+    }
+    Picture { width: p.width, height: p.height, pixels: out }
+}
+
+/// The number of pixels with these limits: the minimum and the maximum of red, green, and blue. For the tests.
+priv fn count_colors(p: Picture, low: [u8; 3], high: [u8; 3]) -> u64 {
+    let n: u64 = 0
+    for i in 0..p.pixels.len() / 4 {
+        let is_in = p.pixels[4 * i + 3] > 0
+        for c in 0..3u64 { is_in = is_in && p.pixels[4 * i + c] >= low[c] && p.pixels[4 * i + c] <= high[c] }
+        if is_in { n += 1 }
+    }
+    n
+}
+
+/// The sums of red, green, blue, and alpha of all the pixels. For the tests.
+priv fn render_color_sums(p: Picture) -> [u64; 4] {
+    let sums = [0u64; 4]
+    for i in 0..p.pixels.len() { sums[i % 4] += p.pixels[i].to_u64() }
+    sums
+}
+
+test "a picture has the size of its view" {
+    let p = draw(test_figures(), test_scene(), test_view(), Style { lines: false })?
+    assert p.width == 42 && p.height == 60
+}
+
+test "the colors of the test scene have the sums of the Python version" {
+    let p = draw(test_figures(), test_scene(), test_view(), Style { lines: false })?
+    let sums = render_color_sums(p)
+    assert sums == [72113, 18739, 12427, 128887]
+}
+
+test "the test scene with its line has the sum of the alpha values of the Python version" {
+    let sums = render_color_sums(draw(test_figures(), test_scene(), test_view(), Style {})?)
+    assert sums[3] == 143648
+}
+
+/// The test scene with the longer side of 100 pixels. For the tests.
+priv fn render_test_scene(style: Style) -> Picture fails { Error, badbloodcad.Error } {
+    let v = view_of(scene_points(test_figures(), [test_scene()]), (-50.0, 30.0), size: 100.0)
+    draw(test_figures(), test_scene(), v, style)?
+}
+
+test "a pixel of a picture that shows no item is transparent" {
+    let p = render_test_scene(Style {})?
+    assert p.pixels[3] == 0
+}
+
+test "a picture shows the red block in red" {
+    let v = view_of(scene_points(test_figures(), [test_scene()]), (-50.0, 30.0), size: 120.0)
+    let p = draw(test_figures(), test_scene(), v, Style {})?
+    assert count_colors(p, [121, 0, 0], [255, 59, 255]) > 500
+}
+
+test "a picture shows the small green block in green" {
+    let v = view_of(scene_points(test_figures(), [test_scene()]), (-50.0, 30.0), size: 120.0)
+    let p = draw(test_figures(), test_scene(), v, Style {})?
+    assert count_colors(p, [0, 121, 0], [59, 255, 255]) > 50
+}
+
+test "a picture shows the edges and the lines in dark grey" {
+    let v = view_of(scene_points(test_figures(), [test_scene()]), (-50.0, 30.0), size: 120.0)
+    let p = draw(test_figures(), test_scene(), v, Style {})?
+    assert count_colors(p, [0, 0, 0], [89, 89, 89]) > 50
+}
+
+test "the edges of a picture have the edge color of the style" {
+    let p = render_test_scene(Style { edge_color: "#0000ff", line_color: "#ff00ff" })?
+    assert count_colors(p, [0, 0, 151], [79, 79, 255]) > 20
+}
+
+test "the lines of a picture have the line color of the style" {
+    let p = render_test_scene(Style { edge_color: "#0000ff", line_color: "#ff00ff" })?
+    assert count_colors(p, [151, 0, 151], [255, 79, 255]) > 5
+}
+
+test "a style without lines draws no line" {
+    let q = render_test_scene(Style { line_color: "#ff00ff", lines: false })?
+    assert count_colors(q, [151, 0, 151], [255, 79, 255]) == 0
+}
+
+test "a picture with the supersample 1 has no pixel that is partly transparent" {
+    let p = render_test_scene(Style { supersample: 1 })?
+    for i in 0..p.pixels.len() / 4 { assert p.pixels[4 * i + 3] == 0 || p.pixels[4 * i + 3] == 255 }
+}
+
+/// The number of blue pixels if the edges are blue. For the tests.
+priv fn render_edge_pixels(crease_angle: f64) -> u64 fails { Error, badbloodcad.Error } {
+    count_colors(render_test_scene(Style { edge_color: "#0000ff", lines: false, supersample: 1, crease_angle })?, [0, 0, 255], [0, 0, 255])
+}
+
+test "a crease angle of 100 degrees draws fewer edges on a block than 35 degrees" { assert render_edge_pixels(100.0)? < render_edge_pixels(35.0)? }
+
+/// The kind of the PNG file of a red block: 6 has the alpha values, and 2 has only the colors. For the tests.
+priv fn render_file_kind(style: Style) -> u8 fails { Error, badbloodcad.Error } {
+    let one = Scene { items: [Placed { figure: 0 }] }
+    let v = view_of(scene_points(test_figures(), [one.clone()]), (0.0, 0.0), size: 20.0)
+    render(test_figures(), one, v, style)?[25]
+}
+
+/// One pixel on the background (200, 100, 50). For the tests.
+priv fn render_on_background(pixel: Vec<u8>) -> Vec<u8> { on_background(Picture { width: 1, height: 1, pixels: pixel.clone() }, (200, 100, 50)).pixels }
+
+test "the file of a picture without a background has alpha values" { assert render_file_kind(Style {})? == 6 }
+
+test "the file of a picture with a background has only colors" { assert render_file_kind(Style { background: "#ffffff" })? == 2 }
+
+test "the background of a picture has the color of the style" {
+    let v = view_of(scene_points(test_figures(), [test_scene()]), (-50.0, 30.0), size: 20.0)
+    let p = read_picture(render(test_figures(), test_scene(), v, Style { background: "#0a141e" })?[..], "a")?
+    assert p.pixels[0..4] == [10, 20, 30, 255]
+}
+
+test "a full pixel keeps its color on a background" { assert render_on_background([10, 20, 30, 255]) == [10, 20, 30, 255] }
+
+test "a transparent pixel gets the color of the background" { assert render_on_background([10, 20, 30, 0]) == [200, 100, 50, 255] }
+
+test "a pixel with the alpha value 51 has a fifth of its color and four fifths of the background" { assert render_on_background([100, 0, 200, 51]) == [180, 80, 80, 255] }
+
+test "a picture on a background keeps its size" {
+    let p = on_background(empty_picture(3, 1), (200, 100, 50))
+    assert p.width == 3 && p.height == 1
+}

@@ -1,0 +1,122 @@
+/// The choices of a screw: its head, its bit, its tip, and its thread.
+namespace grimoire
+
+@derive(Copy, Eq)
+pub enum Head { Grub, Socket, ShortSocket, Button, Countersunk }
+
+@derive(Copy, Eq)
+pub enum Bit { Hex, Phillips, Flathead, Torx, SecurityTorx }
+
+@derive(Copy, Eq)
+pub enum Tip { Flat, SelfTapping }
+
+@derive(Copy, Eq)
+pub enum Thread { Coarse, Fine }
+
+pub const HEADS: [Head; 5] = [.Grub, .Socket, .ShortSocket, .Button, .Countersunk]
+pub const BITS: [Bit; 5] = [.Hex, .Phillips, .Flathead, .Torx, .SecurityTorx]
+priv const TIPS: [Tip; 2] = [.Flat, .SelfTapping]
+priv const THREADS: [Thread; 2] = [.Coarse, .Fine]
+
+/// The number of the word in the list. Other words of a person are also correct, for example "slotted".
+priv fn choice(text: str, words: Vec<str>, what: str) -> u64 fails { Error } {
+    let word = std.text.ascii_lower_str(text.trim()).replace(" ", "_").replace("-", "_")
+    let known = match word {
+        "course" => "coarse",
+        "slotted" | "flat_head" => "flathead",
+        "self_tap" => "self_tapping",
+        _ => word,
+    }
+    words.find_index({ w => w == known }) ?? fail Error { message: "$what must be one of ${std.text.join(words, ", ")}, not ${quoted(text)}" }
+}
+
+pub fn read_head(text: str) -> Head fails { Error } {
+    HEADS[choice(text, ["grub", "socket", "short_socket", "button", "countersunk"], "head")?]
+}
+pub fn read_bit(text: str) -> Bit fails { Error } {
+    BITS[choice(text, ["hex", "phillips", "flathead", "torx", "security_torx"], "bit")?]
+}
+pub fn read_tip(text: str) -> Tip fails { Error } { TIPS[choice(text, ["flat", "self_tapping"], "tip")?] }
+pub fn read_thread(text: str) -> Thread fails { Error } { THREADS[choice(text, ["coarse", "fine"], "thread")?] }
+
+/// The name of the head in the name of a screw.
+priv fn head_name(h: Head) -> str {
+    match h {
+        .Grub => "grub screw",
+        .Socket => "socket head screw",
+        .ShortSocket => "short socket head screw",
+        .Button => "button head screw",
+        .Countersunk => "countersunk screw",
+    }
+}
+
+priv fn bit_name(b: Bit) -> str {
+    match b {
+        .Hex => "hex",
+        .Phillips => "Phillips",
+        .Flathead => "flathead",
+        .Torx => "Torx",
+        .SecurityTorx => "security Torx",
+    }
+}
+
+/// The seat of these screws is their top, not the face below the head.
+priv fn has_seat_on_top(h: Head) -> bool { h == .Grub || h == .Countersunk }
+
+test "read_head accepts a word with a space and capital letters" { assert read_head("Short Socket")? == .ShortSocket }
+
+test "read_bit accepts a word with a space and capital letters" { assert read_bit("Security Torx")? == .SecurityTorx }
+
+test "read_tip accepts a word with a space and capital letters" { assert read_tip("Self Tapping")? == .SelfTapping }
+
+test "read_tip accepts self-tap for a self-tapping tip" { assert read_tip("self-tap")? == .SelfTapping }
+
+test "read_thread accepts course for a coarse thread" { assert read_thread("Course")? == .Coarse }
+
+test "read_thread ignores the spaces around a word" { assert read_thread(" fine ")? == .Fine }
+
+test "read_bit accepts slotted for a flathead bit" { assert read_bit("slotted")? == .Flathead }
+
+test "read_bit accepts flat head for a flathead bit" { assert read_bit("flat head")? == .Flathead }
+
+test "read_head knows the word of each head" {
+    assert [read_head(w)? for w in ["grub", "socket", "short_socket", "button", "countersunk"]] == [Head.Grub, .Socket, .ShortSocket, .Button, .Countersunk]
+}
+
+test "read_bit knows the word of each bit" {
+    assert [read_bit(w)? for w in ["hex", "phillips", "flathead", "torx", "security_torx"]] == [Bit.Hex, .Phillips, .Flathead, .Torx, .SecurityTorx]
+}
+
+test "read_tip knows the word of each tip" { assert [read_tip(w)? for w in ["flat", "self_tapping"]] == [Tip.Flat, .SelfTapping] }
+
+test "read_thread knows the word of each thread" { assert [read_thread(w)? for w in ["coarse", "fine"]] == [Thread.Coarse, .Fine] }
+
+test "the error of read_bit for an unknown word gives all the bits" {
+    let .Err(e) = try read_bit("pozi") else { assert false }
+    assert e.message == "bit must be one of hex, phillips, flathead, torx, security_torx, not 'pozi'"
+}
+
+test "read_head refuses the word of a bit" { assert error_message(try read_head("hex")) == "head must be one of grub, socket, short_socket, button, countersunk, not 'hex'" }
+
+test "read_tip refuses an unknown word" { assert error_message(try read_tip("round")) == "tip must be one of flat, self_tapping, not 'round'" }
+
+test "read_thread refuses an unknown word" { assert error_message(try read_thread("extra fine")) == "thread must be one of coarse, fine, not 'extra fine'" }
+
+test "choice gives the number of the word in the list" { assert choice("b", ["a", "b"], "x")? == 1 }
+
+test "the error of choice gives the name of the choice, the words, and the text" {
+    let .Err(e) = try choice("C D", ["a", "b"], "x") else { assert false }
+    assert e.message == "x must be one of a, b, not 'C D'"
+}
+
+test "each head has a name for the name of a screw" {
+    assert [head_name(h) for h in HEADS] == ["grub screw", "socket head screw", "short socket head screw", "button head screw", "countersunk screw"]
+}
+
+test "each bit has a name for the name of a screw" {
+    assert [bit_name(b) for b in BITS] == ["hex", "Phillips", "flathead", "Torx", "security Torx"]
+}
+
+test "only a grub screw and a countersunk screw have their seat on the top" {
+    assert [has_seat_on_top(h) for h in HEADS] == [true, false, false, false, true]
+}

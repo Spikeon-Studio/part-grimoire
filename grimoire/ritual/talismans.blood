@@ -1,0 +1,89 @@
+/// The printed parts that an incantation makes.
+namespace grimoire
+
+pub struct Talisman {
+    pub name: str
+    pub solid: badbloodcad.Solid
+}
+
+pub struct Talismans {
+    pub list: Vec<Talisman>
+}
+
+/// The talismans with their names, in the order of the page.
+pub fn Talismans.of(list: Vec<(str, badbloodcad.Solid)>) -> Talismans {
+    Talismans { list: [Talisman { name: t.0.clone(), solid: t.1 } for t in list] }
+}
+
+/// The talisman with this name.
+pub fn Talismans.solid(t: Talismans, name: str) -> badbloodcad.Solid fails { Error } {
+    for x in t.list { if x.name == name { return x.solid } }
+    let names = [x.name.clone() for x in t.list]
+    fail Error { message: "talismans() makes no \"$name\"${hint(name, names)}; it makes ${std.text.join(names, ", ")}" }
+}
+
+/// Make sure that each talisman has contents, and that each one has its own file.
+pub fn Talismans.check(t: Talismans) needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    if t.list.is_empty() { fail Error { message: "talismans() must make one or more solids" } }
+    let files: Vec<str> = []
+    for x in t.list {
+        if x.solid.is_empty()? { fail Error { message: "the talisman \"${x.name}\" is empty" } }
+        let file = slug(x.name)
+        if files.contains(file) { fail Error { message: "two talismans have the file name \"$file\"; change the name \"${x.name}\"" } }
+        files.push(file)
+    }
+}
+
+/// Two blocks with the volumes 1 and 2. For the tests.
+priv fn talismans_base_cap() -> Talismans needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    Talismans.of([("base", badbloodcad.cube(1.0, 1.0, 1.0)?), ("cap", badbloodcad.cube(2.0, 1.0, 1.0)?)])
+}
+
+test "the talismans keep the order of the list" {
+    provide { badbloodcad.Kernel.Exact } { assert [x.name.clone() for x in talismans_base_cap()?.list] == ["base", "cap"] }
+}
+
+test "the name of a talisman gives its solid" {
+    provide { badbloodcad.Kernel.Exact } { assert std.f64.abs(talismans_base_cap()?.solid("cap")?.volume()? - 2.0) < 1e-9 }
+}
+
+test "the error for an unknown talisman gives the nearest name and all the names" {
+    provide { badbloodcad.Kernel.Exact } {
+        let t = talismans_base_cap()?
+        let .Err(e) = try t.solid("cpa") else { assert false }
+        assert e.message == "talismans() makes no \"cpa\" (did you mean \"cap\"?); it makes base, cap"
+    }
+}
+
+/// The message of the error of `check`. For the tests.
+priv fn talismans_error(t: Talismans) -> str needs { badbloodcad.Kernel } {
+    try {
+        t.check()?
+        "no error"
+    } catch {
+        Error { message } => message
+        badbloodcad.Error { .. } => "an error of badbloodcad"
+    }
+}
+
+test "two talismans with contents and different names are correct" {
+    provide { badbloodcad.Kernel.Exact } {
+        let one = badbloodcad.cube(1.0, 1.0, 1.0)?
+        assert talismans_error(Talismans.of([("a", one), ("b", one)])) == "no error"
+    }
+}
+
+test "a chapter without a talisman is an error" {
+    provide { badbloodcad.Kernel.Exact } { assert talismans_error(Talismans.of([])) == "talismans() must make one or more solids" }
+}
+
+test "a talisman without contents is an error" {
+    provide { badbloodcad.Kernel.Exact } { assert talismans_error(Talismans.of([("a", badbloodcad.empty()?)])) == "the talisman \"a\" is empty" }
+}
+
+test "two talismans with the same file name are an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        let one = badbloodcad.cube(1.0, 1.0, 1.0)?
+        assert talismans_error(Talismans.of([("a b", one), ("A-B", one)])) == "two talismans have the file name \"a-b\"; change the name \"A-B\""
+    }
+}

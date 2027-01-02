@@ -1,0 +1,126 @@
+/// The marks of Markdown in one line of text, as HTML.
+namespace grimoire
+
+/// The text with the marks of HTML as references.
+priv fn escaped_html(text: str) -> str {
+    let out = text.replace("&", "&amp;").replace("<", "&lt;")
+    out.replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#x27;")
+}
+
+/// `**bold**`, `*italic*`, code, and `[links](https://…)`.
+priv fn inline_html(text: str) -> str {
+    let out = ""
+    let (from, i): (u64, u64) = (0, 0)
+    while i < text.len() {
+        if text.byte(i) != '`' {
+            i += 1
+            continue
+        }
+        let .Some(end) = std.text.find_sub_in(text, i + 1, text.len(), "`") else { break }
+        if end == i + 1 {
+            i += 1
+            continue
+        }
+        out.push("${marks_html(text[from..i].clone())}<code>${escaped_html(text[i + 1..end].clone())}</code>")
+        i = end + 1
+        from = i
+    }
+    out.push(marks_html(text[from..].clone()))
+    out
+}
+
+priv fn marks_html(text: str) -> str { italic_html(bold_html(links_html(escaped_html(text)))) }
+
+priv fn links_html(text: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..text.len() {
+        if i < from || text.byte(i) != '[' { continue }
+        let .Some(link) = link_at(text, i) else { continue }
+        out.push("${text[from..i]}<a href=\"${link.address}\">${link.words}</a>")
+        from = link.end
+    }
+    out.push(text[from..])
+    out
+}
+
+priv struct Link {
+    priv words: str
+    priv address: str
+    /// The place after the link.
+    priv end: u64
+}
+
+/// The link that starts at this place.
+priv fn link_at(text: str, at: u64) -> Option<Link> {
+    let close = std.text.find_sub_in(text, at + 1, text.len(), "]") ?? 0
+    if close <= at + 1 || !std.text.matches_at(text, close, "](") { return .None }
+    let start = close + 2
+    let head: u64 = if std.text.matches_at(text, start, "https://") { 8 } else if std.text.matches_at(text, start, "http://") { 7 } else { 0 }
+    if head == 0 { return .None }
+    let end = std.text.skip_bytes(text, start, { b => b != ')' && !std.text.is_ascii_space(b) })
+    if end <= start + head || end >= text.len() || text.byte(end) != ')' { return .None }
+    .Some(Link { words: text[at + 1..close].clone(), address: text[start..end].clone(), end: end + 1 })
+}
+
+priv fn bold_html(text: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    loop {
+        let start = std.text.find_sub_in(text, from, text.len(), "**") ?? text.len()
+        // the text between the marks has one character or more
+        if start + 3 >= text.len() { break }
+        let .Some(end) = std.text.find_sub_in(text, start + 3, text.len(), "**") else { break }
+        out.push("${text[from..start]}<b>${text[start + 2..end]}</b>")
+        from = end + 2
+    }
+    out.push(text[from..])
+    out
+}
+
+/// A mark that is a part of a longer sequence of marks does not start italic text.
+priv fn italic_html(text: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..text.len() {
+        if i < from || text.byte(i) != '*' || i > 0 && text.byte(i - 1) == '*' || i + 1 >= text.len() { continue }
+        if text.byte(i + 1) == '*' || std.text.is_ascii_space(text.byte(i + 1)) { continue }
+        let .Some(end) = std.text.find_sub_in(text, i + 2, text.len(), "*") else { break }
+        out.push("${text[from..i]}<i>${text[i + 1..end]}</i>")
+        from = end + 1
+    }
+    out.push(text[from..])
+    out
+}
+
+test "the marks of HTML in a text become references" { assert escaped_html("<a href=\"x\"> & 'b'") == "&lt;a href=&quot;x&quot;&gt; &amp; &#x27;b&#x27;" }
+
+test "a text between two stars is bold" { assert inline_html("**M3** screws") == "<b>M3</b> screws" }
+
+test "two bold texts in one line stay separate" { assert inline_html("**a** and **b**") == "<b>a</b> and <b>b</b>" }
+
+test "a text between single stars is italic" { assert inline_html("the *left* side") == "the <i>left</i> side" }
+
+test "a star with a space after it stays a star" { assert inline_html("2 * 3 * 4") == "2 * 3 * 4" }
+
+test "a star without a partner stays a star" { assert inline_html("5* and **") == "5* and **" }
+
+test "bold text can start with a character of two bytes" { assert inline_html("**é**") == "<b>é</b>" }
+
+test "a text between backquotes is code" { assert inline_html("run `part-grimoire cast`") == "run <code>part-grimoire cast</code>" }
+
+test "the marks in code stay the same" { assert inline_html("`**a** <b>` **c**") == "<code>**a** &lt;b&gt;</code> <b>c</b>" }
+
+test "a backquote without a partner stays the same" { assert inline_html("a ` b") == "a ` b" }
+
+test "two backquotes with nothing between them do not start code" { assert inline_html("``a`") == "`<code>a</code>" }
+
+test "a link has its text and its address" { assert inline_html("see [the page](https://example.com/a?b=1&c=2).") == "see <a href=\"https://example.com/a?b=1&amp;c=2\">the page</a>." }
+
+test "a link can use http" { assert inline_html("[a](http://b)") == "<a href=\"http://b\">a</a>" }
+
+test "a link to a different type of address stays a text" { assert inline_html("[a](javascript:b)") == "[a](javascript:b)" }
+
+test "a link with a space in its address stays a text" { assert inline_html("[a](https://b c)") == "[a](https://b c)" }
+
+test "a link without an end stays a text" { assert inline_html("[a](https://b") == "[a](https://b" && inline_html("[a]") == "[a]" }

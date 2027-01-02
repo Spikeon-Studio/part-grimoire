@@ -1,0 +1,63 @@
+/// The series of aluminum T-slot rails.
+namespace grimoire
+
+/// The dimensions of one series in mm.
+pub struct RailSeries {
+    pub name: str
+    /// The width of the square profile.
+    pub size: f64
+    /// The width of the slot at the outer face.
+    pub opening: f64
+    /// The thickness of the lips at the two sides of the opening.
+    pub lip: f64
+    /// The width of the slot behind the lips.
+    pub cavity: f64
+    /// The depth of the slot from the outer face.
+    pub depth: f64
+    /// The width of the square hole in the center.
+    pub bore: f64
+    /// The screw sizes of the nuts.
+    pub sizes: Vec<str>
+}
+
+priv fn all_series() -> Vec<RailSeries> {
+    [RailSeries { name: "2020", size: 20.0, opening: 6.2, lip: 1.8, cavity: 11.0, depth: 6.1, bore: 4.2, sizes: ["M3", "M4", "M5"] }]
+}
+
+pub fn rail_series(name: str) -> RailSeries fails { Error } {
+    let list = all_series()
+    for s in list { if s.name == name { return s.clone() } }
+    fail Error { message: "there is no rail series ${quoted(name)}; use one of ${std.text.join([s.name.clone() for s in list], ", ")}" }
+}
+
+/// The name of a rail in the bill of materials: `2020 rail, 250 mm`.
+pub fn rail_name(length: f64, series: str) -> str fails { Error } { "${rail_series(series)?.name} rail, ${general(length)} mm" }
+
+test "the rail series 2020 is 20 mm wide" { assert rail_series("2020")?.size == 20.0 }
+
+test "the T-nuts of the rail series 2020 have the sizes M3, M4, and M5" { assert rail_series("2020")?.sizes == ["M3", "M4", "M5"] }
+
+test "the library has one rail series" { assert all_series().len() == 1 }
+
+test "an unknown rail series is an error that lists the series" {
+    let .Err(e) = try rail_series("3030") else { assert false }
+    assert e.message == "there is no rail series '3030'; use one of 2020"
+}
+
+test "the name of a rail has its series and its length" { assert rail_name(250.0, "2020")? == "2020 rail, 250 mm" }
+
+test "the name of a rail keeps the decimals of its length" { assert rail_name(12.5, "2020")? == "2020 rail, 12.5 mm" }
+
+test "the name of a rail with an unknown series is an error" { assert error_message(try rail_name(1.0, "1")) == "there is no rail series '1'; use one of 2020" }
+
+test "the slot of the rail series 2020 is 6.2 mm wide between lips of 1.8 mm" {
+    let s = rail_series("2020")?
+    assert s.opening == 6.2 && s.lip == 1.8
+}
+
+test "the slot of the rail series 2020 is 11 mm wide behind its lips, and 6.1 mm deep" {
+    let s = rail_series("2020")?
+    assert s.cavity == 11.0 && s.depth == 6.1
+}
+
+test "the hole in the center of the rail series 2020 is 4.2 mm wide" { assert rail_series("2020")?.bore == 4.2 }

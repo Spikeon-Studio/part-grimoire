@@ -1,0 +1,67 @@
+/// The pictures in the guide. The HTML file has all of them inside.
+namespace grimoire
+
+/// The address of a picture that is in the HTML file. The picture has white paper behind it and no empty border.
+priv fn data_address(bytes: [u8], name: str) -> str fails { Error } {
+    let p = on_background(cropped(read_picture(bytes, name)?), (255, 255, 255))
+    "data:image/png;base64,${std.enc.base64_str(png_bytes(p)?, std.enc.Base64.Standard)}"
+}
+
+/// The picture without its empty border. A picture that is fully transparent stays the same.
+priv fn cropped(p: Picture) -> Picture {
+    let (left, top, right, bottom): (u64, u64, u64, u64) = (p.width, p.height, 0, 0)
+    for y in 0..p.height {
+        for x in 0..p.width {
+            if p.pixels[4 * (y * p.width + x) + 3] == 0 { continue }
+            left = std.num.min(left, x)
+            right = std.num.max(right, x + 1)
+            top = std.num.min(top, y)
+            bottom = y + 1
+        }
+    }
+    if right == 0 { return p.clone() }
+    let pixels: Vec<u8> = Vec.with_capacity(4 * (right - left) * (bottom - top))
+    for y in top..bottom { pixels.push_bytes(p.pixels[4 * (y * p.width + left)..4 * (y * p.width + right)]) }
+    Picture { width: right - left, height: bottom - top, pixels }
+}
+
+/// A picture of 4 x 3 pixels with these pixels in one color. For the tests.
+priv fn guide_picture(at: Vec<(u64, u64)>, color: [u8; 4]) -> Picture {
+    let p = empty_picture(4, 3)
+    for (x, y) in at { for c in 0..4u64 { p.pixels[4 * (y * 4 + x) + c] = color[c] } }
+    p
+}
+
+test "a picture in the guide has no empty border" {
+    let p = cropped(guide_picture([(1, 1), (2, 2)], [9, 8, 7, 255]))
+    assert p.width == 2 && p.height == 2 && p.pixels[..4] == [9, 8, 7, 255] && p.pixels[4..8] == [0, 0, 0, 0]
+}
+
+test "a high picture keeps the pixels near its bottom" {
+    let p = empty_picture(2, 6)
+    for c in 0..4u64 { p.pixels[4 * (5 * 2) + c] = 255 }
+    let small = cropped(p)
+    assert small.width == 1 && small.height == 1 && small.pixels == [255, 255, 255, 255]
+}
+
+test "a picture that is fully transparent keeps its size" {
+    let p = cropped(empty_picture(4, 3))
+    assert p.width == 4 && p.height == 3
+}
+
+test "a picture in the guide is a PNG file in a text" {
+    let text = data_address(png_bytes(guide_picture([(1, 1)], [9, 8, 7, 255]))?, "a.png")?
+    let start = "data:image/png;base64,"
+    assert text.starts_with(start)
+    let p = read_picture(std.enc.base64_decode_vec(std.bytes.of_str(text[start.len()..].clone()), std.enc.Base64.Standard)?, "x")?
+    assert p.width == 1 && p.height == 1 && p.pixels == [9, 8, 7, 255]
+}
+
+test "a picture in the guide has white paper behind it" {
+    let p = png_bytes(guide_picture([(0, 0), (1, 1)], [0, 0, 0, 255]))?
+    let text = data_address(p, "a.png")?
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(text["data:image/png;base64,".len()..].clone()), std.enc.Base64.Standard)?
+    assert read_picture(bytes, "x")?.pixels[4..8] == [255, 255, 255, 255]
+}
+
+test "a file that is not a picture is an error with its name" { assert error_message(try data_address([1, 2], "images/a.png")).starts_with("images/a.png is not a picture") }

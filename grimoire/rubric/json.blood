@@ -1,0 +1,113 @@
+/// A rubric in the file `rubric.json`. It has the same tables and the same keys as `rubric.toml`.
+namespace grimoire
+
+/// The tables of a rubric: JSON text if the name of the file ends with `.json`, and TOML text for all the other names.
+priv fn tables_of(text: str, file: str) -> Vec<toml.Entry> fails { Error } {
+    if !file.ends_with(".json") {
+        return match try toml.parse(text) {
+            .Ok(.Table(entries)) => entries,
+            .Ok(_) => [],
+            .Err(e) => fail Error { message: "$file: ${e.msg} (at line ${e.line}, column ${e.col})" },
+        }
+    }
+    let .Ok(value) = try std.json.Value.parse(text) else { fail Error { message: "$file: the text is not correct JSON" } }
+    if value is .Object { .. } { entries_of_json(value, file)? } else { fail Error { message: "$file: the rubric must be a JSON object" } }
+}
+
+/// The keys of an object. If a key comes two times, the last value wins.
+priv fn entries_of_json(object: std.json.Value, file: str) -> Vec<toml.Entry> fails { Error } {
+    let .Object { keys, values } = object else { return [] }
+    let out: Vec<toml.Entry> = []
+    for i in 0..keys.len() {
+        let key = keys[i].clone()
+        let entry = toml.Entry { key: key.clone(), value: toml_of(values[i].clone(), key, file)? }
+        if out.find_index({ e => e.key == key }) is .Some(k) { out[k] = entry } else { out.push(entry) }
+    }
+    out
+}
+
+/// A JSON value as a value of TOML. TOML has no `null`.
+priv fn toml_of(value: std.json.Value, key: str, file: str) -> toml.Value fails { Error } {
+    match value {
+        .Null => fail Error { message: "$file: $key can not be null; remove the key" },
+        .Bool { value: flag } => .Bool { v: flag },
+        .Str { value: text } => .Str { v: text.clone() },
+        .Number { value: written } => {
+            let whole: Option<i64> = try std.num.parse_i64(written.text)
+            let .None = whole else { return .Int { v: whole ?? 0 } }
+            let number: Option<f64> = try std.num.parse_f64(written.text)
+            .Float { v: number ?? 0.0 }
+        }
+        .List { items } => .Array { items: [toml_of(items[i].clone(), key, file)? for i in 0..items.len()] },
+        .Object { .. } => .Table { entries: entries_of_json(value, file)? },
+    }
+}
+
+/// The JSON text of an object with a new value at this path. `null` removes the key. All the other values keep their text.
+priv fn json_with(object: std.json.Value, path: Vec<str>, new: std.json.Value) -> str {
+    let rest = path[1..].to_vec()
+    let parts: Vec<str> = []
+    let is_done = new.is_null()
+    if object is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let name = std.json.encode(keys[i].clone())
+            if keys[i] != path[0] {
+                parts.push("$name:${values[i].encode()}")
+                continue
+            }
+            is_done = true
+            if !rest.is_empty() { parts.push("$name:${json_with(values[i].clone(), rest, new)}") } else if !new.is_null() { parts.push("$name:${new.encode()}") }
+        }
+    }
+    if !is_done { parts.push("${std.json.encode(path[0].clone())}:${if rest.is_empty() { new.encode() } else { json_with(.Null, rest, new) }}") }
+    "{${std.text.join(parts, ",")}}"
+}
+
+priv const JSON_RUBRIC: str = "{\"chapter\": {\"name\": \"x\", \"version\": \"1\", \"incantation\": \"x.blood\"}, \"aspects\": {\"size\": [10, 2.5]}, \"rites\": {\"lid\": {\"text\": \"a\", \"zoom\": 2}}}"
+
+/// The error for a rubric with this JSON text, or no text. For the tests.
+priv fn json_error(text: str) -> str { error_message(try read_rubric(text, "r.json")) }
+
+test "a rubric in JSON has its chapter" { assert read_rubric(JSON_RUBRIC, "r.json")?.chapter.name == "x" }
+
+test "a rubric in JSON has its aspects as whole numbers and as numbers" { assert [a.tag() for a in each_aspect(read_rubric(JSON_RUBRIC, "r.json")?.aspects)] == ["--size-10", "--size-2.5"] }
+
+test "a rubric in JSON has the tables in its tables" {
+    let r = read_rubric(JSON_RUBRIC, "r.json")?
+    assert r.rites[0].key == "lid" && r.rites[0].text == "a"
+}
+
+test "a rubric in JSON can have true and false" {
+    let text = JSON_RUBRIC.replace("\"rites\"", "\"page\": {\"numbers\": true}, \"rites\"")
+    assert read_rubric(text, "r.json")?.numbers
+}
+
+test "the last value of a key wins in a rubric in JSON" {
+    assert read_rubric(JSON_RUBRIC.replace("\"version\"", "\"name\": \"y\", \"version\""), "r.json")?.chapter.name == "y"
+}
+
+test "a wrong table of a rubric in JSON is the same error as in TOML" { assert json_error("{\"chaptr\": {}}") == "r.json: unknown table [chaptr] (did you mean \"chapter\"?)" }
+
+test "a text that is not JSON is an error" { assert json_error("{\"chapter\"") == "r.json: the text is not correct JSON" }
+
+test "a rubric in JSON that is not an object is an error" { assert json_error("[1]") == "r.json: the rubric must be a JSON object" }
+
+test "`null` in a rubric in JSON is an error with the name of its key" { assert json_error("{\"chapter\": {\"name\": null}}") == "r.json: name can not be null; remove the key" }
+
+/// The text of `JSON_RUBRIC` after a change of one key. For the tests.
+priv fn json_changed(path: Vec<str>, new: str) -> str { json_with(parsed(JSON_RUBRIC), path, parsed(new)) }
+
+test "a new value in JSON replaces only the old value" {
+    let want = parsed(JSON_RUBRIC.replace("\"text\": \"a\"", "\"text\": \"b\"")).encode()
+    assert json_changed(["rites", "lid", "text"], "\"b\"") == want
+}
+
+test "a new key in JSON goes to the end of its table" { assert json_changed(["rites", "lid", "title"], "\"b\"").contains("{\"text\":\"a\",\"zoom\":2,\"title\":\"b\"}") }
+
+test "a new table in JSON goes to the end of the rubric" { assert json_changed(["reagents", "M2 screw", "price"], "2.5").ends_with(",\"reagents\":{\"M2 screw\":{\"price\":2.5}}}") }
+
+test "`null` removes a key in JSON" { assert json_changed(["rites", "lid", "text"], "null").contains("{\"lid\":{\"zoom\":2}}") }
+
+test "`null` removes a table in JSON" { assert json_changed(["rites", "lid"], "null").ends_with("\"rites\":{}}") }
+
+test "`null` for a key that is not in JSON changes nothing" { assert json_changed(["reagents", "pin", "price"], "null") == parsed(JSON_RUBRIC).encode() }

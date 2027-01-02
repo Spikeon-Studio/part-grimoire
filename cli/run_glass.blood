@@ -1,0 +1,100 @@
+/// Do the commands `oracle` and `scry`.
+namespace grimoire_cli
+
+/// Answer the requests of the glass, and remove the workspace when the glass closes.
+priv fn run_oracle(o: Oracle, temporary: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    remove_old_work(temporary)
+    let work = work_folder(temporary)
+    match try usual_options(o.chapter, o.aspect, o.renderer, Limits { seconds: o.timeout, gigabytes: o.memory }, work) {
+        .Ok(options) => {
+            let code = serve_glass(options)
+            let _ = clean_up(work, .Ok(()))
+            code
+        }
+        .Err(e) => clean_up(work, .Err(e)),
+    }
+}
+
+/// Show what the chapter makes. The text of the compiler goes to the error output.
+priv fn run_scry(s: Scry, temporary: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let work = work_folder(temporary)
+    let result = try see_chapter(s.chapter, Limits { seconds: s.timeout, gigabytes: s.memory }, work)
+    match result {
+        .Ok(seen) => {
+            let _ = clean_up(work, .Ok(()))
+            show_scried(seen)
+        }
+        .Err(e) => clean_up(work, .Err(e)),
+    }
+}
+
+priv fn see_chapter(chapter: str, limits: Limits, work: str) -> Scried needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } fails { grimoire.Error } {
+    let o = usual_options(chapter, [], "", limits, work)?
+    provide { ToErrors } { scry_chapter(o)? }
+}
+
+test "the command scry is an error for a chapter that does not exist" { assert main_error(["scry", "/none"])? == (1, "\nERROR: /none: no rubric.toml or rubric.json found\n") }
+
+test "the command oracle is an error for a chapter that does not exist" { assert main_error(["oracle", "/none"])? == (1, "\nERROR: /none: no rubric.toml or rubric.json found\n") }
+
+test "the command oracle is an error for an aspect without a value" { assert main_error(["oracle", "/c", "--aspect", "n"])? == (1, "\nERROR: --aspect n: use AXIS=VALUE\n") }
+
+test "the command oracle makes its workspace in the temporary folder" {
+    assert main_error(["oracle", "/c"])?.1.contains("\nERROR: can not make the workspace /t/grimoire-1-")
+}
+
+test "the command scry makes its workspace in the temporary folder" {
+    assert main_error(["scry", "/c"])?.1.contains("\nERROR: can not make the workspace /t/grimoire-1-")
+}
+
+test "the command oracle is an error for an unknown renderer" {
+    assert main_error(["oracle", "/c", "--renderer", "cpu"])? == (1, "\nERROR: --renderer cpu: use auto, gl, soft\n")
+}
+
+test "the command scry shows the text of its program as an error text, and stops the program at the time limit" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let (text, errors) = main_small(["scry", "F/c", "--timeout", "2", "--memory", "4"], 30)?
+        assert small_home_words(errors, [0, 2, 4, 5, 9, 11]) == ["F/c/rubric.toml", "0", "allow-mesh", "scry", "/r", "4294967296"]
+        assert text.is_empty()
+        assert errors.ends_with("\nERROR: the chapter did not stop in 2 s (--timeout)\n")
+    }
+}
+
+test "the command oracle waits for its program until the time limit" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let (text, errors) = main_small(["oracle", "F/c", "--aspect", "n=2", "--timeout", "2", "--memory", "4"], 30)?
+        assert small_home_words(errors, [0, 2, 4, 5, 9, 11]) == ["F/c/rubric.toml", "1", "allow-mesh", "oracle", "/r", "4294967296"]
+        assert text == "{\"id\":0,\"ok\":false,\"error\":\"the chapter did not stop in 2 s (--timeout)\"}\n"
+    }
+}
+
+test "the command scry shows only its result, and leaves no workspace" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        let _ = oracle_chapter(folder)?
+        std.sys.Fs.make_dir_all("$folder.temporary")?
+        let code = main_in_test(["scry", folder.clone()], "$folder.temporary")?
+        let text = std.sys.Stdio.CaptureControl.stdout_text()?
+        assert code <= 1
+        assert text.contains("\naspect --n-1\n")
+        assert text.contains("\naspect --n-2\n")
+        assert !text.contains("compile")
+        assert std.sys.Fs.list("$folder.temporary")?.is_empty()
+        remove_folder("$folder.temporary")?
+        remove_folder(folder)?
+    }
+}
+
+test "the command oracle answers for its aspect, and leaves no workspace" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        let _ = oracle_chapter(folder)?
+        std.sys.Fs.make_dir_all("$folder.temporary")?
+        std.sys.Stdio.CaptureControl.feed_text("{\"id\": 1, \"op\": \"views\"}\n")
+        assert main_in_test(["oracle", folder.clone(), "--aspect", "n=2"], "$folder.temporary")? == 0
+        assert std.sys.Fs.list("$folder.temporary")?.is_empty()
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.contains("\"aspect\":{\"n\":\"2\"}")
+        remove_folder("$folder.temporary")?
+        remove_folder(folder)?
+    }
+}

@@ -1,0 +1,114 @@
+/// The points of the lines of a flat shape, and the inside of its loops.
+namespace grimoire
+
+/// The point of the line from `a` to `b` that is the nearest to `near`, or that has the same x or y as `near`.
+priv fn crossing(a: (f64, f64), b: (f64, f64), near: (f64, f64), along: Along) -> Option<(f64, f64)> {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1)
+    let t = match along {
+        .Any => std.f64.max(0.0, std.f64.min(1.0, ((near.0 - a.0) * dx + (near.1 - a.1) * dy) / std.f64.max(dx * dx + dy * dy, 1e-18))),
+        .X => (near.1 - a.1) / dy,
+        .Y => (near.0 - a.0) / dx,
+    }
+    if t >= 0.0 && t <= 1.0 { .Some((a.0 + dx * t, a.1 + dy * t)) } else { .None }
+}
+
+/// True if a line from the point to the right crosses the loops an odd number of times.
+priv fn is_inside(loops: Vec<Vec<(f64, f64)>>, q: (f64, f64)) -> bool {
+    let inside = false
+    for p in loops {
+        for k in 0..p.len() {
+            let (a, b) = (p[k], p[(k + 1) % p.len()])
+            if (a.1 > q.1) != (b.1 > q.1) && q.0 < a.0 + (b.0 - a.0) * (q.1 - a.1) / (b.1 - a.1) { inside = !inside }
+        }
+    }
+    inside
+}
+
+/// The crossing on the line from (0, 0) to (10, 20). For the tests.
+priv fn crossing_test(near: (f64, f64), along: Along) -> Option<(f64, f64)> { crossing((0.0, 0.0), (10.0, 20.0), near, along) }
+
+test "a crossing along y has the x of the point" { assert crossing_test((5.0, 99.0), .Y) == .Some((5.0, 10.0)) }
+
+test "a crossing along x has the y of the point" { assert crossing_test((99.0, 5.0), .X) == .Some((2.5, 5.0)) }
+
+test "there is no crossing along y before the start of the line" { assert crossing_test((-0.5, 0.0), .Y) is .None }
+
+test "there is no crossing along y after the end of the line" { assert crossing_test((10.5, 0.0), .Y) is .None }
+
+test "there is no crossing along x below the start of the line" { assert crossing_test((0.0, 2.0 * -0.5), .X) is .None }
+
+test "there is no crossing along x above the end of the line" { assert crossing_test((0.0, 2.0 * 10.5), .X) is .None }
+
+test "a crossing along y can be the start of the line" { assert crossing_test((0.0, 0.0), .Y) == .Some((0.0, 0.0)) }
+
+test "a crossing along y can be the end of the line" { assert crossing_test((10.0, 0.0), .Y) == .Some((10.0, 20.0)) }
+
+test "the nearest point of a line to a point beyond its end is its end" { assert crossing_test((50.0, 50.0), .Any) == .Some((10.0, 20.0)) }
+
+test "the nearest point of a line to a point beside it is square to the line" {
+    // (14, 3) is (4, 8) plus (10, -5), and (10, -5) is square to the line
+    let q = crossing_test((14.0, 3.0), .Any).get()?
+    assert distance(q, (4.0, 8.0)) < 1e-12
+}
+
+test "the nearest point of a line that does not start at the origin is on the line" {
+    assert crossing((2.0, 3.0), (2.0, 13.0), (9.0, 7.0), .Any) == .Some((2.0, 7.0))
+}
+
+test "a crossing along x of a line that does not start at the origin is on the line" {
+    assert crossing((2.0, 3.0), (6.0, 11.0), (0.0, 5.0), .X) == .Some((3.0, 5.0))
+}
+
+test "a crossing along y of a line that does not start at the origin is on the line" {
+    assert crossing((2.0, 3.0), (6.0, 11.0), (4.0, 0.0), .Y) == .Some((4.0, 7.0))
+}
+
+test "the nearest point of a horizontal line to a point beyond its end is its end" {
+    assert crossing((0.0, 0.0), (4.0, 0.0), (9.0, 1.0), .Any) == .Some((4.0, 0.0))
+}
+
+test "a horizontal line has no crossing along x at a different height" { assert crossing((0.0, 0.0), (4.0, 0.0), (9.0, 1.0), .X) is .None }
+
+test "the crossing along y in the middle of a line is its middle point" {
+    assert crossing((0.0, 0.0), (4.0, 2.0), (2.0, 9.0), .Y) == .Some((2.0, 1.0))
+}
+
+/// True if the point is in a diamond with a corner 5 mm from the origin on each axis. For the tests.
+priv fn is_in_diamond(q: (f64, f64), holes: Vec<Vec<(f64, f64)>>) -> bool {
+    let loops: Vec<Vec<(f64, f64)>> = [[(0.0, -5.0), (5.0, 0.0), (0.0, 5.0), (-5.0, 0.0)]]
+    for h in holes { loops.push(h.clone()) }
+    is_inside(loops, q)
+}
+
+/// A square hole of 2 mm around the origin. For the tests.
+priv fn diamond_hole() -> Vec<Vec<(f64, f64)>> { [[(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]] }
+
+test "the center of a diamond is inside, also at the height of two corners" { assert is_in_diamond((0.0, 0.0), []) }
+
+test "the center of a diamond is not inside if it is in a hole" { assert !is_in_diamond((0.0, 0.0), diamond_hole()) }
+
+test "a point between the center and the corner of a diamond is inside" { assert is_in_diamond((3.0, 0.0), []) }
+
+test "a point between the hole and the corner of a diamond is inside" { assert is_in_diamond((3.0, 0.0), diamond_hole()) }
+
+test "a point at the left of a diamond is not inside" { assert !is_in_diamond((-6.0, 0.0), []) }
+
+test "a point at the left of a diamond with a hole is not inside" { assert !is_in_diamond((-6.0, 0.0), diamond_hole()) }
+
+test "a point at the right of a diamond is not inside" { assert !is_in_diamond((6.0, 0.0), []) }
+
+test "a point at the right of a diamond with a hole is not inside" { assert !is_in_diamond((6.0, 0.0), diamond_hole()) }
+
+test "the top corner of a diamond is not inside" { assert !is_in_diamond((0.0, 5.0), []) }
+
+test "the top corner of a diamond with a hole is not inside" { assert !is_in_diamond((0.0, 5.0), diamond_hole()) }
+
+test "a point near the corner of a rectangle with a hole is inside" { assert is_inside(edge_test_loops(), (5.0, 5.0)) }
+
+test "a point in the hole of a rectangle is not inside" { assert !is_inside(edge_test_loops(), (15.0, 15.0)) }
+
+test "a point at the left of a rectangle with a hole is not inside" { assert !is_inside(edge_test_loops(), (-1.0, 5.0)) }
+
+test "a point at the right of a rectangle with a hole is not inside" { assert !is_inside(edge_test_loops(), (41.0, 5.0)) }
+
+test "the nearest point of a line to a point before its start is its start" { assert crossing_test((-5.0, -5.0), .Any) == .Some((0.0, 0.0)) }

@@ -1,0 +1,139 @@
+/// The meshes of the bound form of a page, for a viewer.
+namespace grimoire
+
+/// One object of a 3MF file. The numbers are in base64: three `f32` for each vertex, and three `u32` for each triangle.
+@derive(std.Json)
+pub struct SeenMesh {
+    pub name: str
+    pub color: str
+    pub vertices: str
+    pub triangles: str
+}
+
+priv const NO_COLOR: str = "#8f9296"
+
+/// An object, while the function reads it.
+priv struct OpenMesh {
+    priv name: str
+    /// The id of the list of colors, and the place in this list.
+    priv list: str
+    priv place: u64
+    priv vertices: std.bytes.Bytes
+    priv triangles: std.bytes.Bytes
+}
+
+/// Read the objects of a 3MF file. An object with no triangles is not in the list.
+pub fn seen_meshes(bytes: [u8], what: str) -> Vec<SeenMesh> fails { Error } {
+    let model = PrintFile.read(bytes, what)?.bytes(MAIN_MODEL)?
+    match try scan_meshes(model[..]) {
+        .Ok(list) => list,
+        .Err(e) => fail Error { message: "$what: not valid XML (${xml_error_text(e)})" },
+    }
+}
+
+/// A mesh can have a million elements, so this function makes no tree of elements.
+priv fn scan_meshes(bytes: [u8]) -> Vec<SeenMesh> fails { xml.Error } {
+    let s = xml.Scanner.new()
+    s.push(bytes)
+    s.finish()
+    let colors: Vec<(str, Vec<str>)> = []
+    let out: Vec<SeenMesh> = []
+    let open = OpenMesh { name: "", list: "", place: 0, vertices: std.bytes.Bytes.new(), triangles: std.bytes.Bytes.new() }
+    while true {
+        let t = match s.next()? {
+            .Token { token } => token,
+            .NeedMore | .Eof => break,
+        }
+        let b = s.buffer()
+        if t.kind == .EndTag && t.named(b, "object") { close_mesh(open, colors, mut out) }
+        if t.kind != .StartTag && t.kind != .EmptyTag { continue }
+        if t.named(b, "vertex") { for k in ["x", "y", "z"] { open.vertices.push_u32_le((std.num.parse_f64(value_of(t, b, k)) ?? 0.0).to_f32().to_bits()) } }
+        else if t.named(b, "triangle") { for k in ["v1", "v2", "v3"] { open.triangles.push_u32_le((std.num.parse_u64(value_of(t, b, k)) ?? 0).to_u32()) } }
+        else if t.named(b, "basematerials") { colors.push((value_of(t, b, "id"), [])) }
+        else if t.named(b, "base") && !colors.is_empty() {
+            let last = colors.len() - 1
+            colors[last].1.push(value_of(t, b, "displaycolor"))
+        }
+        else if t.named(b, "object") {
+            let name = value_of(t, b, "name")
+            open = OpenMesh { name: if name.is_empty() { "object ${value_of(t, b, "id")}" } else { name }, list: value_of(t, b, "pid"), place: std.num.parse_u64(value_of(t, b, "pindex")) ?? 0, vertices: std.bytes.Bytes.new(), triangles: std.bytes.Bytes.new() }
+        }
+    }
+    out
+}
+
+priv fn close_mesh(open: OpenMesh, colors: Vec<(str, Vec<str>)>, mut out: Vec<SeenMesh>) {
+    if open.vertices.is_empty() || open.triangles.is_empty() { return }
+    let color = NO_COLOR.clone()
+    for (id, list) in colors { if id == open.list && open.place < list.len() && list[open.place].len() >= 7 { color = list[open.place][..7].clone() } }
+    out.push(SeenMesh { name: open.name.clone(), color, vertices: std.enc.base64_str(open.vertices.view_of(), .Standard), triangles: std.enc.base64_str(open.triangles.view_of(), .Standard) })
+}
+
+/// An object of a 3MF file with one vertex and one triangle.
+priv fn meshes_object(attributes: str) -> str {
+    let mesh = "<mesh><vertices><vertex x=\"1\" y=\"0\" z=\"-2\"/></vertices><triangles><triangle v1=\"0\" v2=\"1\" v3=\"258\"/></triangles></mesh>"
+    "<object $attributes>$mesh</object>"
+}
+
+/// The meshes of a 3MF file with these objects. The list of colors 9 has two colors.
+priv fn meshes_of(objects: str) -> Vec<SeenMesh> fails { Error } {
+    let colors = "<basematerials id=\"9\"><base displaycolor=\"#111111FF\"/><base displaycolor=\"#222222FF\"/></basematerials>"
+    let f = PrintFile.new()
+    f.put(MAIN_MODEL, std.bytes.of_str("<model><resources>$colors$objects</resources></model>"))?
+    seen_meshes(f.to_bytes()[..], "x.3mf")?
+}
+
+test "the meshes of a 3MF file keep the order and the names of the objects" {
+    let list = meshes_of("${meshes_object("id=\"1\" name=\"a\"")}${meshes_object("id=\"4\" name=\"c\"")}")?
+    assert [m.name.clone() for m in list] == ["a", "c"]
+}
+
+test "an object of a 3MF file without a name has its id in its name" {
+    let list = meshes_of(meshes_object("id=\"2\""))?
+    assert list[0].name == "object 2"
+}
+
+test "an object of a 3MF file without triangles is not in the list of the meshes" {
+    let list = meshes_of("<object id=\"3\" name=\"none\"><mesh/></object>${meshes_object("id=\"4\" name=\"c\"")}")?
+    assert [m.name.clone() for m in list] == ["c"]
+}
+
+test "a mesh has the first color of its list for the place 0" {
+    let list = meshes_of(meshes_object("id=\"1\" pid=\"9\" pindex=\"0\""))?
+    assert list[0].color == "#111111"
+}
+
+test "a mesh has the second color of its list for the place 1" {
+    let list = meshes_of(meshes_object("id=\"1\" pid=\"9\" pindex=\"1\""))?
+    assert list[0].color == "#222222"
+}
+
+test "a mesh with a place after the end of its list of colors is gray" {
+    let list = meshes_of(meshes_object("id=\"2\" pid=\"9\" pindex=\"7\""))?
+    assert list[0].color == "#8f9296"
+}
+
+test "a mesh with an unknown list of colors is gray" {
+    let list = meshes_of(meshes_object("id=\"4\" pid=\"8\""))?
+    assert list[0].color == "#8f9296"
+}
+
+test "the vertices of a mesh are three numbers with 32 bits in base64" {
+    let list = meshes_of(meshes_object("id=\"1\""))?
+    assert std.enc.base64_decode_vec(std.bytes.of_str(list[0].vertices)[..], .Standard)? == [0, 0, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0xc0]
+}
+
+test "the triangles of a mesh are three whole numbers with 32 bits in base64" {
+    let list = meshes_of(meshes_object("id=\"1\""))?
+    assert std.enc.base64_decode_vec(std.bytes.of_str(list[0].triangles)[..], .Standard)? == [0, 0, 0, 0, 1, 0, 0, 0, 2, 1, 0, 0]
+}
+
+test "a file that is not a 3MF file has no meshes, and it is an error" {
+    assert error_message(try seen_meshes([1, 2], "x.3mf")) == "x.3mf is not a 3MF file"
+}
+
+test "a 3MF file with a wrong model is an error" {
+    let f = PrintFile.new()
+    f.put(MAIN_MODEL, std.bytes.of_str("<model"))?
+    assert error_message(try seen_meshes(f.to_bytes()[..], "x.3mf")).starts_with("x.3mf: not valid XML (")
+}

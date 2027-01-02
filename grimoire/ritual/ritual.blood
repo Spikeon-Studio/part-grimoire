@@ -1,0 +1,196 @@
+/// The ritual: the steps of the assembly, and where each item goes.
+namespace grimoire
+
+pub struct Rite {
+    pub key: str
+    pub title: str
+    pub text: str
+    /// The camera of its picture: azimuth and elevation in degrees.
+    pub camera: Option<(f64, f64)> = .None
+    /// A free rite has no items of its own. Its picture shows all the items, and the factors of its view move them.
+    pub is_free: bool = false
+    /// The line on which all the items of the rite move. No value: each item has its own line.
+    pub direction: Option<(f64, f64, f64)> = .None
+    /// The earlier rites in its picture. No value: all of them.
+    pub shows: Option<Vec<str>> = .None
+    /// The rites whose items the picture moves, and their moves. The key `start` is for the items that are there from the start.
+    pub carries: Vec<(str, Carry)> = []
+}
+
+/// A talisman or a reagent at its position.
+pub struct Item {
+    pub name: str
+    /// True for a talisman, and false for a reagent.
+    pub is_printed: bool
+    /// A reagent with no solid gets its model from the rubric.
+    pub solid: Option<badbloodcad.Solid>
+    pub color: str
+    /// The key of its rite. An item with no rite is there from the start.
+    pub rite: str
+    /// The line on which the exploded view moves the item, and how far.
+    pub direction: (f64, f64, f64)
+    pub explode: f64
+    /// The point and the axis that a reagent sits on. A talisman does not use them.
+    pub seat: (f64, f64, f64)
+    pub axis: (f64, f64, f64)
+    pub spin: f64
+    /// A phantom is in the pictures, but it is not in the bill of materials.
+    pub is_phantom: bool
+    /// An entrapped item goes into its talisman during the print, before all the rites.
+    pub is_entrapped: bool = false
+    /// The rites whose pictures do not show the item.
+    pub absent: Vec<str> = []
+    /// Where the picture of all the rites shows the item, and which pictures have its dash-dot line.
+    pub place: Unveiled = .Automatic
+    pub line: DashLine = .Always
+}
+
+pub struct Ritual {
+    pub rites: Vec<Rite>
+    pub items: Vec<Item>
+    /// The closed pockets of the entrapped items. The print has a pause for each one.
+    pub traps: Vec<Trap>
+    pub magnets: Vec<Magnet>
+    pub wirings: Vec<Wiring> = []
+    /// The names of the parts of the installed fasteners and magnets.
+    pub installed: Vec<str> = []
+}
+
+pub struct RiteOptions {
+    pub title: str = ""
+    pub text: str = ""
+    pub camera: Option<(f64, f64)> = .None
+    pub free: bool = false
+    pub direction: Option<(f64, f64, f64)> = .None
+    /// The keys of the earlier rites whose items the picture shows. No value: all the earlier rites. Use it for sub-assemblies.
+    pub shows: Option<Vec<str>> = .None
+    /// The moves of the items of earlier rites in the picture. The key `start` is for the items that are there from the start.
+    pub carries: Vec<(str, Carry)> = []
+}
+
+pub fn Ritual.new() -> Ritual { Ritual { rites: [], items: [], traps: [], magnets: [] } }
+
+/// The ritual of a chapter that defines none: all the talismans, and no rites.
+pub fn Ritual.of(talismans: Talismans) -> Ritual fails { Error } {
+    let r = Ritual.new()
+    for t in talismans.list { r.talisman(t.name, t.solid)? }
+    r
+}
+
+/// Add a step of the assembly.
+pub fn Ritual.rite(mut r: Ritual, key: str, options: RiteOptions = RiteOptions {}) fails { Error } {
+    if r.has_rite(key) { fail Error { message: "rite \"$key\" is defined two times" } }
+    if key.is_empty() { fail Error { message: "a rite must have a key" } }
+    if options.free && (options.shows is .Some(_) || !options.carries.is_empty()) {
+        fail Error { message: "rite \"$key\": a free rite shows all the items, so it can not have shows or carries" }
+    }
+    let direction: Option<(f64, f64, f64)> = match options.direction {
+        .Some(d) => .Some(unit(d)?),
+        .None => .None,
+    }
+    r.rites.push(Rite {
+        key: key.clone(), title: options.title.clone(), text: options.text.clone(), camera: options.camera, is_free: options.free, direction,
+        shows: options.shows.clone(), carries: options.carries.clone(),
+    })
+}
+
+pub fn Ritual.has_rite(r: Ritual, key: str) -> bool { r.rites.any({ x => x.key == key }) }
+
+/// The rite with the key `a` and these options. For the tests.
+priv fn ritual_rite(options: RiteOptions) -> Rite fails { Error } {
+    let r = Ritual.new()
+    r.rite("a", options)?
+    r.rites[0].clone()
+}
+
+test "a ritual keeps the order of its rites" {
+    let r = Ritual.new()
+    r.rite("b")?
+    r.rite("a")?
+    assert [x.key.clone() for x in r.rites] == ["b", "a"]
+}
+
+test "a ritual has each rite that it got" {
+    let r = Ritual.new()
+    r.rite("a")?
+    r.rite("b")?
+    assert r.has_rite("a") && r.has_rite("b")
+}
+
+test "a ritual does not have a rite that it did not get" {
+    let r = Ritual.new()
+    r.rite("a")?
+    assert !r.has_rite("x")
+}
+
+test "a rite has no title and no text if the caller gives none" {
+    let rite = ritual_rite(RiteOptions {})?
+    assert rite.title == "" && rite.text == ""
+}
+
+test "a rite has no camera if the caller gives none" { assert ritual_rite(RiteOptions {})?.camera is .None }
+
+test "a rite is not free if the caller does not say it" { assert !ritual_rite(RiteOptions {})?.is_free }
+
+test "a rite has no direction if the caller gives none" { assert ritual_rite(RiteOptions {})?.direction is .None }
+
+test "a rite keeps its title" { assert ritual_rite(RiteOptions { title: "B" })?.title == "B" }
+
+test "a rite keeps its text" { assert ritual_rite(RiteOptions { text: "Do it." })?.text == "Do it." }
+
+test "a rite keeps its camera" { assert ritual_rite(RiteOptions { camera: .Some((10.0, 20.0)) })?.camera == .Some((10.0, 20.0)) }
+
+test "a rite with the option `free` is free" { assert ritual_rite(RiteOptions { free: true })?.is_free }
+
+test "the direction of a rite has the length 1" {
+    assert ritual_rite(RiteOptions { direction: .Some((0.0, 0.0, -2.0)) })?.direction == .Some((0.0, 0.0, -1.0))
+}
+
+test "a rite can not have a direction with the length 0" { assert error_message(try ritual_rite(RiteOptions { direction: .Some((0.0, 0.0, 0.0)) })) == "a direction or axis can not be (0, 0, 0)" }
+
+test "a rite shows all the earlier rites if the caller does not select them" { assert ritual_rite(RiteOptions {})?.shows is .None }
+
+test "a rite keeps the earlier rites that it shows" { assert ritual_rite(RiteOptions { shows: .Some(["b"]) })?.shows == .Some(["b"]) }
+
+test "a rite moves no earlier rite if the caller gives none" { assert ritual_rite(RiteOptions {})?.carries.is_empty() }
+
+test "a rite keeps the moves of the earlier rites" { assert ritual_rite(RiteOptions { carries: [("b", .By(UP))] })?.carry("b") is .Some(_) }
+
+test "a free rite can not select the earlier rites" {
+    assert error_message(try ritual_rite(RiteOptions { free: true, shows: .Some([]) })) == "rite \"a\": a free rite shows all the items, so it can not have shows or carries"
+}
+
+test "a free rite can not move an earlier rite" {
+    assert error_message(try ritual_rite(RiteOptions { free: true, carries: [("start", .By(UP))] })).ends_with("it can not have shows or carries")
+}
+
+test "a second rite with the same key is an error" {
+    let r = Ritual.new()
+    r.rite("a")?
+    let .Err(e) = try r.rite("a") else { assert false }
+    assert e.message == "rite \"a\" is defined two times"
+}
+
+test "a rite without a key is an error" {
+    let r = Ritual.new()
+    let .Err(e) = try r.rite("") else { assert false }
+    assert e.message == "a rite must have a key"
+}
+
+/// The ritual of a chapter with the talismans `a` and `b`. For the tests.
+priv fn ritual_of_two() -> Ritual needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let one = badbloodcad.cube(1.0, 1.0, 1.0)?
+    Ritual.of(Talismans.of([("a", one), ("b", one)]))?
+}
+
+test "the ritual of a chapter that defines none has no rites" {
+    provide { badbloodcad.Kernel.Exact } { assert ritual_of_two()?.rites.is_empty() }
+}
+
+test "the ritual of a chapter that defines none has all the talismans" {
+    provide { badbloodcad.Kernel.Exact } { assert [i.name.clone() for i in ritual_of_two()?.items] == ["a", "b"] }
+}
+
+test "the ritual of a chapter that defines none has only printed items" {
+    provide { badbloodcad.Kernel.Exact } { assert ritual_of_two()?.items.all({ i => i.is_printed }) }
+}

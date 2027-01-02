@@ -1,0 +1,255 @@
+/// The number of each part in the numbered exploded view.
+namespace grimoire
+
+/// The radius of a number on the page of the guide in mm.
+priv const NUMBER_MM: f64 = 3.4
+
+/// The space for the numbered exploded view on that page in mm.
+priv const PAGE_MM: (f64, f64) = (262.0, 105.0)
+
+/// The number of a part. `names` are the items that have this number.
+pub struct Badge {
+    pub number: str
+    pub names: Vec<str>
+    pub fill: str = PAPER_COLOR
+    /// The row of the number. No value: the program selects it.
+    pub row: Option<NumberRow> = .None
+}
+
+/// The pixels of the picture that show an item.
+priv struct Visible {
+    priv xs: Vec<f64>
+    priv ys: Vec<f64>
+}
+
+/// The pixels of the largest visible item with each name. `items` has the item of each pixel, and `names` has the name of each item.
+priv fn visible_points(items: Vec<u32>, width: u64, names: Vec<str>) -> Map<str, Visible> {
+    let each: Vec<Visible> = [Visible { xs: [], ys: [] } for _ in names]
+    for i in 0..items.len() {
+        let k = items[i].to_u64()
+        if k >= names.len() { continue }
+        each[k].xs.push((i % width).to_f64())
+        each[k].ys.push((i / width).to_f64())
+    }
+    let out: Map<str, Visible> = Map.new()
+    for k in 0..names.len() {
+        let before = if out.lookup(names[k]) is .Some(v) { v.xs.len() } else { 0 }
+        if each[k].xs.len() > before { out.insert(names[k].clone(), each[k].clone()) }
+    }
+    out
+}
+
+/// The value with this part of the values below it. Between two values it is on the line between them.
+priv fn at_part(values: Vec<f64>, part: f64) -> f64 {
+    let v = values.clone()
+    v.sort_by({ a, b => order_of(a, b) })
+    let at = (v.len() - 1).to_f64() * part
+    let k = std.f64.floor(at).to_u64()
+    if k + 1 >= v.len() { return v[k] }
+    v[k] + (v[k + 1] - v[k]) * (at - k.to_f64())
+}
+
+/// Move sorted positions apart, so that the space between two of them is `gap` or more. Their sequence stays the same.
+priv fn moved_apart(places: Vec<f64>, gap: f64) -> Vec<f64> {
+    let xs = places.clone()
+    for _ in 0..400 {
+        let is_moved = false
+        for i in 1..xs.len() {
+            let lack = gap - (xs[i] - xs[i - 1])
+            if lack <= 1e-3 { continue }
+            xs[i - 1] -= lack / 2.0
+            xs[i] += lack / 2.0
+            is_moved = true
+        }
+        if !is_moved { break }
+    }
+    xs
+}
+
+/// The pixel of an item where the line of its number ends. It is near the row of the number.
+priv fn aim(v: Visible, row: NumberRow) -> (f64, f64) {
+    let limit = at_part(v.ys, if row == .Top { 0.25 } else { 0.6 })
+    let near = [i for i in 0..v.ys.len() if if row == .Top { v.ys[i] <= limit } else { v.ys[i] >= limit }]
+    let middle = (at_part([v.xs[i] for i in near], 0.5), at_part([v.ys[i] for i in near], 0.5))
+    let best: u64 = 0
+    for i in 1..v.xs.len() { if square((v.xs[i], v.ys[i]), middle) < square((v.xs[best], v.ys[best]), middle) { best = i } }
+    (v.xs[best], v.ys[best])
+}
+
+priv fn square(a: (f64, f64), b: (f64, f64)) -> f64 { (a.0 - b.0) * (a.0 - b.0) + (a.1 - b.1) * (a.1 - b.1) }
+
+/// Put the numbers in a row above the picture and a row below it. A line joins each number to a visible point of its part. If the
+/// picture is higher than wide, the rows are columns: the top is on the left, and the bottom is on the right. The result is the
+/// numbers whose parts the picture does not show.
+priv fn number_parts(mut d: Drawing, fonts: Fonts, items: Vec<u32>, names: Vec<str>, badges: Vec<Badge>) -> Vec<Badge> fails { badbloodcad.Error } {
+    let found = visible_points(items, d.picture.width, names)
+    let (width, height) = (d.picture.width.to_f64(), d.picture.height.to_f64())
+    let is_high = height > width
+    let r = std.f64.max(12.0, NUMBER_MM * std.f64.max(width / PAGE_MM.0, height / PAGE_MM.1))
+    let (top, bottom, automatic): (Vec<(Badge, Visible)>, Vec<(Badge, Visible)>, Vec<(Badge, Visible)>) = ([], [], [])
+    let lost: Vec<Badge> = []
+    for b in badges {
+        let seen: Option<Visible> = .None
+        for name in b.names {
+            let .Some(v) = found.lookup(name) else { continue }
+            let most = if seen is .Some(s) { s.xs.len() } else { 0 }
+            if v.xs.len() > most { seen = .Some(v) }
+        }
+        let .Some(v) = seen else {
+            lost.push(b.clone())
+            continue
+        }
+        // in a high picture x and y change places here, and `add_number` changes them again
+        let turned = if is_high { Visible { xs: v.ys, ys: v.xs } } else { v }
+        match b.row {
+            .Some(.Top) => top.push((b.clone(), turned)),
+            .Some(.Bottom) => bottom.push((b.clone(), turned)),
+            .None => automatic.push((b.clone(), turned)),
+        }
+    }
+    automatic.sort_by({ a, b => order_of(at_part(a.1.ys, 0.5), at_part(b.1.ys, 0.5)) })
+    let half = std.i64.div_floor(automatic.len().to_i64() + bottom.len().to_i64() - top.len().to_i64() + 1, 2)
+    let first = std.num.min(std.num.max(half, 0), automatic.len().to_i64()).to_u64()
+    for i in 0..automatic.len() { if i < first { top.push(automatic[i].clone()) } else { bottom.push(automatic[i].clone()) } }
+    let far = if is_high { width } else { height }
+    add_row(mut d, fonts, top, .Top, -2.2 * r, r, is_high)?
+    add_row(mut d, fonts, bottom, .Bottom, far + 2.2 * r, r, is_high)?
+    lost
+}
+
+/// Draw one row of numbers at the height `y`. `r` is the radius of a number.
+priv fn add_row(mut d: Drawing, fonts: Fonts, items: Vec<(Badge, Visible)>, row: NumberRow, y: f64, r: f64, is_high: bool) fails { badbloodcad.Error } {
+    let aimed: Vec<((f64, f64), Badge)> = [(aim(i.1, row), i.0.clone()) for i in items]
+    aimed.sort_by({ a, b => order_of(a.0.0, b.0.0) })
+    let places = moved_apart([a.0.0 for a in aimed], 2.5 * r)
+    for i in 0..aimed.len() {
+        let (tip, badge) = (swapped(aimed[i].0, is_high), aimed[i].1.clone())
+        let middle = swapped((places[i], y), is_high)
+        d.line(swapped((places[i], if row == .Top { y + r } else { y - r }), is_high), tip, INK_COLOR, r / 17.0)
+        d.circle(tip, r / 5.0, INK_COLOR, r / 17.0)
+        d.circle(middle, r, badge.fill, r / 11.0, if badge.fill == PAPER_COLOR { INK_COLOR } else { badge.fill })
+        let size = if badge.number.len() < 3 { 1.12 * r } else { 0.8 * r }
+        d.text(fonts, middle, badge.number, TextStyle { size, color: text_color(badge.fill)?, before: 0.5, is_bold: true })
+    }
+}
+
+priv fn swapped(p: (f64, f64), is_high: bool) -> (f64, f64) { if is_high { (p.1, p.0) } else { p } }
+
+/// The items of a picture of 400 x 200 pixels, or of 200 x 400 pixels: `a` is on the left, `b` is on the right, and `c` is small. For the tests.
+priv fn numbers_items(is_high: bool) -> Vec<u32> {
+    let out: Vec<u32> = Vec.filled(400 * 200, NOTHING)
+    let boxes: Vec<(u64, u64, u64, u64)> = [(20, 60, 80, 120), (300, 380, 80, 120), (10, 12, 10, 12)]
+    for k in 0..boxes.len() {
+        let b = boxes[k]
+        for x in b.0..b.1 { for y in b.2..b.3 { out[if is_high { x * 200 + y } else { y * 400 + x }] = k.to_u32() } }
+    }
+    out
+}
+
+/// The numbers on this picture, and the numbers that it does not show. For the tests.
+priv fn numbers_drawing(badges: Vec<Badge>, is_high: bool = false) -> (Drawing, Vec<Badge>) fails { Error, badbloodcad.Error } {
+    let d = if is_high { drawing_of(empty_picture(200, 400)) } else { drawing_blank() }
+    let lost = number_parts(mut d, font_for_tests()?, numbers_items(is_high), ["a", "b", "c", "behind"], badges)?
+    (d, lost)
+}
+
+/// The text and the place of each number. For the tests.
+priv fn numbers_places(d: Drawing) -> Vec<(str, (f64, f64))> {
+    let out: Vec<(str, (f64, f64))> = []
+    for i in d.inks { if i is .Text { at, line, .. } { out.push((line.clone(), at)) } }
+    out
+}
+
+priv fn numbers_badge(number: str, name: str, row: Option<NumberRow> = .None) -> Badge { Badge { number: number.clone(), names: [name.clone()], row } }
+
+test "a number in the upper row is above its part" {
+    let (d, _) = numbers_drawing([numbers_badge("1", "a", .Some(.Top))])?
+    // the radius is 12 pixels, and the row is 2.2 radii above the picture
+    assert numbers_places(d)[0].0 == "1" && is_at(numbers_places(d)[0].1, (39.0, -26.4))
+}
+
+test "a number in the lower row is below its part" {
+    let (d, _) = numbers_drawing([numbers_badge("1", "b", .Some(.Bottom))])?
+    assert numbers_places(d)[0].0 == "1" && is_at(numbers_places(d)[0].1, (339.0, 226.4))
+}
+
+test "a line joins a number to a pixel of its part" {
+    let (d, _) = numbers_drawing([numbers_badge("1", "a", .Some(.Top))])?
+    let (from, to) = labels_ends(d.inks[0])
+    assert is_at(from, (39.0, -14.4)) && is_at(to, (39.0, 84.0))
+}
+
+test "the line from the lower row ends in the lower half of the part" {
+    let (d, _) = numbers_drawing([numbers_badge("1", "a", .Some(.Bottom))])?
+    assert is_at(labels_ends(d.inks[0]).1, (39.0, 111.0))
+}
+
+test "the line of a number has a dot at its end" {
+    let (d, _) = numbers_drawing([numbers_badge("1", "a", .Some(.Top))])?
+    assert d.inks[1] is .Circle { center, radius, .. } && is_at(center, (39.0, 84.0)) && radius == 2.4
+}
+
+test "the program puts the numbers into two rows" {
+    let (d, _) = numbers_drawing([numbers_badge("1", "a"), numbers_badge("2", "b"), numbers_badge("3", "c")])?
+    assert [p.1.1 < 0.0 for p in numbers_places(d)] == [true, true, false]
+}
+
+test "the highest part has its number in the upper row" {
+    let (d, _) = numbers_drawing([numbers_badge("1", "a"), numbers_badge("3", "c")])?
+    assert numbers_places(d)[0].0 == "3"
+}
+
+test "the program puts more numbers into the row that has less of them" {
+    let (d, _) = numbers_drawing([numbers_badge("1", "a", .Some(.Top)), numbers_badge("2", "b", .Some(.Top)), numbers_badge("3", "c")])?
+    assert [p.1.1 < 0.0 for p in numbers_places(d)] == [true, true, false]
+}
+
+test "a part that the picture does not show has no number" {
+    let (d, lost) = numbers_drawing([numbers_badge("1", "a"), numbers_badge("2", "behind")])?
+    assert [b.number.clone() for b in lost] == ["2"] && numbers_places(d).len() == 1
+}
+
+test "a number for some items goes to the item that is the most visible" {
+    let (d, _) = numbers_drawing([Badge { number: "1", names: ["c", "b"], row: .Some(.Top) }])?
+    assert numbers_places(d)[0].1.0 == 339.0
+}
+
+test "a picture that is higher than wide has its numbers at the sides" {
+    let (d, _) = numbers_drawing([numbers_badge("1", "a", .Some(.Top)), numbers_badge("2", "b", .Some(.Bottom))], true)?
+    assert d.low.1 == 0.0 && d.high.1 == 400.0
+    // 400 pixels on a page with a height of 105 mm: the radius is 3.4 mm
+    let r = 3.4 * 400.0 / 105.0
+    assert is_at(numbers_places(d)[0].1, (-2.2 * r, 39.0)) && is_at(numbers_places(d)[1].1, (200.0 + 2.2 * r, 339.0))
+}
+
+test "a printed part has a white number on its dark color" {
+    let (d, _) = numbers_drawing([Badge { number: "1", names: ["a"], fill: INK_COLOR }])?
+    assert d.inks[2] is .Circle { fill, edge, .. } && fill == INK_COLOR && edge == INK_COLOR
+    assert labels_text(d.inks[3]).2.color == "#ffffff"
+}
+
+test "a white number has a dark edge" {
+    let (d, _) = numbers_drawing([numbers_badge("1", "a")])?
+    assert d.inks[2] is .Circle { fill, edge, .. } && fill == PAPER_COLOR && edge == INK_COLOR
+}
+
+test "a number with three digits has smaller letters" {
+    let (d, _) = numbers_drawing([numbers_badge("12", "a", .Some(.Top)), numbers_badge("123", "b", .Some(.Top))])?
+    assert labels_text(d.inks[3]).2.size == 1.12 * 12.0 && labels_text(d.inks[7]).2.size == 0.8 * 12.0
+}
+
+test "positions that are too near move apart in the same sequence" {
+    let xs = moved_apart([10.0, 11.0, 12.0, 100.0], 20.0)
+    assert xs[1] - xs[0] >= 19.99 && xs[2] - xs[1] >= 19.99 && xs[3] == 100.0
+}
+
+test "positions that are far apart stay the same" { assert moved_apart([10.0, 40.0], 20.0) == [10.0, 40.0] }
+
+test "the middle value of two values is between them" { assert at_part([4.0, 1.0], 0.5) == 2.5 }
+
+test "the value at a quarter is on the line between two values" { assert at_part([1.0, 2.0, 4.0], 0.25) == 1.5 && at_part([3.0, 1.0, 2.0], 1.0) == 3.0 }
+
+test "two items with the same name give the pixels of the larger one" {
+    let v = visible_points([0, 1, 1, NOTHING], 2, ["a", "a"])
+    assert v.lookup("a") is .Some(a) && a.xs == [1.0, 0.0] && a.ys == [0.0, 1.0]
+}

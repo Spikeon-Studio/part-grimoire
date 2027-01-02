@@ -1,0 +1,181 @@
+/// A small tree of an XML file. The settings files of a print file are small, so all the elements stay in memory.
+namespace grimoire
+
+pub struct Element {
+    pub name: str
+    pub attributes: Vec<(str, str)> = []
+    pub children: Vec<Element> = []
+}
+
+pub fn Element.get(e: Element, name: str) -> Option<str> {
+    for (key, value) in e.attributes { if key == name { return .Some(value.clone()) } }
+    .None
+}
+
+pub fn Element.set(mut e: Element, name: str, value: str) {
+    for i in 0..e.attributes.len() {
+        if e.attributes[i].0 == name {
+            e.attributes[i] = (name.clone(), value.clone())
+            return
+        }
+    }
+    e.attributes.push((name.clone(), value.clone()))
+}
+
+/// The value of the child `<metadata key="..." value="..."/>`.
+pub fn Element.metadata(e: Element, key: str) -> Option<str> {
+    for c in e.children { if c.is_metadata(key) { return c.get("value") } }
+    .None
+}
+
+/// True for the element `<metadata key="...">` with this key.
+pub fn Element.is_metadata(e: Element, key: str) -> bool { e.name == "metadata" && (e.get("key") ?? "") == key }
+
+/// Read a complete XML file. `what` is the name of the file in the error message.
+pub fn parse_xml(bytes: [u8], what: str) -> Element fails { Error } {
+    match try xml_tree(bytes) {
+        .Ok(.Some(root)) => root,
+        .Ok(.None) => fail Error { message: "$what: the XML elements do not match" },
+        .Err(e) => fail Error { message: "$what: not valid XML (${xml_error_text(e)})" },
+    }
+}
+
+priv fn xml_error_text(e: xml.Error) -> str {
+    match e {
+        .Malformed { at, .. } => "byte $at",
+        .Truncated { at } => "it stops at byte $at",
+        .TooLarge { at, .. } | .TooManyAttributes { at, .. } | .WrongState { at } => "byte $at",
+    }
+}
+
+/// The root element. `.None`: the start tags and the end tags do not match, or the file has more than one root.
+priv fn xml_tree(bytes: [u8]) -> Option<Element> fails { xml.Error } {
+    let s = xml.Scanner.new()
+    s.push(bytes)
+    s.finish()
+    // the first element is not in the file; it gets the root
+    let open: Vec<Element> = [Element { name: "" }]
+    while true {
+        let token = match s.next()? {
+            .Token { token } => token,
+            .NeedMore | .Eof => break,
+        }
+        match token.kind {
+            .StartTag => open.push(element_of(token, s.buffer())),
+            .EmptyTag => {
+                let last = open.len() - 1
+                open[last].children.push(element_of(token, s.buffer()))
+            }
+            .EndTag => {
+                if open.len() < 2 { return .None }
+                let .Ok(e) = try open.pop() else { return .None }
+                if !token.named(s.buffer(), e.name) { return .None }
+                let last = open.len() - 1
+                open[last].children.push(e)
+            }
+            _ => {}
+        }
+    }
+    if open.len() != 1 || open[0].children.len() != 1 { return .None }
+    .Some(open[0].children[0].clone())
+}
+
+/// The names of the element and of its attributes have no prefix, for example `path` for `p:path`.
+priv fn element_of(token: xml.Token, buffer: [u8]) -> Element {
+    let out = Element { name: std.text.from_utf8_lossy(token.local(buffer)) }
+    let attributes = token.attrs(buffer)
+    while attributes.next(buffer) is .Some(a) { out.attributes.push((std.text.from_utf8_lossy(a.local(buffer)), a.value(buffer))) }
+    out
+}
+
+/// The tree of a text. For the tests.
+priv fn test_xml(text: str) -> Element fails { Error } { parse_xml(std.bytes.of_str(text)[..], "test")? }
+
+/// An element with an attribute and two children. For the tests.
+priv fn xml_example() -> Element fails { Error } {
+    test_xml("<?xml version=\"1.0\"?>\n<!-- c --><a x='1'><p:b p:y=\"&lt;&quot;&#10;é\"/>\n<c><d/></c></a>\n")?
+}
+
+/// The error message for a text that is not a correct XML file. For the tests.
+priv fn xml_refused(text: str) -> str { if (try test_xml(text)) is .Err(e) { e.message.clone() } else { "" } }
+
+test "the root of an XML tree comes after the declaration and the comment" {
+    let e = xml_example()?
+    assert e.name == "a"
+}
+
+test "an XML element has its attribute" {
+    let e = xml_example()?
+    assert e.get("x") == .Some("1")
+}
+
+test "an XML element does not have the attribute of its child" {
+    let e = xml_example()?
+    assert e.get("y") is .None
+}
+
+test "an XML element has its children, but not their children" {
+    let e = xml_example()?
+    assert e.children.len() == 2
+}
+
+test "the name of an XML element has no prefix" {
+    let e = xml_example()?
+    assert e.children[0].name == "b"
+}
+
+test "an XML attribute has no prefix, and its references are characters" {
+    let e = xml_example()?
+    assert e.children[0].get("y") == .Some("<\"\né")
+}
+
+test "a new value replaces the value of an XML attribute" {
+    let e = xml_example()?
+    e.set("x", "2")
+    assert e.attributes == [("x", "2")]
+}
+
+test "a new XML attribute goes after the other attributes" {
+    let e = xml_example()?
+    e.set("z", "3")
+    assert e.attributes == [("x", "1"), ("z", "3")]
+}
+
+/// An element with three children. For the tests.
+priv fn xml_metadata() -> Element fails { Error } { test_xml("<a><metadata key=\"k\" value=\"v\"/><other key=\"o\" value=\"no\"/><metadata key=\"n\"/></a>")? }
+
+test "the metadata of an XML element is the value for its key" {
+    let e = xml_metadata()?
+    assert e.metadata("k") == .Some("v")
+}
+
+test "an XML element with a different name is not metadata" {
+    let e = xml_metadata()?
+    assert e.metadata("o") is .None
+}
+
+test "metadata without a value gives no text" {
+    let e = xml_metadata()?
+    assert e.metadata("n") is .None
+}
+
+test "a key that is not in the XML element has no metadata" {
+    let e = xml_metadata()?
+    assert e.metadata("x") is .None
+}
+
+test "an XML element that a different end tag closes is an error" { assert xml_refused("<a><b></a>") == "test: the XML elements do not match" }
+
+test "an XML element without an end tag is an error" { assert xml_refused("<a>") == "test: the XML elements do not match" }
+
+test "an empty XML file is an error" { assert xml_refused("") == "test: the XML elements do not match" }
+
+test "an XML end tag without a start tag is an error" { assert xml_refused("<a/></a>") == "test: the XML elements do not match" }
+
+test "an XML file with two roots is an error" { assert xml_refused("<a/><b/>") == "test: the XML elements do not match" }
+
+test "an XML error has the position of the incorrect byte" { assert xml_refused("<a x=\"\"1\"\"/>") == "test: not valid XML (byte 7)" }
+
+test "the error of an XML file that is not complete says where it stops" { assert xml_error_text(.Truncated { at: 3 }) == "it stops at byte 3" }
+
+test "the error of a large XML part has its position" { assert xml_error_text(.TooLarge { at: 4, cap: 1 }) == "byte 4" }

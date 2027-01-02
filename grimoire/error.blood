@@ -1,0 +1,14 @@
+/// The one error of this package.
+namespace grimoire
+
+/// The message is for the person who makes the chapter.
+pub struct Error {
+    pub message: str
+}
+
+/// The message of the error, or `ok`. For the tests.
+priv fn error_message<T>(result: Result<T, Error>) -> str { if result is .Err(e) { e.message.clone() } else { "ok" } }
+
+test "the message of a value without an error is `ok`" { assert error_message<u64>(.Ok(1)) == "ok" }
+
+test "the message of a value with an error is the text of the error" { assert error_message<u64>(.Err(Error { message: "bad" })) == "bad" }

@@ -1,0 +1,16 @@
+/// Solids that are only meshes, and letters from a font file. The Python file has the same parts. `marks.ttf` is not a real
+/// font: it has only the letters O and D, and they are simple shapes that a program made for this comparison.
+namespace bent
+
+priv fn wave(p: (f64, f64, f64)) -> f64 {
+    std.f64.sin(p.0) * std.f64.cos(p.1) + std.f64.sin(p.1) * std.f64.cos(p.2) + std.f64.sin(p.2) * std.f64.cos(p.0)
+}
+
+pub fn talismans() -> grimoire.Talismans needs { badbloodcad.Kernel, grimoire.Files } fails { badbloodcad.Error, grimoire.Error } {
+    let letters = badbloodcad.text("OD", grimoire.Files.bytes("marks.ttf")?, size: 10.0)?
+    let sign = badbloodcad.square(22.0, 11.0)?.translate(y: -11.0)?.extrude(3.0)?.cut(letters.extrude(1.0)?.translate(z: 2.0)?)?
+    let bar = badbloodcad.cube(20.0, 4.0, 4.0)?.as_original()?.refine_to_length(2.0)?.warp({ p => (p.0, p.1 + 0.02 * p.0 * p.0, p.2) })?
+    let box = badbloodcad.Bounds { x0: 0.0, y0: 0.0, z0: 0.0, x1: 6.0, y1: 6.0, z1: 6.0 }
+    let cell = badbloodcad.level_set(box, badbloodcad.Grid { edge_length: 0.5 }, wave)?
+    grimoire.Talismans.of([("sign", sign), ("bar", bar.translate(y: 5.0)?.rotate(z: 90.0)?), ("cell", cell.translate(x: 30.0)?)])
+}

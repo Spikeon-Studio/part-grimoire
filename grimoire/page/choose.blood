@@ -1,0 +1,160 @@
+/// The camera of a picture, and the view that shows its scenes.
+namespace grimoire
+
+/// Find the view of a picture, and put its camera in the build record. If no person selected a camera, and the rubric
+/// has `auto = "fit"` or `auto = "jev"`, the search selects it. `text` tells Jev what the picture shows.
+priv fn choose_view(mut b: Build, figures: Vec<Body>, scene: Scene, key: str, text: str) -> ViewSpec needs { std.sys.Stdio } fails { Error } {
+    let sight = sight_of(b.rubric, key, scene.camera)
+    let out = sight.view.clone()
+    if !sight.is_stored && b.rubric.scrying.auto != "off" {
+        out.camera = .Some(best_camera(figures, scene, sight.view, b.rubric.scrying, key, text, Search {})?)
+    }
+    b.cameras.push((key.clone(), out.clone()))
+    out
+}
+
+/// The view that shows all the scenes.
+priv fn frame(album: Album, scenes: Vec<Scene>, spec: ViewSpec, size: f64, square: bool, margin: f64) -> View {
+    view_of(
+        scene_points(album.figures, scenes), spec.camera ?? DEFAULT_CAMERA, size: size, margin: margin, square: square,
+        zoom: spec.zoom ?? 1.0, center: spec.center,
+    )
+}
+
+/// The camera that the page selects for a picture of the assembled part. The camera search is `fit`.
+priv fn choose_camera(key: str) -> (Build, Option<(f64, f64)>) needs { badbloodcad.Kernel, std.sys.Stdio } fails { Error, badbloodcad.Error } {
+    let (b, bound, album) = test_album("auto = \"fit\"\n[scrying.sigil]\ncamera = [1, 2]")?
+    let camera = choose_view(mut b, album.figures, bound_scene(bound), key, "")?.camera
+    (b, camera)
+}
+
+test "the camera search keeps the camera that the rubric gives" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (_, camera) = choose_camera("sigil")?
+        assert camera == .Some((1.0, 2.0))
+    }
+}
+
+test "a picture has the camera of its scene if the rubric gives none" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (b, bound, album) = test_album("auto = \"fit\"")?
+        let scene = Scene { camera: .Some((5.0, 6.0)), ..bound_scene(bound) }
+        assert choose_view(mut b, album.figures, scene, "unveiling", "")?.camera == .Some((5.0, 6.0))
+    }
+}
+
+test "the camera search shows no text for a camera that the rubric gives" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        choose_camera("sigil")?
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == ""
+    }
+}
+
+test "the camera search finds a camera from above for a picture without a camera" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (_, camera) = choose_camera("unveiling")?
+        assert camera is .Some(c) && c.1 > 0.0
+    }
+}
+
+test "the build record gets the camera that the camera search found" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (b, camera) = choose_camera("unveiling")?
+        assert [(c.0.clone(), c.1.camera) for c in b.cameras] == [("unveiling", camera)]
+    }
+}
+
+test "the camera search tells the camera that it found" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        choose_camera("unveiling")?
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.starts_with("  unveiling: fit camera [")
+    }
+}
+
+test "a picture has the usual camera if the camera search is off" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (b, bound, album) = test_album("")?
+        assert choose_view(mut b, album.figures, bound_scene(bound), "unveiling", "")?.camera == .Some((-50.0, 30.0))
+    }
+}
+
+test "Jev gets the text of the picture from the page" {
+    provide { badbloodcad.Kernel.Exact, std.sys.Stdio.Capture } {
+        let (b, bound, album) = test_album("auto = \"jev\"\ncandidates = 2")?
+        std.sys.Stdio.CaptureControl.feed_text("${good_answer("{\"picture\":1,\"note\":\"\"}")}\n")
+        choose_view(mut b, album.figures, bound_scene(bound), "unveiling", "All the rites.")?
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.contains("\"text\":\"All the rites.\"")
+    }
+}
+
+/// The view of the talisman `base` from the front. It has the size 10 x 10 x 2 mm, and the picture has 40 pixels.
+priv fn choose_frame(spec: ViewSpec, square: bool, margin: f64) -> View needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let (_, _, album) = test_album("")?
+    frame(album, [one_scene(album, 3)], spec.over(ViewSpec { camera: .Some((0.0, 0.0)) }), 40.0, square, margin)
+}
+
+test "a view without a margin has the size of the picture for the longer side of the part" {
+    provide { badbloodcad.Kernel.Exact } {
+        let v = choose_frame(ViewSpec {}, false, 0.0)?
+        assert v.px == 4.0 && v.width == 40
+    }
+}
+
+test "a view with a margin of 0.1 has a fifth of the longer side more" {
+    provide { badbloodcad.Kernel.Exact } {
+        let v = choose_frame(ViewSpec {}, false, 0.1)?
+        assert std.f64.abs(v.px - 40.0 / 12.0) < 1e-9
+    }
+}
+
+test "a view that is not a square has the shape of the part" {
+    provide { badbloodcad.Kernel.Exact } {
+        // the smallest side of a picture is 16 pixels
+        let v = choose_frame(ViewSpec {}, false, 0.0)?
+        assert v.height == 16
+    }
+}
+
+test "a square view has two equal sides" {
+    provide { badbloodcad.Kernel.Exact } {
+        let v = choose_frame(ViewSpec {}, true, 0.0)?
+        assert v.width == 40 && v.height == 40
+    }
+}
+
+test "a view with a zoom of 2 has two times the pixels for each mm" {
+    provide { badbloodcad.Kernel.Exact } {
+        let v = choose_frame(ViewSpec { zoom: .Some(2.0) }, false, 0.0)?
+        assert v.px == 8.0
+    }
+}
+
+test "a view without a center has the middle of the part in the middle of the picture" {
+    provide { badbloodcad.Kernel.Exact } {
+        let v = choose_frame(ViewSpec {}, false, 0.0)?
+        assert std.f64.abs(v.cu - 5.0) < 1e-6 && std.f64.abs(v.cv - 1.0) < 1e-6
+    }
+}
+
+test "a view with a center has this point in the middle of the picture" {
+    provide { badbloodcad.Kernel.Exact } {
+        let v = choose_frame(ViewSpec { center: .Some((1.0, 0.0, 7.0)) }, false, 0.0)?
+        assert std.f64.abs(v.cu - 1.0) < 1e-6 && std.f64.abs(v.cv - 7.0) < 1e-6
+    }
+}
+
+test "a view of two scenes shows the parts of the two scenes" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (_, _, album) = test_album("")?
+        let scenes: Vec<Scene> = [one_scene(album, 3), Scene { items: [Placed { figure: 3, shift: (10.0, 0.0, 0.0) }] }]
+        assert std.f64.abs(frame(album, scenes, ViewSpec { camera: .Some((0.0, 0.0)) }, 40.0, false, 0.0).px - 2.0) < 1e-6
+    }
+}
+
+test "a view without a camera has the usual camera" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (_, _, album) = test_album("")?
+        let usual = frame(album, [one_scene(album, 3)], ViewSpec { camera: .Some((-50.0, 30.0)) }, 40.0, false, 0.0)
+        assert frame(album, [one_scene(album, 3)], ViewSpec {}, 40.0, false, 0.0).axes.forward == usual.axes.forward
+    }
+}

@@ -1,0 +1,98 @@
+/// The bill of materials: one line for each name.
+namespace grimoire
+
+pub struct BomLine {
+    pub name: str
+    pub is_printed: bool
+    pub qty: i64
+    /// The rites that use the item. `start` is before all rites, and `print` is during the print.
+    pub used_in: Vec<str>
+    /// The price of one item. No value: the rubric has no price.
+    pub unit_price: Option<f64>
+    pub pack: i64
+    pub url: str
+    /// The mass of one printed part.
+    pub grams: Option<f64>
+    /// The number in the numbered exploded view, or a letter for a fastener. An empty text: the page has no numbers.
+    pub number: str = ""
+}
+
+pub struct Bom {
+    pub lines: Vec<BomLine>
+}
+
+/// The price of all the items of the line.
+pub fn BomLine.cost(l: BomLine) -> Option<f64> { if l.unit_price is .Some(p) { .Some(l.qty.to_f64() * p) } else { .None } }
+
+/// The number of packs to buy.
+pub fn BomLine.packs(l: BomLine) -> i64 { (l.qty + l.pack - 1) / l.pack }
+
+pub fn BomLine.kind(l: BomLine) -> str { if l.is_printed { "printed" } else { "hardware" } }
+
+pub fn Bom.total(b: Bom) -> f64 {
+    let sum: f64 = 0.0
+    for l in b.lines { sum += l.cost() ?? 0.0 }
+    sum
+}
+
+/// The mass of all the printed parts.
+pub fn Bom.grams(b: Bom) -> f64 {
+    let sum: f64 = 0.0
+    for l in b.lines { sum += (l.grams ?? 0.0) * l.qty.to_f64() }
+    sum
+}
+
+pub fn Bom.printed_count(b: Bom) -> i64 {
+    let sum: i64 = 0
+    for l in b.lines { if l.is_printed { sum += l.qty } }
+    sum
+}
+
+/// True if the lines have numbers.
+pub fn Bom.has_numbers(b: Bom) -> bool { b.lines.any({ l => !l.number.is_empty() }) }
+
+/// The names that have no price.
+pub fn Bom.unpriced(b: Bom) -> Vec<str> { [l.name.clone() for l in b.lines if l.unit_price is .None] }
+
+/// A line with these values. For the tests.
+priv fn test_line(name: str, is_printed: bool, qty: i64, unit_price: Option<f64>) -> BomLine {
+    BomLine { name: name.clone(), is_printed, qty, used_in: ["start"], unit_price, pack: 1, url: "", grams: .None }
+}
+
+test "a printed part has the kind printed" { assert test_line("a", true, 1, .None).kind() == "printed" }
+
+test "an item that is not printed has the kind hardware" {
+    let l = test_line("a", false, 51, .Some(0.1))
+    assert l.kind() == "hardware"
+}
+
+/// The number of packs for this number of items. For the tests.
+priv fn bom_packs(qty: i64, pack: i64) -> i64 { BomLine { qty, pack, ..test_line("a", false, 1, .None) }.packs() }
+
+test "51 items in packs of 50 need 2 packs" { assert bom_packs(51, 50) == 2 }
+
+test "50 items in packs of 50 need 1 pack" { assert bom_packs(50, 50) == 1 }
+
+test "1 item in packs of 50 needs 1 pack" { assert bom_packs(1, 50) == 1 }
+
+test "3 items in packs of 1 need 3 packs" { assert bom_packs(3, 1) == 3 }
+
+test "101 items in packs of 50 need 3 packs" { assert bom_packs(101, 50) == 3 }
+
+/// Two printed parts of 1.5 g for 0.25 each, one printed part with no price, and a screw for 0.5. For the tests.
+priv fn bom_of_two_kinds() -> Bom {
+    let lid = BomLine { grams: .Some(1.5), ..test_line("lid", true, 2, .Some(0.25)) }
+    Bom { lines: [lid, test_line("base", true, 1, .None), test_line("screw", false, 4, .Some(0.5))] }
+}
+
+test "the cost of a line is the price of all its items" { assert bom_of_two_kinds().lines[2].cost() == .Some(2.0) }
+
+test "a line with no price has no cost" { assert bom_of_two_kinds().lines[1].cost() is .None }
+
+test "the total of a bill of materials is the cost of all its lines" { assert bom_of_two_kinds().total() == 2.5 }
+
+test "the mass of a bill of materials is the mass of all its printed parts" { assert bom_of_two_kinds().grams() == 3.0 }
+
+test "the number of printed parts does not count the hardware" { assert bom_of_two_kinds().printed_count() == 3 }
+
+test "a bill of materials lists the names that have no price" { assert bom_of_two_kinds().unpriced() == ["base"] }

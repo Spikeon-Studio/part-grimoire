@@ -1,0 +1,183 @@
+/// The views of the pictures. The rubric and the file `visions.toml` keep them.
+namespace grimoire
+
+/// How one picture shows its contents. A value that is not there comes from a different view.
+pub struct ViewSpec {
+    /// Azimuth and elevation in degrees.
+    pub camera: Option<(f64, f64)> = .None
+    pub zoom: Option<f64> = .None
+    /// The point in the middle of the picture.
+    pub center: Option<(f64, f64, f64)> = .None
+    /// How far an exploded view moves the items in mm.
+    pub explode: Option<f64> = .None
+    /// The factors that replace the `explode` of the items, in the order of the names.
+    pub factors: Vec<(str, f64)> = []
+}
+
+/// The values of `a`, and the values of `b` that `a` does not have.
+pub fn ViewSpec.over(a: ViewSpec, b: ViewSpec) -> ViewSpec {
+    let factors = a.factors.clone()
+    for (name, value) in b.factors { if !factors.any({ f => f.0 == name }) { factors.push((name.clone(), value)) } }
+    factors.sort_by({ x, y => if x.0 < y.0 { .Less } else { .Greater } })
+    ViewSpec {
+        camera: if a.camera is .Some(_) { a.camera } else { b.camera }
+        zoom: if a.zoom is .Some(_) { a.zoom } else { b.zoom }
+        center: if a.center is .Some(_) { a.center } else { b.center }
+        explode: if a.explode is .Some(_) { a.explode } else { b.explode }
+        factors
+    }
+}
+
+pub fn ViewSpec.is_empty(v: ViewSpec) -> bool {
+    v.camera is .None && v.zoom is .None && v.center is .None && v.explode is .None && v.factors.is_empty()
+}
+
+/// The factor of an item, or `default`.
+pub fn ViewSpec.factor(v: ViewSpec, name: str, default: f64) -> f64 {
+    for (known, value) in v.factors { if known == name { return value } }
+    default
+}
+
+/// The view in the entries of a table. The check of the table comes before.
+priv fn read_view(row: Vec<toml.Entry>) -> ViewSpec {
+    let camera = numbers(row, "camera")
+    let center = numbers(row, "center")
+    let factors: Vec<(str, f64)> = []
+    if find_value(row, "items") is .Some(.Table(entries)) { for e in entries { factors.push((e.key.clone(), number(e.value))) } }
+    factors.sort_by({ x, y => if x.0 < y.0 { .Less } else { .Greater } })
+    ViewSpec {
+        camera: if camera.len() == 2 { .Some((camera[0], camera[1])) } else { .None }
+        zoom: optional_number(row, "zoom")
+        center: if center.len() == 3 { .Some((center[0], center[1], center[2])) } else { .None }
+        explode: optional_number(row, "explode")
+        factors
+    }
+}
+
+/// The view with this key, or an empty view. A key is `sigil`, `unveiling`, `talisman:<name>`, or `rite:<key>`.
+priv fn find_view(list: Vec<(str, ViewSpec)>, key: str) -> ViewSpec {
+    for (known, view) in list { if known == key { return view.clone() } }
+    ViewSpec {}
+}
+
+/// A view with only a zoom of 2 and the factor of `b`.
+priv fn view_zoom() -> ViewSpec { ViewSpec { zoom: .Some(2.0), factors: [("b", 1.0)] } }
+
+/// A view with all its values, and a zoom of 3.
+priv fn view_full() -> ViewSpec {
+    ViewSpec { camera: .Some((1.0, 2.0)), zoom: .Some(3.0), center: .Some(UP), explode: .Some(5.0), factors: [("a", 7.0), ("b", 9.0)] }
+}
+
+test "a view takes the camera of the view below it" {
+    let c = view_zoom().over(view_full())
+    assert c.camera == .Some((1.0, 2.0))
+}
+
+test "a view takes the center of the view below it" {
+    let c = view_zoom().over(view_full())
+    assert c.center == .Some(UP)
+}
+
+test "a view takes the exploded distance of the view below it" {
+    let c = view_zoom().over(view_full())
+    assert c.explode == .Some(5.0)
+}
+
+test "a view takes the zoom of the view below it" { assert ViewSpec {}.over(view_full()).zoom == .Some(3.0) }
+
+test "a view keeps its zoom over a different zoom" {
+    let c = view_zoom().over(view_full())
+    assert c.zoom == .Some(2.0)
+}
+
+test "a view keeps its camera over a different camera" {
+    let c = view_full().over(ViewSpec { camera: .Some((8.0, 8.0)) })
+    assert c.camera == .Some((1.0, 2.0))
+}
+
+test "a view keeps its center over a different center" {
+    let c = view_full().over(ViewSpec { center: .Some((8.0, 8.0, 8.0)) })
+    assert c.center == .Some(UP)
+}
+
+test "a view keeps its exploded distance over a different exploded distance" {
+    let c = view_full().over(ViewSpec { explode: .Some(8.0) })
+    assert c.explode == .Some(5.0)
+}
+
+test "a view keeps its values over a view without these values" {
+    let (a, b) = (view_zoom(), view_full())
+    assert b.over(a).zoom == .Some(3.0)
+}
+
+test "a view has its own factors and the factors of the view below it, in the order of the names" {
+    let c = view_zoom().over(view_full())
+    assert c.factors == [("a", 7.0), ("b", 1.0)]
+}
+
+test "a view gives the factor of an item" {
+    let c = view_zoom().over(view_full())
+    assert c.factor("a", 0.0) == 7.0
+}
+
+test "a view gives the default factor for an unknown item" {
+    let c = view_zoom().over(view_full())
+    assert c.factor("z", 0.5) == 0.5
+}
+
+test "a view without values is empty" { assert ViewSpec {}.is_empty() }
+
+test "a view with a zoom is not empty" {
+    let a = ViewSpec { zoom: .Some(2.0) }
+    assert !a.is_empty()
+}
+
+test "a view with only a factor is not empty" { assert !ViewSpec { factors: [("a", 1.0)] }.is_empty() }
+
+test "a view with only a camera is not empty" { assert !ViewSpec { camera: .Some((1.0, 2.0)) }.is_empty() }
+
+test "a view with only a center is not empty" { assert !ViewSpec { center: .Some(UP) }.is_empty() }
+
+test "a view with only an exploded distance is not empty" { assert !ViewSpec { explode: .Some(1.0) }.is_empty() }
+
+/// The view of a table with all the keys.
+priv fn view_table() -> ViewSpec fails { toml.Error } {
+    read_view(entries_of("camera = [10, -20.5]\nzoom = 2\ncenter = [1, 2, 3]\nexplode = 4\nitems = { b = 1, a = 2.5 }")?)
+}
+
+test "the key `camera` gives the azimuth and the elevation of a view" {
+    let v = view_table()?
+    assert v.camera == .Some((10.0, -20.5))
+}
+
+test "the key `zoom` gives the zoom of a view" {
+    let v = view_table()?
+    assert v.zoom == .Some(2.0)
+}
+
+test "the key `center` gives the point in the middle of a view" {
+    let v = view_table()?
+    assert v.center == .Some((1.0, 2.0, 3.0))
+}
+
+test "the key `explode` gives the exploded distance of a view" {
+    let v = view_table()?
+    assert v.explode == .Some(4.0)
+}
+
+test "the key `items` gives the factors of a view in the order of the names" {
+    let v = view_table()?
+    assert v.factors == [("a", 2.5), ("b", 1.0)]
+}
+
+test "a table without keys gives an empty view" { assert read_view([]).is_empty() }
+
+test "`find_view` gives the view with the key" {
+    let list: Vec<(str, ViewSpec)> = [("sigil", ViewSpec { zoom: .Some(1.5) })]
+    assert find_view(list, "sigil").zoom == .Some(1.5)
+}
+
+test "`find_view` gives an empty view for an unknown key" {
+    let list: Vec<(str, ViewSpec)> = [("sigil", ViewSpec { zoom: .Some(1.5) })]
+    assert find_view(list, "unveiling").is_empty()
+}

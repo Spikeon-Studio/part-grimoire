@@ -1,0 +1,104 @@
+/// The lug and the tooth of a clip cover, and the notch for the tooth. The edge of the cover is along y, and the inside of
+/// the cover is at +x.
+namespace grimoire
+
+/// The length of a hinge lug along the edge.
+priv const LUG_LENGTH: f64 = 15.0
+/// How far the tooth goes out, its height, and its length along the edge.
+priv const TOOTH_OUT: f64 = 0.8
+priv const TOOTH_HEIGHT: f64 = 1.6
+priv const TOOTH_LENGTH: f64 = 6.0
+/// The height of the tooth above the outer face of the cover.
+priv const TOOTH_Z: f64 = 1.0
+
+/// A hinge lug with a round end. `grow` is the clearance around it, for the slot in the part.
+priv fn lug(face: f64, top: f64, grow: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let r = (top - face) / 2.0
+    let (long, middle, more) = (LUG_LENGTH + 2.0 * grow, face + r, grow * std.f64.sqrt(2.0))
+    let box = badbloodcad.cube(r + grow + 1.0, long, r + grow)?.translate(x: -r - grow, y: -long / 2.0, z: middle)?
+    let head = box.common(across(badbloodcad.circle(r: r + grow)?.translate(y: middle)?, long)?)?
+    // the lower side has an angle of 45 degrees, so that the slot prints with no support
+    let under = across(badbloodcad.polygon([(1.0, face - 1.0 - more), (1.0, middle + 0.01), (-r - more, middle + 0.01)])?, long)?
+    if grow == 0.0 {
+        under = under.common(badbloodcad.cube(r + 2.0, long + 2.0, r + 1.0)?.translate(x: -r - 1.0, y: -long / 2.0 - 1.0, z: face)?)?
+    }
+    head.add(under)?
+}
+
+/// The tooth of the latch.
+priv fn tooth(face: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let (z, out) = (face + TOOTH_Z, TOOTH_OUT)
+    across(badbloodcad.polygon([(0.5, z - 0.5), (0.5, z + TOOTH_HEIGHT), (-out, z + out + 0.2), (-out, z + out)])?, TOOTH_LENGTH)?
+}
+
+/// The room for the tooth in the part.
+priv fn notch(face: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let (deep, high) = (TOOTH_OUT + CLIP_FIT, face + TOOTH_Z + TOOTH_HEIGHT + CLIP_FIT)
+    let low = face + TOOTH_Z - CLIP_FIT * std.f64.sqrt(2.0)
+    across(badbloodcad.polygon([(1.0, low - 1.0), (1.0, high), (-deep, high), (-deep, low + deep)])?, TOOTH_LENGTH + 2.0 * CLIP_FIT)?
+}
+
+test "a lug agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(lug(0.0, 3.0, 0.0)?, 86.424724627, [-1.5, -7.5, 0.0, 1.0, 7.5, 3.0])?
+    }
+}
+
+test "the slot for a lug agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(lug(0.0, 3.0, 0.2)?, 118.963959062, [-1.782843, -7.7, -1.282843, 1.0, 7.7, 3.2])?
+    }
+}
+
+test "the tooth of a latch agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(tooth(0.0)?, 8.97, [-0.8, -3.0, 0.5, 0.5, 3.0, 2.6])?
+    }
+}
+
+test "the notch for a tooth agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(notch(0.0)?, 26.660386720, [-1.0, -3.2, -0.282843, 1.0, 3.2, 2.8])?
+    }
+}
+
+test "the tooth of a latch fits in its notch" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert tooth(0.0)?.cut(notch(0.0)?)?.volume()? < 1e-6
+    }
+}
+
+test "a lug fits in its slot" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert lug(0.0, 3.0, 0.0)?.cut(lug(0.0, 3.0, CLIP_FIT)?)?.volume()? < 1e-6
+    }
+}
+
+test "a lug goes from the outer face to the inner face of the cover" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = lug(2.0, 6.0, 0.0)?.bounds()?
+        assert is_near(b.z0, 2.0) && is_near(b.z1, 6.0)
+    }
+}
+
+test "the tooth of a latch is 0.5 mm above the outer face of the cover" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(tooth(2.0)?.bounds()?.z0, 2.5)
+    }
+}
+
+test "the notch for a tooth moves up with the outer face of the cover" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(notch(2.0)?.bounds()?.z1, 4.8)
+    }
+}
+
+test "a hinge lug is 15 mm long" { assert LUG_LENGTH == 15.0 }
+
+test "the tooth of a latch goes out 0.8 mm" { assert TOOTH_OUT == 0.8 }
+
+test "the tooth of a latch is 1.6 mm high" { assert TOOTH_HEIGHT == 1.6 }
+
+test "the tooth of a latch is 6 mm long" { assert TOOTH_LENGTH == 6.0 }
+
+test "the tooth of a latch is 1 mm above the outer face of the cover" { assert TOOTH_Z == 1.0 }

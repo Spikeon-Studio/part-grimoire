@@ -1,0 +1,150 @@
+/// The pauses of the print from the items in closed pockets.
+namespace grimoire
+
+/// The pauses of the print. The pockets of one talisman with the same height have one pause. With the layers of the
+/// print, a pause is at the top of a layer. Without them, it is at the top of the pocket.
+pub fn pauses_of(trapped: Vec<Trapped>, layers: Option<Layers>) -> Vec<Pause> {
+    let out: Vec<Pause> = []
+    let i: u64 = 0
+    while i < trapped.len() {
+        let list: Vec<Pause> = []
+        let name = trapped[i].talisman.clone()
+        while i < trapped.len() && trapped[i].talisman == name {
+            let t = trapped[i].clone()
+            let z = if layers is .Some(l) { pause_height(t.top, l) } else { rounded(t.top, 2) }
+            add_pause(mut list, Pause { talisman: name.clone(), z, top: t.top, items: [t.label], parts: t.parts })
+            i += 1
+        }
+        list.sort_by({ a, b => order_of(a.z, b.z) })
+        for p in list { out.push(p.clone()) }
+    }
+    out
+}
+
+/// Add the items of a pause to the pause with the same height, or add a new pause.
+priv fn add_pause(mut list: Vec<Pause>, p: Pause) {
+    for i in 0..list.len() {
+        if list[i].z != p.z { continue }
+        for name in p.items { list[i].items.push(name.clone()) }
+        for part in p.parts { list[i].parts.push(part.clone()) }
+        list[i].items.sort()
+        list[i].top = std.f64.max(list[i].top, p.top)
+        return
+    }
+    list.push(p.clone())
+}
+
+/// A base with two entrapped nuts and an entrapped magnet, and a lid. For the tests.
+priv fn trap_chapter() -> (Talismans, Vec<Trap>) needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let (base, lid) = (badbloodcad.cube(40.0, 20.0, 16.0, center: true)?.translate(z: 8.0)?, badbloodcad.cube(40.0, 20.0, 4.0, center: true)?.translate(z: 18.0)?)
+    let traps: Vec<Trap> = []
+    for x in [-14.0f64, -4.0] {
+        let f = install("M3", at: (x, 0.0, 20.0), direction: (0.0, 0.0, -1.0), length: 16.0, end: .Nut { entrapped: true })?
+        base = base.cut(f.cut()?)?
+        for t in f.traps()? { traps.push(t.clone()) }
+    }
+    let m = install_magnet("6x3", at: (12.0, 0.0, 0.0), direction: UP, mount: .Entrapped, recess: 1.0)?
+    base = base.cut(m.cut()?)?
+    for t in m.traps()? { traps.push(t.clone()) }
+    (Talismans.of([("base", base), ("lid", lid)]), traps)
+}
+
+// The start of this test is slow, so it examines all the pauses of the chapter.
+test "two nuts at the same height in a base with a magnet have one pause, and the magnet has a different pause" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (t, traps) = trap_chapter()?
+        let plan = plan_pauses(t, traps)?
+        let pauses = pauses_of(plan.trapped, .None)
+        assert plan.trapped.len() == 3 && plan.lost.is_empty() && plan.warnings().is_empty()
+        assert pauses.len() == 2
+        let (a, b) = (pauses[0].clone(), pauses[1].clone())
+        assert a.talisman == "base" && a.z == 4.4
+        assert a.items == ["6x3 mm magnet"]
+        assert a.parts.len() == 2
+        assert b.z == 6.6 && b.top == 6.6
+        assert b.items == ["M3 hex nut", "M3 hex nut"]
+        assert b.parts.len() == 2
+    }
+}
+
+/// The pause of an entrapped magnet. For the tests.
+priv fn magnet_test_pause() -> Pause needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let (t, traps) = magnet_chapter(ORIGIN)?
+    pauses_of(plan_pauses(t, traps)?.trapped, .None)[0].clone()
+}
+
+test "the pause of an entrapped magnet has the talisman around it" {
+    provide { badbloodcad.Kernel.Exact } {
+        let a = magnet_test_pause()?
+        assert a.talisman == "base"
+    }
+}
+
+test "the pause of an entrapped magnet is at the top of its pocket" {
+    provide { badbloodcad.Kernel.Exact } {
+        let a = magnet_test_pause()?
+        assert a.z == 4.4
+    }
+}
+
+test "the pause of an entrapped magnet has the name of the magnet" {
+    provide { badbloodcad.Kernel.Exact } {
+        let a = magnet_test_pause()?
+        assert a.items == ["6x3 mm magnet"]
+    }
+}
+
+test "the pause of an entrapped magnet has its two halves" {
+    provide { badbloodcad.Kernel.Exact } {
+        let a = magnet_test_pause()?
+        assert a.parts.len() == 2
+    }
+}
+
+/// The pauses of an item `b` at 2 mm, an item `a` at the same height, and an item `b` at 1 mm. For the tests.
+priv fn pause_test_list() -> Vec<Pause> {
+    let p = Pause { talisman: "a", z: 2.0, top: 1.999, items: ["b"], parts: [] }
+    let list: Vec<Pause> = []
+    add_pause(mut list, p)
+    add_pause(mut list, Pause { items: ["a"], top: 2.001, ..p.clone() })
+    add_pause(mut list, Pause { z: 1.0, ..p })
+    list
+}
+
+test "two items at the same height have one pause" {
+    let list = pause_test_list()
+    assert list.len() == 2
+}
+
+test "the items of a pause are in the order of their names" {
+    let list = pause_test_list()
+    assert list[0].items == ["a", "b"]
+}
+
+test "the top of a pause is the top of its highest pocket" {
+    let list = pause_test_list()
+    assert list[0].top == 2.001
+}
+
+/// Three items in the talisman `a`, and one item in the talisman `b`. For the tests.
+priv fn trapped_test_list() -> Vec<Trapped> {
+    let t = Trapped { talisman: "a", top: 6.55, label: "x", parts: [] }
+    [t.clone(), Trapped { top: 6.52, label: "w", ..t.clone() }, Trapped { top: 1.0, ..t.clone() }, Trapped { talisman: "b", ..t }]
+}
+
+test "the pauses of two talismans are at the tops of the layers of the print" {
+    let list = trapped_test_list()
+    let show: Vec<str> = ["${p.talisman} ${general(p.z)} ${general(p.top)} ${std.text.join(p.items, "+")}" for p in pauses_of(list, .Some(Layers { first: 0.2, height: 0.2 }))]
+    assert show == ["a 1.2 1 x", "a 6.8 6.55 w+x", "b 6.8 6.55 x"]
+}
+
+test "a different first layer and a different layer height change the height of a pause" {
+    assert pauses_of(trapped_test_list(), .Some(Layers { first: 0.3, height: 0.25 }))[0].z == 1.3
+}
+
+test "a pause is at the top of its pocket if the caller gives no layers" {
+    let list = trapped_test_list()
+    assert [p.z for p in pauses_of(list, .None)] == [1.0, 6.52, 6.55, 6.55]
+}
+
+test "a print with no entrapped items has no pauses" { assert pauses_of([], .None).is_empty() }

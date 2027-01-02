@@ -65,17 +65,14 @@ def test_forced_level_none_is_the_lowest():
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
     """A small git repository with the two version files and a v0.5.0 tag."""
-    (tmp_path / "src" / "partgrimoire").mkdir(parents=True)
-    pyproject = tmp_path / "pyproject.toml"
-    init = tmp_path / "src" / "partgrimoire" / "__init__.py"
-    pyproject.write_text('[project]\nname = "x"\nversion = "0.5.0"\n')
-    init.write_text("__version__ = '0.5.0'\n")
+    source = tmp_path / "grimoire" / "version.blood"
+    source.parent.mkdir()
+    source.write_text('namespace grimoire\n\npub const VERSION: str = "0.5.0"\n')
     plugin = tmp_path / "claude" / ".claude-plugin" / "plugin.json"
     plugin.parent.mkdir(parents=True)
     plugin.write_text('{\n  "name": "x",\n  "version": "0.2.0",\n  "keywords": []\n}\n')
     monkeypatch.setattr(release, "ROOT", tmp_path)
-    monkeypatch.setattr(release, "PYPROJECT", pyproject)
-    monkeypatch.setattr(release, "INIT", init)
+    monkeypatch.setattr(release, "SOURCE", source)
     monkeypatch.setattr(release, "PLUGIN", plugin)
 
     def git(*args):
@@ -163,11 +160,11 @@ def test_a_manual_release_keeps_its_version(repo):
 def test_write_version(repo):
     release.write_version("1.2.3")
     assert release.current_version() == "1.2.3"
-    assert "__version__ = '1.2.3'" in release.INIT.read_text()
+    assert release.SOURCE.read_text() == 'namespace grimoire\n\npub const VERSION: str = "1.2.3"\n'
     assert '"version": "1.2.3"' in release.PLUGIN.read_text()
     assert '"keywords": []' in release.PLUGIN.read_text()
 
 
-def test_the_plugin_has_the_version_of_the_package():
+def test_the_plugin_has_the_version_of_the_command():
     plugin = json.loads(release.PLUGIN.read_text())
     assert plugin["version"] == release.current_version()

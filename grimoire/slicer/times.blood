@@ -1,0 +1,111 @@
+/// The print time and the filament from a sliced file.
+namespace grimoire
+
+/// The parts, the time, and the filament of one plate.
+@derive(std.Json)
+pub struct PlateTimes {
+    /// The names of the STL files.
+    pub files: Vec<str> = []
+    pub seconds: f64
+    pub grams: f64
+}
+
+/// `1 h 5 min`
+pub fn PlateTimes.text(p: PlateTimes) -> str { hours_text(p.seconds) }
+
+/// The information for the build record as JSON text.
+pub fn PlateTimes.record(p: PlateTimes) -> str {
+    json_object([("files", std.json.encode(p.files)), ("seconds", std.json.encode(p.seconds)), ("time", std.json.encode(p.text())), ("grams", std.json.encode(p.grams))])
+}
+
+@derive(std.Json)
+pub struct SliceTimes {
+    pub seconds: f64
+    pub grams: f64
+    pub plates: u64
+    pub each: Vec<PlateTimes> = []
+}
+
+/// `1 h 5 min`
+pub fn SliceTimes.text(t: SliceTimes) -> str { hours_text(t.seconds) }
+
+priv fn hours_text(seconds: f64) -> str {
+    let minutes = std.f64.round_ties_even(seconds / 60.0).to_u64()
+    "${minutes / 60} h ${minutes % 60} min"
+}
+
+/// Read the times of all the plates. A file without this information has no times.
+pub fn slice_times(f: PrintFile) -> Option<SliceTimes> fails { Error } {
+    if !f.has("Metadata/slice_info.config") { return .None }
+    let root = parse_xml(f.bytes("Metadata/slice_info.config")?[..], "Metadata/slice_info.config")?
+    let out = SliceTimes { seconds: 0.0, grams: 0.0, plates: 0 }
+    for plate in root.children {
+        if plate.name != "plate" { continue }
+        let (seconds, grams) = (std.num.parse_f64(plate.metadata("prediction") ?? "0") ?? 0.0, std.num.parse_f64(plate.metadata("weight") ?? "0") ?? 0.0)
+        out.plates += 1
+        out.seconds += seconds
+        out.grams += grams
+        out.each.push(PlateTimes { files: [c.get("name") ?? "" for c in plate.children if c.name == "object"], seconds, grams })
+    }
+    .Some(out)
+}
+
+/// The times of a sliced file with two plates and a different element. For the tests.
+priv fn times_example() -> SliceTimes fails { Error } {
+    let f = test_print_file([("Metadata/slice_info.config", """
+        <config><plate><metadata key="prediction" value="3000"/><metadata key="weight" value="4.5"/></plate>
+        <plate><metadata key="prediction" value="900"/><metadata key="weight" value="1.25"/></plate><other/></config>
+        """)])?
+    slice_times(f)? ?? SliceTimes { seconds: -1.0, grams: -1.0, plates: 0 }
+}
+
+test "the print time is the sum of the times of the plates" {
+    let t = times_example()?
+    assert t.seconds == 3900.0
+}
+
+test "the filament of a sliced file is the sum of the weights of the plates" {
+    let t = times_example()?
+    assert t.grams == 5.75
+}
+
+test "the number of plates in a sliced file does not include the other elements" {
+    let t = times_example()?
+    assert t.plates == 2
+}
+
+test "a print time of 3900 seconds is 1 hour and 5 minutes" {
+    let t = times_example()?
+    assert t.text() == "1 h 5 min"
+}
+
+test "the text of a print time goes to the nearest minute" { assert (SliceTimes { seconds: 7171.0, grams: 0.0, plates: 1 }).text() == "2 h 0 min" }
+
+test "a print file without slice information has no times" { assert slice_times(test_print_file([])?)? is .None }
+
+test "a plate without a time and a weight adds nothing to the times" {
+    let .Some(t) = slice_times(test_print_file([("Metadata/slice_info.config", "<config><plate/></config>")])?)? else { assert false }
+    assert t.seconds == 0.0 && t.grams == 0.0
+}
+
+/// The times of two plates. The first plate has two files. For the tests.
+priv fn times_of_plates() -> Vec<PlateTimes> fails { Error } {
+    let f = test_print_file([("Metadata/slice_info.config", """
+        <config><plate><metadata key="prediction" value="3000"/><metadata key="weight" value="4.5"/><object name="a.stl"/><object name="b.stl"/><filament name="x"/></plate>
+        <plate><metadata key="prediction" value="900"/><metadata key="weight" value="1.25"/><object/></plate></config>
+        """)])?
+    let .Some(t) = slice_times(f)? else { return [] }
+    t.each
+}
+
+test "each plate has the names of its files" { assert [p.files.clone() for p in times_of_plates()?] == [["a.stl", "b.stl"], [""]] }
+
+test "each plate has its print time" { assert [p.seconds for p in times_of_plates()?] == [3000.0, 900.0] }
+
+test "each plate has the weight of its filament" { assert [p.grams for p in times_of_plates()?] == [4.5, 1.25] }
+
+test "the text of the print time of a plate has hours and minutes" { assert [p.text() for p in times_of_plates()?] == ["0 h 50 min", "0 h 15 min"] }
+
+test "the build record of a plate has its files, its time, and its filament" {
+    assert times_of_plates()?[0].record() == "{\"files\":[\"a.stl\",\"b.stl\"],\"seconds\":3000.0,\"time\":\"0 h 50 min\",\"grams\":4.5}"
+}

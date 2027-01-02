@@ -3,12 +3,12 @@
 # part-grimoire
 
 [![Test](https://github.com/Spikeon-Studio/part-grimoire/actions/workflows/test.yml/badge.svg)](https://github.com/Spikeon-Studio/part-grimoire/actions/workflows/test.yml)
-[![PyPI](https://img.shields.io/pypi/v/part-grimoire)](https://pypi.org/project/part-grimoire/)
+[![Release](https://img.shields.io/github/v/release/Spikeon-Studio/part-grimoire)](https://github.com/Spikeon-Studio/part-grimoire/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/Spikeon-Studio/part-grimoire/blob/main/LICENSE)
 
-**Write a part in Python. Cast it. Get the print files, the assembly instructions, and the bill of materials.**
+**Write a part in code. Cast it. Get the print files, the assembly instructions, and the bill of materials.**
 
-These pictures and the page text below come from one cast of the [cable clip example](https://github.com/Spikeon-Studio/part-grimoire/blob/main/examples/cable-clip/README.md). The chapter is 56 lines of Python and 61 lines of TOML. Nobody drew or edited the output.
+These pictures and the page text below come from one cast of the [cable clip example](https://github.com/Spikeon-Studio/part-grimoire/blob/main/examples/cable-clip/README.md). The chapter is 175 lines of [Blood](https://github.com/anomalyco/blood), tests included, and 61 lines of TOML. Nobody drew or edited the output.
 
 <table>
 <tr>
@@ -50,9 +50,9 @@ Read [the full page](https://github.com/Spikeon-Studio/part-grimoire/blob/main/e
 
 ## What a cast makes
 
-part-grimoire turns a part, written as a config file and Python CAD code, into a folder with everything to make it. It operates in the terminal, on your own computer, one stage after the other.
+You write a part as a config file and CAD code. The code is in the language [Blood](https://github.com/anomalyco/blood). part-grimoire makes a folder with all that you need to make the part. It operates in the terminal, on your own computer, one stage after the other.
 
-You write a **chapter**: a **rubric** (`rubric.toml`) and an **incantation** (a [badcad](https://github.com/spikeon/badcad) Python file). Then you **cast** it. The cast writes a **page** for each aspect (variant) of the part. It seals each page into a **spell** (a zip file). A page has:
+You write a **chapter**: a **rubric** (`rubric.toml`) and an **incantation** (a Blood file that uses [badbloodcad](https://github.com/Spikeon-Studio/badbloodcad)). Then you **cast** it. The cast writes a **page** for each aspect (variant) of the part. It seals each page into a **spell** (a zip file). A page has:
 
 - the page text (a README): the specifications, the reagent list, and one illustrated section for each assembly step
 - an STL and a STEP file for each **talisman** (printed piece)
@@ -69,21 +69,40 @@ If you change the part, cast it again. The pictures, the instructions, the costs
 
 The [glossary](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/glossary.md) gives the plain meaning of each term. part-grimoire is a terminal version of the model build pipeline of ExoWorks.
 
+Version 2 uses Blood for the chapters and for part-grimoire itself. Version 1 used Python. If you have a chapter from version 1, see [Chapters from version 1](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/blood.md#chapters-from-version-1).
+
 ## Install
 
-### With pip
+You need:
+
+- Linux with an x86-64 processor, and glibc 2.34 or later (for example Ubuntu 22.04)
+- [Docker](https://docs.docker.com/engine/install/), and a user that can start `docker` without `sudo`
+- about 3 GB on the disk
+
+### With the archive of a release
 
 ```bash
-pip install part-grimoire
+curl -fLO https://github.com/Spikeon-Studio/part-grimoire/releases/latest/download/part-grimoire-linux-x86_64.tar.gz
 ```
 
-For the MCP server for Claude, add the `mcp` extra: `pip install "part-grimoire[mcp]"`. The installer adds it.
+```bash
+tar -xzf part-grimoire-linux-x86_64.tar.gz
+```
 
-pip installs part-grimoire and its Python packages. It does not install the system libraries or the familiar (Bambu Studio). Without the familiar, use `cast --no-manifest`. `part-grimoire augur` shows what is missing.
+```bash
+part-grimoire/install.sh
+```
 
-### With the installer
+The installer does these steps:
 
-The installer installs everything, the familiar included:
+1. It copies part-grimoire to `~/.local/share/part-grimoire/blood`.
+2. It makes a Docker image with the Blood compiler. part-grimoire compiles each chapter in this image, without the network.
+3. It gets the Blood packages.
+4. It makes the command `~/.local/bin/part-grimoire`.
+
+It installs no system packages, and it does not use `sudo`. `part-grimoire/install.sh --uninstall` removes the copy and the command.
+
+### From the source
 
 ```bash
 git clone https://github.com/Spikeon-Studio/part-grimoire.git
@@ -93,24 +112,23 @@ git clone https://github.com/Spikeon-Studio/part-grimoire.git
 cd part-grimoire && ./install.sh
 ```
 
-The installer installs:
+The installer then also compiles OpenCascade and part-grimoire, which can take 30 minutes. See [Development](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/development.md).
 
-1. The system packages: Python, git, the OpenGL and EGL libraries, Xvfb, and the cairo headers. It uses `apt`, `dnf`, `pacman`, or `zypper`, and `sudo` prompts you for your password.
-2. A Python environment in `~/.local/share/part-grimoire/venv` with badcad, build123d, manifold3d, OCP, numpy, scipy, shapely, Pillow, moderngl, matplotlib, ezdxf, and pycairo.
-3. The `part-grimoire` command in `~/.local/bin`.
-4. The familiar (Bambu Studio): the Docker image `ghcr.io/spikeon/bambu-studio-mcp:latest` if Docker is on the computer, else `com.bambulab.BambuStudio` from Flathub.
+### The optional programs
 
-Then it starts `part-grimoire augur`, which checks each dependency.
+| Program | What it adds | How to install it |
+| --- | --- | --- |
+| Bambu Studio (the familiar) | The print files, the print time, and the filament weight | `docker pull ghcr.io/spikeon/bambu-studio-mcp:latest`, or [the Flatpak app](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/familiar.md#install-the-slicer) |
+| Anycubic Slicer Next | Print files for Anycubic printers and Makeronline | [The anycubic familiar](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/familiar.md#the-anycubic-familiar) |
+| Chrome, Chromium, Microsoft Edge, or Brave | The PDF file of the assembly guide | The package of your Linux distribution |
+| The font DejaVu Sans | The text in the pictures | `sudo apt install fonts-dejavu-core` |
+| The scrying glass | A window to find the cameras by hand | [Install the glass](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/glass.md#install-the-glass) |
 
-| Installer option | Effect |
-| --- | --- |
-| `--familiar docker` | Use the Docker image of Bambu Studio. Install Docker if it is missing. |
-| `--familiar flatpak` | Use Bambu Studio from Flathub. Install Flatpak if it is missing. |
-| `--familiar skip` | Do not install Bambu Studio. The casts make no manifestation. |
-| `--anycubic flatpak` | Also install Anycubic Slicer Next, the familiar for Anycubic printers and Makeronline. |
-| `--no-system` | Do not install system packages. |
-| `--dev` | Make an editable install with the test tools. |
-| `--uninstall` | Remove the environment, the command link, and the settings. |
+Without the familiar, use `part-grimoire cast --no-manifest`. To see what is missing, run:
+
+```bash
+part-grimoire augur
+```
 
 ## Quick start
 
@@ -121,7 +139,7 @@ part-grimoire inscribe my-box
 ```
 
 ```text
-inscribed my-box/rubric.toml and my-box/my-box.py
+inscribed my-box/rubric.toml and my-box/my-box.blood
 next: part-grimoire cast my-box
 ```
 
@@ -132,18 +150,19 @@ part-grimoire cast my-box
 ```
 
 ```text
+compile the incantation — done
 My Box v1.0 → my-box/pages/my-box
-[1/11] talismans — 2.2 s  base, cap
-[2/11] ritual — 2.5 s  10 items, 2 rites
-[3/11] STL and STEP of each talisman — 0.2 s
-[4/11] glyphs (DXF outlines) — 0.7 s
-[5/11] the bound form — 1.2 s
-[6/11] sigil and illuminations — 0.6 s  scrying gl
-[7/11] rites (exploded views) — 3.2 s  2 rites
-[8/11] manifestation with the familiar (Bambu Studio) — 2.3 s  docker, 0 h 20 min, 12.1 g
+[1/11] talismans — 0.9 s  base, cap
+[2/11] ritual — 1.1 s  10 items, 2 rites
+[3/11] STL and STEP of each talisman — 0.0 s
+[4/11] glyphs (DXF outlines) — 0.1 s
+[5/11] the bound form — 0.4 s
+[6/11] sigil and illuminations — 0.3 s  scrying soft
+[7/11] rites (exploded views) — 0.8 s  2 rites
+[8/11] manifestation with the familiar (Bambu Studio) — 3.0 s  docker, 0 h 21 min, 11.9 g
 [9/11] reagents (BOM) — 0.0 s  $1.15
-[10/11] page text and colophon — 0.1 s
-[11/11] the spell (zip of the page) — 0.2 s  my-box.zip
+[10/11] page text and colophon — 0.2 s
+[11/11] the spell (zip of the page) — 0.1 s  my-box.zip
 page: my-box/pages/my-box
 spell: my-box/pages/my-box.zip
 ```
@@ -185,7 +204,7 @@ name = "cable-clip"
 title = "Cable Clip"
 version = "2.1"
 description = "A clip that holds one cable under a desk. It attaches with one screw and has a magnet in the base."
-incantation = "clip.py"
+incantation = "clip.blood"
 
 [aspects]
 cable = [4, 6, 8]
@@ -221,24 +240,27 @@ printer = "Bambu Lab P1S 0.4 nozzle"
 filament = "Bambu PETG Basic @BBL X1C"
 ```
 
-Part of `clip.py`:
+Part of `clip.blood`:
 
-```python
-def talismans(cable):
-    return {"base": base(), "latch": latch(cable)}
+```rust
+pub fn talismans(aspect: Aspect) -> grimoire.Talismans needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    grimoire.Talismans.of([("base", base()?), ("latch", latch(aspect.cable.to_f64())?)])
+}
 
-
-def ritual(talismans, cable):
-    top = BASE_H + cable + 2 * WALL
-    r = Ritual()
-    r.rite("magnet", camera=(-35, -30))
-    r.rite("latch")
-    r.talisman("base", talismans["base"])
-    r.reagent("6x3 magnet", at=(0, 0, 0), axis=(0, 0, -1), rite="magnet", explode=2.5)
-    r.talisman("latch", talismans["latch"], rite="latch", explode=0.8)
-    r.reagent("M3x12 screw", at=(SCREW_X, 0, top), axis=(0, 0, 1), rite="latch", explode=2.0)
-    return r
+pub fn ritual(parts: grimoire.Talismans, aspect: Aspect) -> grimoire.Ritual fails { grimoire.Error } {
+    let top = BASE_H + aspect.cable.to_f64() + 2.0 * WALL
+    let r = grimoire.Ritual.new()
+    r.rite("magnet", camera: .Some((-35.0, -30.0)))?
+    r.rite("latch")?
+    r.talisman("base", parts.solid("base")?)?
+    r.reagent("6x3 magnet", at: (0.0, 0.0, 0.0), axis: (0.0, 0.0, -1.0), rite: "magnet", explode: 2.5)?
+    r.talisman("latch", parts.solid("latch")?, rite: "latch", explode: 0.8)?
+    r.reagent("M3x12 screw", at: (SCREW_X, 0.0, top), rite: "latch", explode: 2.0)?
+    r
+}
 ```
+
+The compiler examines the code before the cast. A chapter can also have tests in its files. [Blood for a chapter](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/blood.md) gives the rules of the language that a chapter uses.
 
 Each `[rites.*]` table becomes one illustrated section of the page text. Each `[reagents.*]` table becomes one line of the reagent list, with its cost. Each aspect value becomes one page.
 
@@ -277,7 +299,7 @@ The plugin has:
 | The `grimoire` skill | Claude uses it when you talk about a chapter, a rubric, an incantation, or a cast. It knows the commands, the page layout, and the grimoire terms. |
 | `/part-grimoire:cast [chapter] [options]` | Scry and cast the chapter. Then show the sigil, the unveiling, the reagent cost, the print time, and the warnings. |
 | `/part-grimoire:show [page] [picture]` | Show a picture of a page: `sigil`, `unveiling`, `talisman:<name>`, or `rite:<key>`. |
-| The MCP server | `part-grimoire mcp`. It gives Claude the tools `augur`, `inscribe`, `scry`, `cast`, `divine`, `lore`, `read_page`, `view`, and `show_page`. The tools return JSON and small pictures. It needs the `mcp` extra. |
+| The MCP server | `part-grimoire mcp`. It gives Claude the tools `augur`, `inscribe`, `scry`, `cast`, `divine`, `lore`, `read_page`, `view`, and `show_page`. The tools return JSON and small pictures. |
 | The page viewer | `show_page` opens an interactive viewer in the chat: the pictures, a 3D view of the bound form that you can turn, and the reagent list. Claude Desktop and claude.ai show it. Claude Code does not show MCP Apps. |
 
 ### Claude Desktop and other MCP clients
@@ -294,14 +316,15 @@ The MCP server works without the plugin. Add it to the MCP configuration of the 
 
 If `part-grimoire` is not in the `PATH` of the client, give the full path, for example `/home/<user>/.local/bin/part-grimoire`. The client does not expand `~`.
 
-The plugin is in [`claude/`](https://github.com/Spikeon-Studio/part-grimoire/tree/main/claude). Its references are copies of `docs/`. After a change in `docs/`, run `python claude/sync_references.py`.
+The plugin is in [`claude/`](https://github.com/Spikeon-Studio/part-grimoire/tree/main/claude). Its references are copies of `docs/`. After a change in `docs/`, run `python3 claude/sync_references.py`.
 
 ## Documentation
 
 | Page | Contents |
 | --- | --- |
 | [Get started](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/getting-started.md) | Install, inscribe, scry, cast, and divine |
-| [The incantation](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/incantation.md) | `talismans()`, `ritual()`, and the `Ritual` methods |
+| [The incantation](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/incantation.md) | `talismans()`, `ritual()`, and the methods of `Ritual` |
+| [Blood for a chapter](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/blood.md) | The rules of the language, the tests, and the errors |
 | [The scrying glass](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/glass.md) | The window of `part-grimoire gaze`: cameras, exploded views, steps, words, pictures, and reagents |
 | [Scrying and cameras](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/scrying.md) | The pictures, the stored cameras, `divine`, and Jev |
 | [Reagents](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/reagents.md) | Hardware items, prices, and the reagent list |
@@ -315,14 +338,8 @@ The plugin is in [`claude/`](https://github.com/Spikeon-Studio/part-grimoire/tre
 | [Glossary](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/glossary.md) | The grimoire terms |
 | [Troubleshooting](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/troubleshooting.md) | Errors and their causes |
 
-## Tests
+## Development
 
-```bash
-./install.sh --dev
-```
+[Development](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/development.md) tells you how to build part-grimoire and run its tests. [Releases](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/releasing.md) tells you how a merge to `main` makes a release.
 
-```bash
-~/.local/share/part-grimoire/venv/bin/python -m pytest
-```
-
-The tests use only the fixture chapter in `tests/fixtures`. They do not start the familiar or Jev. GitHub Actions does the tests on Python 3.12 and 3.14 for each push to `main` and each pull request.
+PyPI has version 1.3.0, the last version in Python. Version 2 is not on PyPI.

@@ -1,0 +1,196 @@
+/// The profiles of a slicer on this computer.
+namespace grimoire_cli
+
+/// The profiles in the Docker image.
+priv const DOCKER_PROFILES: str = "/opt/bambu/squashfs-root/resources/profiles"
+
+/// Read all the profiles of the slicer.
+pub fn SlicerProgram.presets(p: SlicerProgram) -> grimoire.Presets needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { grimoire.Error } {
+    let root = if p.profiles.is_empty() { p.find_profiles()? } else { p.profiles.clone() }
+    let out = grimoire.Presets.new(p.slicer.label, if p.slicer.key == "bambu" { "" } else { " --familiar ${p.slicer.key}" })
+    for kind in grimoire.PRESET_KINDS { let _: Option<()> = try add_presets(mut out, kind, "$root/${p.slicer.vendor}/$kind") }
+    if out.is_empty() { fail grimoire.Error { message: "$root: no ${p.slicer.vendor} profiles" } }
+    out
+}
+
+priv fn add_presets(mut out: grimoire.Presets, kind: str, folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let entries = std.sys.Fs.list(folder)?
+    entries.sort_by({ a, b => if a.name < b.name { .Less } else { .Greater } })
+    for e in entries {
+        let path = "$folder/${e.name}"
+        if e.kind == .Dir { add_presets(mut out, kind, path)? }
+        if e.kind != .Dir && e.name.ends_with(".json") { out.add(kind, e.name[..e.name.len() - 5], std.sys.Fs.read(path)?[..]) }
+    }
+}
+
+priv fn SlicerProgram.find_profiles(p: SlicerProgram) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { grimoire.Error } {
+    match p.backend {
+        .Docker => p.image_profiles()?,
+        .Flatpak => {
+            let place = std.text.trim(run_words(["flatpak", "info", "--show-location", p.slicer.flatpak.clone()], "", 60)?.out_text()).clone()
+            p.profiles_near(["$place/files"]) ?? fail grimoire.Error { message: "no ${p.slicer.label} profiles in $place/files/${p.slicer.profiles}" }
+        }
+        .Native => {
+            let program = std.text.trim(run_words(["realpath", std.sys.which(p.command[0], .AllowScripts) ?? p.command[0].clone()], "", 10)?.out_text()).clone()
+            let folder = grimoire.folder_of(program)
+            p.profiles_near([folder.clone(), grimoire.folder_of(folder)]) ?? fail grimoire.Error {
+                message: "set profiles = \"<the profiles folder of ${p.slicer.label}>\" in ${settings_table(p.slicer.key)} of ${settings_file()}",
+            }
+        }
+    }
+}
+
+/// The folder of the profiles in one of these folders.
+priv fn SlicerProgram.profiles_near(p: SlicerProgram, roots: Vec<str>) -> Option<str> needs { std.sys.Fs } {
+    for root in roots {
+        for place in [p.slicer.profiles.clone(), "resources/profiles"] {
+            if std.sys.Fs.exists("$root/$place/${p.slicer.vendor}") ?? false { return .Some("$root/$place") }
+        }
+    }
+    .None
+}
+
+/// Copy the profiles out of the Docker image one time, to a folder with the number of the image.
+priv fn SlicerProgram.image_profiles(p: SlicerProgram) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { grimoire.Error } {
+    let image = run_words(["docker", "image", "inspect", "-f", "{{.Id}}", p.image.clone()], "", 60)?
+    if !image.is_good() { fail grimoire.Error { message: "the Docker image ${p.image} is not on this computer: run docker pull ${p.image}" } }
+    let target = profile_cache(user_folder("XDG_CACHE_HOME", ".cache"), image.out_text())
+    if std.sys.Fs.exists("$target/${p.slicer.vendor}") ?? false { return target }
+    let work = "$target.${std.sys.Process.pid()}"
+    try { std.sys.Fs.make_dir_all(work)? } catch { e => fail grimoire.Error { message: "can not make the folder $work: $e" } }
+    // tar in the container writes to tar on this computer
+    let script = "docker run --rm --entrypoint tar \"$$1\" -C $DOCKER_PROFILES -c \"$$2\" | tar -x --no-same-owner -C \"$$3\""
+    let copy = run_words(["sh", "-c", script, "sh", p.image.clone(), p.slicer.vendor.clone(), work.clone()], "", 300)?
+    if !copy.is_good() {
+        let _: Option<()> = try remove_folder(work)
+        fail grimoire.Error { message: "can not copy the profiles out of the Docker image: ${copy.message()}" }
+    }
+    try {
+        // a different cast can make the same folder at the same time
+        remove_folder(target)?
+        std.sys.Fs.rename(work, target)?
+    } catch { e => fail grimoire.Error { message: "can not write the profiles to $target: $e" } }
+    target
+}
+
+/// Write the profiles of one printer, one process, and one filament. For the tests.
+priv fn write_test_profiles(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_test_file("$root/BBL/machine/a.json", "{\"name\": \"Printer A\", \"printable_area\": [\"0x0\", \"256x0\", \"256x256\", \"0x256\"]}")?
+    write_test_file("$root/BBL/process/deep/p.json", "{\"name\": \"Fine @A\", \"wall_generator\": \"classic\", \"layer_height\": \"0.1\", \"initial_layer_print_height\": \"0.2\"}")?
+    write_test_file("$root/BBL/filament/PLA.json", "{\"filament_type\": [\"PLA\"]}")?
+}
+
+/// The profiles of Bambu Studio in a folder that also has two files that are not profiles. For the tests.
+priv fn profiles_example() -> grimoire.Presets needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { grimoire.Error, std.sys.IoError } {
+    write_test_profiles("/p")?
+    write_test_file("/p/BBL/filament/x.txt", "{}")?
+    write_test_file("/p/BBL/filament/y.json", "[")?
+    (SlicerProgram { profiles: "/p", ..test_program(.Native, "bambu")? }).presets()?
+}
+
+test "the slicer has the printers of its folder machine" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.SystemProcess } {
+        let presets = profiles_example()?
+        assert presets.names("machine") == ["Printer A"]
+    }
+}
+
+test "the slicer has the profiles in a folder in its folder process" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.SystemProcess } {
+        let presets = profiles_example()?
+        assert presets.names("process") == ["Fine @A"]
+    }
+}
+
+test "a filament without a name has the name of its file, and the files that are not JSON objects are not filaments" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.SystemProcess } {
+        let presets = profiles_example()?
+        assert presets.names("filament") == ["PLA"]
+    }
+}
+
+test "the profiles have the label of the slicer" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.SystemProcess } {
+        let presets = profiles_example()?
+        assert presets.label == "Bambu Studio"
+    }
+}
+
+test "the profiles of Bambu Studio need no option of the command lore" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.SystemProcess } {
+        let presets = profiles_example()?
+        assert presets.option.is_empty()
+    }
+}
+
+test "the profiles of Anycubic Slicer Next need an option of the command lore" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.SystemProcess } {
+        write_test_file("/p/Anycubic/machine/a.json", "{\"name\": \"Kobra\"}")?
+        assert (SlicerProgram { profiles: "/p", ..test_program(.Native, "anycubic")? }).presets()?.option == " --familiar anycubic"
+    }
+}
+
+test "a folder without the profiles of the vendor is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.SystemProcess } {
+        write_test_profiles("/p")?
+        let .Err(e) = try (SlicerProgram { profiles: "/p", ..test_program(.Native, "anycubic")? }).presets() else { assert false }
+        assert e.message == "/p: no Anycubic profiles"
+    }
+}
+
+/// A slicer whose command is a link to `usr/bin/slicer` in the folder. For the tests.
+priv fn profiles_program(folder: str) -> SlicerProgram needs { std.sys.Fs } fails { grimoire.Error, std.sys.IoError } {
+    write_test_file("$folder/usr/bin/slicer", "")?
+    std.sys.Fs.symlink("$folder/usr/bin/slicer", "$folder/link")?
+    SlicerProgram { command: ["$folder/link"], ..test_program(.Native, "bambu")? }
+}
+
+test "a slicer without profiles near its program is an error that names the settings file" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        let p = profiles_program(folder)?
+        std.sys.Env.TestControl.set("HOME", "/h")
+        let .Err(e) = try p.find_profiles() else { assert false }
+        assert e.message == "set profiles = \"<the profiles folder of Bambu Studio>\" in [familiar] of /h/.config/part-grimoire/settings.toml"
+        remove_folder(folder)?
+    }
+}
+
+test "the profiles can be in the folder share near the folder of the program" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        let p = profiles_program(folder)?
+        write_test_profiles("$folder/usr/share/BambuStudio/profiles")?
+        assert p.find_profiles()? == "$folder/usr/share/BambuStudio/profiles"
+        remove_folder(folder)?
+    }
+}
+
+test "the profiles in the folder of the program come before the profiles in the folder share" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let folder = work_folder("/tmp")
+        let p = profiles_program(folder)?
+        write_test_profiles("$folder/usr/share/BambuStudio/profiles")?
+        write_test_profiles("$folder/usr/bin/resources/profiles")?
+        assert p.find_profiles()? == "$folder/usr/bin/resources/profiles"
+        remove_folder(folder)?
+    }
+}
+
+/// True if a program with this backend finds the profiles that are near the program of the native backend. The image
+/// and the Flatpak of the slicer do not exist. For the tests.
+priv fn profiles_near_program(backend: Backend) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { grimoire.Error, std.sys.IoError } {
+    let folder = work_folder("/tmp")
+    let p = profiles_program(folder)?
+    write_test_profiles("$folder/usr/bin/resources/profiles")?
+    let slicer = grimoire.Slicer { flatpak: "no.such.Program", ..p.slicer.clone() }
+    let found = (try (SlicerProgram { backend, image: "", slicer, ..p.clone() }).find_profiles()) is .Ok(_)
+    remove_folder(folder)?
+    found
+}
+
+test "only the native backend uses the profiles near the program" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert profiles_near_program(.Native)? && !profiles_near_program(.Docker)? && !profiles_near_program(.Flatpak)?
+    }
+}

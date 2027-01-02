@@ -1,0 +1,198 @@
+/// The fasteners of the wings. Each fastener makes the cut in each piece that it goes through.
+namespace mantis
+
+/// The heights of a strap button and of the output jack.
+priv const STRAP_H: f64 = 12.0
+priv const JACK_Z: f64 = 25.0
+
+/// The band of the treble horn: its width, the gap to the body, and the depth of the screw heads.
+priv const HORN_BAND: f64 = 10.0
+priv const HORN_FIT: f64 = 0.2
+priv const HORN_HEAD: f64 = 3.0
+
+/// A fastener at an edge of the body.
+pub struct EdgeScrew {
+    pub piece: Piece
+    pub edge: grimoire.EdgePoint
+    pub screw: grimoire.Fastener
+}
+
+/// A position for a control: its center and the diameter of its hole.
+@derive(Copy)
+pub struct Control {
+    pub x: f64
+    pub y: f64
+    pub d: f64
+}
+
+priv fn controls() -> Vec<Control> {
+    [Control { x: 86.5, y: -0.7, d: 7.5 }, Control { x: 124.4, y: -13.6, d: 12.0 }, Control { x: 122.8, y: -55.3, d: 7.5 }]
+}
+
+/// The screws that attach each piece to its rail.
+priv fn rail_screws() -> Vec<(Piece, grimoire.Fastener)> fails { grimoire.Error } {
+    let bolts: Vec<(Piece, f64)> = [
+        (.UpperLeft, 50.0), (.UpperLeft, 128.0), (.LowerLeft, -45.0), (.LowerLeft, -5.0), (.Right, -75.0), (.Right, -10.0), (.Right, 62.0),
+    ]
+    let out: Vec<(Piece, grimoire.Fastener)> = []
+    for (p, y) in bolts {
+        out.push((p, grimoire.install("M5", at: (p.side() * (CORE + FLANGE), y, SLOT_Z), direction: (-p.side(), 0.0, 0.0), length: 10.0,
+            end: .RailNut { style: .SlideIn, grip: FLANGE }, head: .Button)?))
+    }
+    out
+}
+
+/// The screws that join the two pieces of the bass wing.
+priv fn seam_screws() -> Vec<grimoire.Fastener> fails { grimoire.Error } {
+    let out: Vec<grimoire.Fastener> = []
+    for x in [-95.0f64, -150.0] {
+        out.push(grimoire.install("M4", at: (x, SEAM_Y - WALL, T / 2.0), direction: (0.0, 1.0, 0.0), length: 12.0, end: .HeatSetInsert { grip: WALL })?)
+    }
+    out
+}
+
+/// A screw that goes into the body from its edge.
+priv fn edge_screw(piece: Piece, edge: grimoire.EdgePoint, out: f64, grip: f64, recess: f64) -> EdgeScrew fails { grimoire.Error } {
+    let (seat, axis) = grimoire.EdgePoint { at: (edge.at.0 + edge.normal.0 * out, edge.at.1 + edge.normal.1 * out), normal: edge.normal }.frame(T / 2.0)
+    let screw = grimoire.install("M3", at: seat, direction: (-axis.0, -axis.1, 0.0), length: 20.0, end: .Threaded { grip }, recess: recess,
+        head: .Button, tip: .SelfTapping)?
+    EdgeScrew { piece, edge, screw }
+}
+
+/// The screws of the two strap buttons.
+priv fn strap_screws(b: Body) -> Vec<EdgeScrew> needs { badbloodcad.Kernel } fails { grimoire.Error, badbloodcad.Error } {
+    let out: Vec<EdgeScrew> = []
+    let places: Vec<(Piece, (f64, f64))> = [(.LowerLeft, (-75.0, -120.0)), (.UpperLeft, shoulder((-177.0, 285.0)))]
+    for (piece, near) in places { out.push(edge_screw(piece, grimoire.edge_point(b.plan(piece), near)?, STRAP_H, STRAP_H, 0.0)?) }
+    out
+}
+
+/// The screws of the treble horn.
+priv fn horn_screws(b: Body) -> Vec<EdgeScrew> needs { badbloodcad.Kernel } fails { grimoire.Error, badbloodcad.Error } {
+    let out: Vec<EdgeScrew> = []
+    for y in [-10.0f64, 15.0, 40.0] {
+        out.push(edge_screw(.Right, grimoire.edge_point(b.full, (300.0, y), along: .X)?, 0.0, HORN_BAND + HORN_FIT - HORN_HEAD, HORN_HEAD)?)
+    }
+    out
+}
+
+/// The edge of the treble wing at the output jack.
+priv fn jack_edge(b: Body) -> grimoire.EdgePoint needs { badbloodcad.Kernel } fails { grimoire.Error, badbloodcad.Error } {
+    grimoire.edge_point(b.plan(.Right), (168.0, -100.0))?
+}
+
+priv fn cap_shape(c: Control) -> grimoire.Knockout { grimoire.Knockout { at: (c.x, c.y, T), axis: (0.0, 0.0, 1.0), d: c.d, skin: SKIN } }
+
+/// A round body with a treble horn. For the tests.
+priv fn round_body() -> Body needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let disk = badbloodcad.circle(r: 200.0)?
+    let plans: Vec<badbloodcad.Shape> = []
+    for p in pieces() { plans.push(disk.common(zone_of(p)?)?) }
+    Body { full: disk, horn: box(190.0, -20.0, 230.0, 60.0)?, plans }
+}
+
+test "seven screws attach the wings to the rails" { assert rail_screws()?.len() == 7 }
+
+test "each rail screw is at the height of the slot of its rail" {
+    let rails = rail_screws()?
+    assert rails.all({ r => r.1.at.2 == SLOT_Z })
+}
+
+test "each rail screw starts at the flange and goes to the core" {
+    let rails = rail_screws()?
+    assert rails.all({ r => r.1.at.0 * r.1.direction.0 < 0.0 && std.f64.abs(r.1.at.0) == 67.0 })
+}
+
+test "two screws join the pieces of the bass wing" { assert seam_screws()?.len() == 2 }
+
+test "each seam screw goes along the Y axis from one wall below the seam" {
+    let seam = seam_screws()?
+    assert seam.all({ s => s.at.1 == 13.0 && s.direction == (0.0, 1.0, 0.0) })
+}
+
+test "the insert of each seam screw starts at the seam" {
+    let seam = seam_screws()?
+    assert seam.all({ s => s.point(WALL).1 == SEAM_Y })
+}
+
+test "each piece of the bass wing has a strap button" {
+    provide { badbloodcad.Kernel.Exact } {
+        let straps = strap_screws(round_body()?)?
+        assert straps.len() == 2 && straps[0].piece == .LowerLeft && straps[1].piece == .UpperLeft
+    }
+}
+
+test "the head of each strap screw is one strap button away from the edge" {
+    provide { badbloodcad.Kernel.Exact } {
+        for s in strap_screws(round_body()?)? {
+            assert std.f64.abs(std.f64.hypot(s.screw.at.0 - s.edge.at.0, s.screw.at.1 - s.edge.at.1) - STRAP_H) < 1e-6
+        }
+    }
+}
+
+test "each strap screw is in the middle of the thickness of the body" {
+    provide { badbloodcad.Kernel.Exact } { for s in strap_screws(round_body()?)? { assert s.screw.at.2 == 25.0 } }
+}
+
+test "the head of a strap screw is out of the body" {
+    provide { badbloodcad.Kernel.Exact } {
+        let straps = strap_screws(round_body()?)?
+        assert std.f64.abs(std.f64.hypot(straps[1].screw.at.0, straps[1].screw.at.1) - 200.0 - STRAP_H) < 0.1
+    }
+}
+
+test "three screws attach the treble horn" {
+    provide { badbloodcad.Kernel.Exact } { assert horn_screws(round_body()?)?.len() == 3 }
+}
+
+test "each horn screw goes from the treble edge to the core" {
+    provide { badbloodcad.Kernel.Exact } {
+        let horn = horn_screws(round_body()?)?
+        assert horn.all({ h => h.screw.at.0 > 190.0 && h.screw.direction.0 < -0.9 })
+    }
+}
+
+test "the head of each horn screw is in a recess" {
+    provide { badbloodcad.Kernel.Exact } { assert horn_screws(round_body()?)?.all({ h => h.screw.recess == HORN_HEAD }) }
+}
+
+/// A screw 2 mm out of the edge at (5, 0), with a grip of 3 mm and a recess of 1 mm. For the tests.
+priv fn hardware_screw() -> EdgeScrew fails { grimoire.Error } { edge_screw(.Right, grimoire.EdgePoint { at: (5.0, 0.0), normal: (1.0, 0.0) }, 2.0, 3.0, 1.0)? }
+
+test "an edge screw starts out of the edge, in the middle of the thickness of the body" { assert hardware_screw()?.screw.at == (7.0, 0.0, 25.0) }
+
+test "an edge screw goes against the normal of the edge" { assert hardware_screw()?.screw.direction.0 == -1.0 }
+
+test "an edge screw keeps its piece and its edge" {
+    let one = hardware_screw()?
+    assert one.piece == .Right && one.edge.at == (5.0, 0.0)
+}
+
+test "an edge screw has its grip and its recess" {
+    let one = hardware_screw()?
+    assert one.screw.recess == 1.0 && one.screw.end is .Threaded { grip } && grip == 3.0
+}
+
+test "the output jack is on the edge of the treble wing" {
+    provide { badbloodcad.Kernel.Exact } {
+        let jack = jack_edge(round_body()?)?
+        assert std.f64.abs(std.f64.hypot(jack.at.0, jack.at.1) - 200.0) < 0.1
+    }
+}
+
+test "the output jack points to the treble side and to the tail" {
+    provide { badbloodcad.Kernel.Exact } {
+        let jack = jack_edge(round_body()?)?
+        assert jack.normal.0 > 0.8 && jack.normal.1 < -0.4
+    }
+}
+
+test "the cap of each control is in the front face, at the position of the control" {
+    for c in controls() { assert cap_shape(c).at.2 == T && cap_shape(c).at == (c.x, c.y, T) }
+}
+
+test "the cap of each control has the diameter of its hole" { for c in controls() { assert cap_shape(c).d == c.d } }
+
+test "the cap of each control has the thickness of the front skin" { for c in controls() { assert cap_shape(c).skin == SKIN } }
+
+test "each control is on the treble wing" { for c in controls() { assert c.x > CORE } }

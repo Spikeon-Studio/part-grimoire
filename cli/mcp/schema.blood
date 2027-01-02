@@ -1,0 +1,83 @@
+/// The JSON schema of the parameters of an MCP tool.
+namespace grimoire_cli
+
+/// The type of a parameter.
+pub enum Want { Text, TextOrNone, Texts, Pairs, Flag, Number }
+
+pub struct Parameter {
+    pub name: str
+    pub want: Want
+    /// The JSON text of the value that the tool uses if the request has no value. Empty: the request must have a value.
+    pub usual: str = "null"
+}
+
+/// The JSON schema of the parameters of a tool.
+priv fn schema_of(tool: str, list: Vec<Parameter>) -> str {
+    let members: Vec<(str, str)> = [("properties", grimoire.json_object([(p.name.clone(), p.schema()) for p in list]))]
+    let required = [p.name.clone() for p in list if p.usual.is_empty()]
+    if !required.is_empty() { members.push(("required", std.json.encode(required))) }
+    members.push(("type", "\"object\""))
+    members.push(("title", std.json.encode("${tool}Arguments")))
+    grimoire.json_object(members)
+}
+
+priv fn Parameter.schema(p: Parameter) -> str {
+    let kind: str = match p.want {
+        .Text => "\"type\":\"string\"",
+        .TextOrNone => or_null("{\"type\":\"string\"}"),
+        .Texts => or_null("{\"items\":{\"type\":\"string\"},\"type\":\"array\"}"),
+        .Pairs => or_null("{\"additionalProperties\":{\"type\":\"string\"},\"type\":\"object\"}"),
+        .Flag => "\"type\":\"boolean\"",
+        .Number => "\"type\":\"integer\"",
+    }
+    let words = p.name.split("_")
+    let title = std.text.join([large_start(w) for w in words], " ")
+    let usual = if p.usual.is_empty() { "" } else { "\"default\":${p.usual}," }
+    "{$kind,$usual\"title\":\"$title\"}"
+}
+
+/// `page` gives `Page`.
+priv fn large_start(word: str) -> str { "${std.text.ascii_upper_str(word[..1].clone())}${word[1..]}" }
+
+priv fn or_null(schema: str) -> str { "\"anyOf\":[$schema,{\"type\":\"null\"}]" }
+
+priv fn test_parameters() -> Vec<Parameter> {
+    [
+        Parameter { name: "page", want: .Text, usual: "" }, Parameter { name: "kind", want: .Text, usual: "\"a\"" }, Parameter { name: "name", want: .TextOrNone }, Parameter { name: "parts", want: .Texts },
+        Parameter { name: "aspects", want: .Pairs }, Parameter { name: "force", want: .Flag, usual: "false" }, Parameter { name: "max_px", want: .Number, usual: "512" },
+    ]
+}
+
+/// The JSON text of a member of the schema for `test_parameters`.
+priv fn schema_member(key: str) -> str fails { std.json.Bad, NotFound } { std.json.Value.parse(schema_of("view", test_parameters()))?.get(key)?.encode() }
+
+test "the title of a schema has the name of the tool" { assert schema_member("title")? == "\"viewArguments\"" }
+
+test "a schema has the list of the parameters that must have a value" { assert schema_member("required")? == "[\"page\"]" }
+
+test "the type of a schema is an object" { assert schema_member("type")? == "\"object\"" }
+
+test "the schema of a tool without parameters has no list of necessary parameters" {
+    assert schema_of("augur", []) == "{\"properties\":{},\"type\":\"object\",\"title\":\"augurArguments\"}"
+}
+
+/// The schema of one of the `test_parameters`.
+priv fn schema_of_parameter(name: str) -> str fails { std.json.Bad, NotFound } { std.json.Value.parse(schema_member("properties")?)?.get(name)?.encode() }
+
+test "the schema of a necessary text has no default" { assert schema_of_parameter("page")? == "{\"type\":\"string\",\"title\":\"Page\"}" }
+
+test "the schema of a text has its default" { assert schema_of_parameter("kind")? == "{\"type\":\"string\",\"default\":\"a\",\"title\":\"Kind\"}" }
+
+test "the schema of an optional text permits null" {
+    assert schema_of_parameter("name")? == "{\"anyOf\":[{\"type\":\"string\"},{\"type\":\"null\"}],\"default\":null,\"title\":\"Name\"}"
+}
+
+test "the schema of a number has a title with a word for each part of the name" {
+    assert schema_of_parameter("max_px")? == "{\"type\":\"integer\",\"default\":512,\"title\":\"Max Px\"}"
+}
+
+test "the schema of a flag has the type boolean" { assert schema_of_parameter("force")?.contains("\"boolean\"") }
+
+test "the schema of a list of texts has the type of its items" { assert schema_of_parameter("parts")?.contains("\"items\":{\"type\":\"string\"}") }
+
+test "the schema of an object with texts permits all names" { assert schema_of_parameter("aspects")?.contains("\"additionalProperties\"") }

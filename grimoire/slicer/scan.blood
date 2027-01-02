@@ -1,0 +1,84 @@
+/// The objects and the build of one `.model` file.
+namespace grimoire
+
+/// One use of an object: in a build, or in a different object.
+priv struct Part {
+    /// The file of the object. An empty text is the same file.
+    priv path: str
+    priv id: str
+    priv place: Transform
+}
+
+priv struct ModelObject {
+    priv id: str
+    priv mesh: badbloodcad.Mesh
+    priv parts: Vec<Part>
+}
+
+/// One `.model` file.
+priv struct Model {
+    priv objects: Vec<ModelObject> = []
+    priv build: Vec<Part> = []
+}
+
+priv fn read_model(bytes: [u8], what: str) -> Model fails { Error } {
+    match try scan_model(bytes) {
+        .Ok(m) => m,
+        .Err(e) => fail Error { message: "$what: not valid XML (${xml_error_text(e)})" },
+    }
+}
+
+/// A mesh can have a million elements, so this function keeps only the numbers.
+priv fn scan_model(bytes: [u8]) -> Model fails { xml.Error } {
+    let s = xml.Scanner.new()
+    s.push(bytes)
+    s.finish()
+    let out = Model {}
+    while true {
+        let t = match s.next()? {
+            .Token { token } => token,
+            .NeedMore | .Eof => break,
+        }
+        if t.kind != .StartTag && t.kind != .EmptyTag { continue }
+        let b = s.buffer()
+        let last = if out.objects.is_empty() { 0 } else { out.objects.len() - 1 }
+        if t.named(b, "object") { out.objects.push(ModelObject { id: value_of(t, b, "id"), mesh: badbloodcad.Mesh { points: [], triangles: [] }, parts: [] }) }
+        else if t.named(b, "item") { out.build.push(part_of(t, b)) }
+        else if out.objects.is_empty() { continue }
+        else if t.named(b, "vertex") { for k in ["x", "y", "z"] { out.objects[last].mesh.points.push(std.num.parse_f64(value_of(t, b, k)) ?? 0.0) } }
+        else if t.named(b, "triangle") { for k in ["v1", "v2", "v3"] { out.objects[last].mesh.triangles.push(std.num.parse_u64(value_of(t, b, k)) ?? 0) } }
+        else if t.named(b, "component") { out.objects[last].parts.push(part_of(t, b)) }
+    }
+    out
+}
+
+/// The value of an attribute, or an empty text.
+priv fn value_of(t: xml.Token, buffer: [u8], name: str) -> str { if t.attr(buffer, name) is .Some(a) { a.value(buffer) } else { "" } }
+
+priv fn part_of(t: xml.Token, buffer: [u8]) -> Part {
+    Part { path: value_of(t, buffer, "path"), id: value_of(t, buffer, "objectid"), place: transform_of(value_of(t, buffer, "transform")) }
+}
+
+test "a model file gives its objects in the order of the file" {
+    let m = read_model(std.bytes.of_str("<model><object id=\"4\"/><object id=\"2\"/></model>")[..], "a")?
+    assert [o.id.clone() for o in m.objects] == ["4", "2"]
+}
+
+test "a vertex and a triangle of a model file belong to the object before them" {
+    let m = read_model(std.bytes.of_str("<model><object id=\"1\"/><object id=\"2\"><vertex x=\"1\" y=\"2.5\" z=\"-3\"/><triangle v1=\"4\" v2=\"5\" v3=\"6\"/></object></model>")[..], "a")?
+    assert m.objects[1].mesh.points == [1.0, 2.5, -3.0] && m.objects[1].mesh.triangles == [4, 5, 6]
+}
+
+test "a vertex of a model file before the first object is not in a mesh" {
+    let m = read_model(std.bytes.of_str("<model><vertex x=\"1\" y=\"2\" z=\"3\"/><object id=\"1\"/></model>")[..], "a")?
+    assert m.objects[0].mesh.points.is_empty()
+}
+
+test "an item of the build has its path, its object, and its position" {
+    let part = read_model(std.bytes.of_str("<model><item p:path=\"/b\" objectid=\"7\" transform=\"1 0 0 0 1 0 0 0 1 4 0 0\"/></model>")[..], "a")?.build[0].clone()
+    assert part.path == "/b" && part.id == "7" && part.place.n[9] == 4.0
+}
+
+test "a model that is not valid XML is an error with the name of the file" {
+    assert model_error("<model x=\"\"1\"\"/>") == "3D/3dmodel.model: not valid XML (byte 11)"
+}

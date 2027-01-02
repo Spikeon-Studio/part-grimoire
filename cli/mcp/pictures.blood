@@ -1,0 +1,90 @@
+/// The pictures of a page: their keys, and their files.
+namespace grimoire_cli
+
+/// The names of the pictures, for a message and for the description of a tool.
+priv const PICTURES: str = "sigil, unveiling, numbered, talisman:<name>, rite:<key>, wiring:<key>, or figure:<name>"
+
+/// The key and the file of each picture of a page.
+priv fn pictures_of(page: str) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let out: Vec<(str, str)> = []
+    for (key, file) in [("sigil", "images/thumbnail.png"), ("unveiling", "images/exploded.png"), ("numbered", "images/exploded-numbered.png")] { if grimoire.is_file("$page/$file") { out.push((key.clone(), "$page/$file")) } }
+    for name in pictures_in("$page/images/parts") { out.push(("talisman:$name", "$page/images/parts/$name.png")) }
+    for (kind, folder) in [("rite", "steps"), ("wiring", "wiring")] {
+        for name in pictures_in("$page/images/$folder") {
+            // the file of a rite is NN-key.png
+            let at: Option<u64> = try std.text.find(name, "-")
+            if at is .Some(n) { out.push(("$kind:${name[n + 1..]}", "$page/images/$folder/$name.png")) }
+        }
+    }
+    for name in pictures_in("$page/images/figures") { out.push(("figure:$name", "$page/images/figures/$name.png")) }
+    out
+}
+
+priv fn pictures_in(folder: str) -> Vec<str> needs { std.sys.Fs } { [e.name[..e.name.len() - 4].clone() for e in entries_in(folder) if e.name.ends_with(".png")] }
+
+/// The file of one picture of a page.
+priv fn picture_path(page: str, picture: str) -> str needs { std.sys.Fs } fails { grimoire.Error } {
+    let is_key = ["sigil", "unveiling", "numbered"].any({ p => p == picture }) || ["talisman:", "rite:", "wiring:", "figure:"].any({ p => picture.starts_with(p) && picture.len() > p.len() })
+    if !is_key { fail grimoire.Error { message: "picture '$picture': use $PICTURES" } }
+    let all = pictures_of(page)
+    for (key, file) in all { if key == picture { return file.clone() } }
+    fail grimoire.Error { message: "$page has no $picture picture. It has: ${if all.is_empty() { "none" } else { std.text.join([p.0.clone() for p in all], ", ") }}" }
+}
+
+priv fn picture_keys(page: str) -> str needs { std.sys.Fs } { std.json.encode([p.0.clone() for p in pictures_of(page)]) }
+
+test "the keys of the pictures are the sigil, the talismans, and the rites" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_test_pages()?
+        assert picture_keys("/c/pages/x") == "[\"sigil\",\"talisman:lid\",\"rite:lid\",\"rite:a-b\"]"
+    }
+}
+
+/// The file of a picture on the disk of `write_test_pages`, or the message of the error. For the tests.
+priv fn picture_found(page: str, key: str) -> str fails { std.sys.IoError, std.Malformed } {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_test_pages()?
+        match try picture_path(page, key) {
+            .Ok(file) => file,
+            .Err(e) => e.message,
+        }
+    }
+}
+
+test "the picture of the sigil is the thumbnail" { assert picture_found("/c/pages/x", "sigil")? == "/c/pages/x/images/thumbnail.png" }
+
+test "the picture of a talisman is in the folder of the parts" { assert picture_found("/c/pages/x", "talisman:lid")? == "/c/pages/x/images/parts/lid.png" }
+
+test "the picture of a rite has the number of the rite in its name" { assert picture_found("/c/pages/x", "rite:a-b")? == "/c/pages/x/images/steps/02-a-b.png" }
+
+test "the error for a picture that a page does not have gives the pictures of the page" {
+    assert picture_found("/c/pages/x", "unveiling")? == "/c/pages/x has no unveiling picture. It has: sigil, talisman:lid, rite:lid, rite:a-b"
+}
+
+test "the error for a picture of a page without pictures says that it has none" { assert picture_found("/n", "sigil")? == "/n has no sigil picture. It has: none" }
+
+test "the key of a rite without its name is an error" {
+    assert picture_found("/n", "rite:")? == "picture 'rite:': use $PICTURES"
+}
+
+/// The page `x` of `write_test_pages` with more pictures. For the tests.
+priv fn write_guide_pictures() needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    write_test_pages()?
+    for file in ["exploded-numbered.png", "wiring/02-a-b.png", "figures/box.png"] { write_test_file("/c/pages/x/images/$file", "p")? }
+}
+
+test "the exploded view with numbers comes before the talismans, and the wires and the figures come after the rites" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_guide_pictures()?
+        assert picture_keys("/c/pages/x") == "[\"sigil\",\"numbered\",\"talisman:lid\",\"rite:lid\",\"rite:a-b\",\"wiring:a-b\",\"figure:box\"]"
+    }
+}
+
+test "the exploded view with numbers, the wires, and the figures have their own files" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_guide_pictures()?
+        assert [picture_path("/c/pages/x", k)? for k in ["numbered", "wiring:a-b", "figure:box"]] == [
+            "/c/pages/x/images/exploded-numbered.png", "/c/pages/x/images/wiring/02-a-b.png", "/c/pages/x/images/figures/box.png",
+        ]
+    }
+}

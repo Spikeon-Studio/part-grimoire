@@ -1,0 +1,53 @@
+/// The command `lore`: the names of the profiles of the slicer.
+namespace grimoire_cli
+
+/// The names of the profiles of one kind. An empty printer gives the profiles of all the printers.
+pub fn read_lore(kind: str, printer: str, familiar: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { grimoire.Error } {
+    if !grimoire.PRESET_KINDS.any({ k => k == kind }) { fail grimoire.Error { message: "kind '$kind': use machine, process, or filament" } }
+    find_slicer(familiar, 600)?.presets()?.names_for(kind, printer)?
+}
+
+/// The profiles of a false Bambu Studio, or the message of the error. The process `Other` is only for the printer `B`.
+priv fn lore_in_test(kind: str, printer: str, familiar: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { grimoire.Error, std.sys.IoError } {
+    provide { std.sys.Env.Test } {
+        let folder = work_folder("/tmp")
+        answer_use_slicer(folder, "")?
+        write_test_file("$folder/profiles/BBL/process/o.json", "{\"name\": \"Other\", \"compatible_printers\": [\"B\"]}")?
+        let result = try read_lore(kind, printer, familiar)
+        remove_folder(folder)?
+        match result {
+            .Ok(names) => names,
+            .Err(e) => [e.message],
+        }
+    }
+}
+
+test "the lore gives the printers of the slicer" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert lore_in_test("machine", "", "bambu")? == ["Printer A"]
+    }
+}
+
+test "the lore gives the processes for all the printers" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert lore_in_test("process", "", "bambu")? == ["Fine @A", "Other"]
+    }
+}
+
+test "the lore of a printer has only the processes that the printer can use" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert lore_in_test("process", "Printer A", "bambu")? == ["Fine @A"]
+    }
+}
+
+test "the lore refuses an unknown kind of profile" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert lore_in_test("x", "", "bambu")? == ["kind 'x': use machine, process, or filament"]
+    }
+}
+
+test "the lore refuses an unknown slicer" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert lore_in_test("machine", "", "x")?[0].contains("'x'")
+    }
+}

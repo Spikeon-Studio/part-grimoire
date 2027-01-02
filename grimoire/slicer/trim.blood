@@ -1,0 +1,153 @@
+/// Remove the object settings that only repeat the project settings.
+///
+/// The command line of Bambu Studio copies the complete process profile into each object. Bambu Studio opens such a file,
+/// but MakerWorld can not read it. The Bambu Studio window writes only the name, the extruder, and the changed settings.
+namespace grimoire
+
+priv const MODEL_SETTINGS: str = "Metadata/model_settings.config"
+
+/// The keys that are never settings of an object.
+priv const NOT_FOR_OBJECTS: [str; 5] = ["compatible_printers", "compatible_printers_condition", "inherits", "from", "version"]
+
+/// Return the removed keys.
+pub fn PrintFile.trim_object_settings(mut f: PrintFile) -> Vec<str> fails { Error } {
+    let removed: Vec<str> = []
+    if !f.has(MODEL_SETTINGS) || !f.has(PROJECT_SETTINGS) { return removed }
+    let .Ok(project) = try print_settings(f) else { return removed }
+    let root = parse_xml(f.bytes(MODEL_SETTINGS)?[..], MODEL_SETTINGS)?
+    for i in 0..root.children.len() {
+        if root.children[i].name != "object" { continue }
+        let kept: Vec<Element> = []
+        for c in root.children[i].children {
+            let key = c.get("key") ?? "name"
+            if c.name == "metadata" && key != "name" && repeats(key, c.get("value") ?? "", project) { removed.push(key) } else { kept.push(c.clone()) }
+        }
+        add_extruder(mut kept)
+        root.children[i].children = kept
+    }
+    if !removed.is_empty() { f.put(MODEL_SETTINGS, std.bytes.of_str(root.file())[..])? }
+    removed
+}
+
+priv fn repeats(key: str, value: str, project: Fields) -> bool {
+    NOT_FOR_OBJECTS.any({ k => k == key }) || (project.get(key) is .Some(v) && flat_json(v) == flat_text(value))
+}
+
+/// An object without an extruder uses extruder 1. The element comes after the name.
+priv fn add_extruder(mut list: Vec<Element>) {
+    if list.any({ c => c.is_metadata("extruder") }) { return }
+    let at: u64 = 0
+    for i in 0..list.len() { if list[i].is_metadata("name") { at = i + 1 } }
+    let e = Element { name: "metadata", attributes: [("key", "extruder"), ("value", "1")] }
+    let out: Vec<Element> = [c.clone() for c in list[..at]]
+    out.push(e)
+    for c in list[at..] { out.push(c.clone()) }
+    list = out
+}
+
+/// A value of the project settings as one text, for a comparison.
+priv fn flat_json(v: std.json.Value) -> str {
+    if !v.is_array() { return v.as_str() ?? v.encode() }
+    let out: Vec<str> = []
+    for i in 0..v.len() { if v.at_view(i) is .Some(item) { out.push(item.as_str() ?? item.encode()) } }
+    std.text.join(out, ",")
+}
+
+/// A value of the object settings as one text. A list has the form `"a";"b"`.
+priv fn flat_text(value: str) -> str {
+    if value.len() < 2 || !value.starts_with("\"") || !value.ends_with("\"") { return value.clone() }
+    std.text.join([std.text.trim_matches(v, "\"") for v in value.split(";")], ",")
+}
+
+/// A print file whose object repeats three project settings, and has one different setting. For the tests.
+priv fn trim_example() -> PrintFile fails { Error } {
+    test_print_file([
+        (PROJECT_SETTINGS, "{\"wall_loops\": \"3\", \"bridge_speed\": [\"50\", \"50\"], \"pre_start_fan_time\": \"2\"}"),
+        (MODEL_SETTINGS, """
+            <config><object id="2"><metadata key="name" value="a.stl"/><metadata key="wall_loops" value="3"/><metadata key="bridge_speed" value="50,50"/>
+            <metadata key="compatible_printers" value="&quot;P 0.4&quot;"/><metadata key="pre_start_fan_time" value="0"/><part id="1"/></object>
+            <plate><metadata key="wall_loops" value="3"/></plate></config>
+            """),
+    ])?
+}
+
+test "the trim gives the keys of the object settings that it removes" {
+    let f = trim_example()?
+    assert f.trim_object_settings()? == ["wall_loops", "bridge_speed", "compatible_printers"]
+}
+
+test "an object keeps its name, its changes, and its parts after the trim" {
+    let f = trim_example()?
+    let _ = f.trim_object_settings()?
+    let root = parse_xml(f.bytes(MODEL_SETTINGS)?[..], "x")?
+    assert [c.get("key") ?? c.name.clone() for c in root.children[0].children] == ["name", "extruder", "pre_start_fan_time", "part"]
+}
+
+test "a plate keeps its settings after the trim" {
+    let f = trim_example()?
+    let _ = f.trim_object_settings()?
+    let root = parse_xml(f.bytes(MODEL_SETTINGS)?[..], "x")?
+    assert root.children[1].metadata("wall_loops") == .Some("3")
+}
+
+test "a second trim removes nothing" {
+    let f = trim_example()?
+    let _ = f.trim_object_settings()?
+    assert f.trim_object_settings()?.is_empty()
+}
+
+test "the trim removes nothing from a file without project settings" {
+    let one = test_print_file([(MODEL_SETTINGS, "<config/>")])?
+    assert one.trim_object_settings()?.is_empty()
+}
+
+test "the trim removes nothing if the project settings are not valid" {
+    let bad = test_print_file([(MODEL_SETTINGS, "<config/>"), (PROJECT_SETTINGS, "[")])?
+    assert bad.trim_object_settings()?.is_empty()
+}
+
+test "the trim removes nothing from a file without object settings" {
+    let other = test_print_file([(PROJECT_SETTINGS, "{\"wall_loops\": \"3\"}")])?
+    assert other.trim_object_settings()?.is_empty()
+}
+
+test "an object with an extruder keeps only this extruder" {
+    let list: Vec<Element> = [Element { name: "metadata", attributes: [("key", "extruder")] }]
+    add_extruder(mut list)
+    assert list.len() == 1
+}
+
+test "an object without an extruder gets the extruder 1 after its name" {
+    let list = test_xml("<object><part/><metadata key=\"name\" value=\"a\"/><part/></object>")?.children
+    add_extruder(mut list)
+    assert list[2].attributes == [("key", "extruder"), ("value", "1")]
+}
+
+test "a JSON list as one text has a comma between its values" {
+    let p = test_fields("{\"a\": [\"1\", 2]}")?
+    assert flat_json(p.get("a") ?? .Null) == "1,2"
+}
+
+test "a JSON number as one text has its digits" {
+    let p = test_fields("{\"b\": 3}")?
+    assert flat_json(p.get("b") ?? .Null) == "3"
+}
+
+test "a JSON text as one text has no quote marks" {
+    let p = test_fields("{\"c\": \"x\"}")?
+    assert flat_json(p.get("c") ?? .Null) == "x"
+}
+
+test "a list of object settings as one text has commas and no quote marks" { assert flat_text("\"a\";\"b\"") == "a,b" }
+
+test "an object setting without quote marks keeps its semicolon" { assert flat_text("a;b") == "a;b" }
+
+test "an object setting that is only one quote mark stays" { assert flat_text("\"") == "\"" }
+
+test "an object setting between quote marks loses them" { assert flat_text("\"P\"") == "P" }
+
+test "an object setting with nothing between its quote marks is empty" { assert flat_text("\"\"").is_empty() }
+
+test "an object setting with only the first quote mark stays" { assert flat_text("\"a") == "\"a" }
+
+test "an object setting with only the last quote mark stays" { assert flat_text("a\"") == "a\"" }

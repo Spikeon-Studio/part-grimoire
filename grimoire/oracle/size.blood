@@ -1,0 +1,29 @@
+/// The size of a picture in a request.
+namespace grimoire
+
+/// The longer side of a picture in pixels, if the request has none.
+priv const PREVIEW_SIZE: f64 = 900.0
+
+priv fn picture_size(f: Fields) -> f64 fails { Error } {
+    let size = std.f64.trunc(optional(f, "size")? ?? PREVIEW_SIZE)
+    if size < 64.0 || size > 4096.0 { fail Error { message: "size ${general(size)}: use 64 to 4096 pixels" } }
+    size
+}
+
+test "a picture has 900 pixels on its longer side if the request gives no size" { assert picture_size(test_fields("{}")?)? == 900.0 }
+
+test "a picture can have 64 pixels on its longer side" { assert picture_size(test_fields("{\"size\": 64}")?)? == 64.0 }
+
+test "a picture can have 4096 pixels on its longer side" { assert picture_size(test_fields("{\"size\": 4096}")?)? == 4096.0 }
+
+test "the size of a picture goes down to a whole number" { assert picture_size(test_fields("{\"size\": 99.9}")?)? == 99.0 }
+
+test "a picture below 64 pixels is an error" {
+    let .Err(e) = try picture_size(test_fields("{\"size\": 63.9}")?) else { assert false }
+    assert e.message.ends_with(": use 64 to 4096 pixels")
+}
+
+test "a picture above 4096 pixels is an error" {
+    let .Err(e) = try picture_size(test_fields("{\"size\": 4097}")?) else { assert false }
+    assert e.message.ends_with(": use 64 to 4096 pixels")
+}

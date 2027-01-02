@@ -1,0 +1,119 @@
+/// The settings of the slicer on this computer: `~/.config/part-grimoire/settings.toml` and the environment.
+namespace grimoire_cli
+
+/// The table `[familiar]` for Bambu Studio, or `[familiar.<key>]` for a different slicer. An empty text is no value.
+pub struct SlicerConfig {
+    /// `docker`, `flatpak`, or `native`.
+    pub backend: str = ""
+    pub command: str = ""
+    pub image: str = "ghcr.io/spikeon/bambu-studio-mcp:latest"
+    /// The folder of the profiles.
+    pub profiles: str = ""
+}
+
+/// The folder of a kind of user files: `config_home("XDG_CONFIG_HOME", ".config")`.
+priv fn user_folder(variable: str, usual: str) -> str needs { std.sys.Env } {
+    "${std.sys.Env.var_non_empty(variable) ?? "${std.sys.Env.var("HOME") ?? ""}/$usual"}/part-grimoire"
+}
+
+priv fn settings_file() -> str needs { std.sys.Env } { "${user_folder("XDG_CONFIG_HOME", ".config")}/settings.toml" }
+
+/// The name of the table for this slicer in the settings file.
+priv fn settings_table(key: str) -> str { if key == "bambu" { "[familiar]" } else { "[familiar.$key]" } }
+
+pub fn read_config(key: str) -> SlicerConfig needs { std.sys.Env, std.sys.Fs } fails { grimoire.Error } {
+    let file = settings_file()
+    let out = SlicerConfig {}
+    if grimoire.is_file(file) {
+        let .Ok(root) = try toml.parse(grimoire.read_text(file)?) else { fail grimoire.Error { message: "$file is not a TOML file" } }
+        let table = root.get("familiar")
+        if key != "bambu" { table = if table is .Some(t) { t.get(key) } else { .None } }
+        if table is .Some(t) {
+            out.backend = text_in(t, "backend", out.backend)
+            out.command = text_in(t, "command", out.command)
+            out.image = text_in(t, "image", out.image)
+            out.profiles = text_in(t, "profiles", out.profiles)
+        }
+    }
+    if std.sys.Env.var_non_empty("PART_GRIMOIRE_FAMILIAR") is .Some(b) { out.backend = b }
+    out
+}
+
+priv fn text_in(table: toml.Value, key: str, usual: str) -> str { if table.get(key) is .Some(.Str(v)) { v.clone() } else { usual.clone() } }
+
+/// The settings of a slicer from a file with the settings of the two slicers. For the tests.
+priv fn config_example(key: str) -> SlicerConfig needs { std.sys.Env, std.sys.Env.TestControl, std.sys.Fs } fails { grimoire.Error, std.sys.IoError } {
+    std.sys.Env.TestControl.set("XDG_CONFIG_HOME", "/x")
+    write_test_file("/x/part-grimoire/settings.toml", "[familiar]\nbackend = 'native'\ncommand = 'a b'\n[familiar.anycubic]\nprofiles = '/p'\nimage = 'i'\n")?
+    read_config(key)?
+}
+
+test "the settings file is in the folder .config of the home folder" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("HOME", "/h")
+        assert settings_file() == "/h/.config/part-grimoire/settings.toml"
+    }
+}
+
+test "the variable XDG_CONFIG_HOME selects the folder of the settings file" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("HOME", "/h")
+        std.sys.Env.TestControl.set("XDG_CONFIG_HOME", "/x")
+        assert settings_file() == "/x/part-grimoire/settings.toml"
+    }
+}
+
+test "a computer without a settings file has no backend in its settings" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("HOME", "/h")
+        assert read_config("bambu")?.backend == ""
+    }
+}
+
+test "Bambu Studio has the settings of the table familiar" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        let b = config_example("bambu")?
+        assert b.backend == "native" && b.command == "a b"
+    }
+}
+
+test "a setting that is not in the table of Bambu Studio keeps its usual value" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        let b = config_example("bambu")?
+        assert b.profiles == "" && b.image == (SlicerConfig {}).image
+    }
+}
+
+test "Anycubic Slicer Next has the settings of the table familiar.anycubic" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        let a = config_example("anycubic")?
+        assert a.profiles == "/p" && a.image == "i"
+    }
+}
+
+test "Anycubic Slicer Next does not have the settings of Bambu Studio" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        let a = config_example("anycubic")?
+        assert a.backend == "" && a.command == ""
+    }
+}
+
+test "the variable PART_GRIMOIRE_FAMILIAR replaces the backend of the settings file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("PART_GRIMOIRE_FAMILIAR", "flatpak")
+        assert config_example("bambu")?.backend == "flatpak"
+    }
+}
+
+test "a settings file that is not TOML is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("XDG_CONFIG_HOME", "/x")
+        write_test_file("/x/part-grimoire/settings.toml", "[")?
+        let .Err(e) = try read_config("bambu") else { assert false }
+        assert e.message == "/x/part-grimoire/settings.toml is not a TOML file"
+    }
+}
+
+test "the table of Bambu Studio in the settings file is familiar" { assert settings_table("bambu") == "[familiar]" }
+
+test "the table of a different slicer in the settings file has the key of the slicer" { assert settings_table("anycubic") == "[familiar.anycubic]" }

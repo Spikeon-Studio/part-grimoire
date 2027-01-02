@@ -1,0 +1,19 @@
+/// Paths of files, as text.
+namespace grimoire
+
+/// True if the path does not leave the folder that it starts from.
+priv fn stays_inside(path: str) -> bool { !path.is_empty() && !path.starts_with("/") && !path.split("/").any({ p => p == ".." }) }
+
+test "a path with one name stays inside its folder" { assert stays_inside("a") }
+
+test "a path with a folder and a name stays inside its folder" { assert stays_inside("a/b.step") }
+
+test "a path with two points in a name stays inside its folder" { assert stays_inside("a..b") }
+
+test "an empty path does not stay inside its folder" { assert !stays_inside("") }
+
+test "a path that starts with / does not stay inside its folder" { assert !stays_inside("/a") }
+
+test "the path .. does not stay inside its folder" { assert !stays_inside("..") }
+
+test "a path with .. between two folders does not stay inside its folder" { assert !stays_inside("a/../../b") }

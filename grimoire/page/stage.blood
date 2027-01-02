@@ -1,0 +1,86 @@
+/// The lines that a cast shows: one line for each stage, with its time.
+namespace grimoire
+
+@derive(Copy)
+pub struct Progress {
+    pub total: u64
+    pub count: u64 = 0
+    /// The time of the start of the stage in ns.
+    pub start: u64 = 0
+}
+
+/// Show a text. The text can come from a chapter, so the byte `ASK`, which starts a question, does not stay in it.
+pub fn say(text: str) needs { std.sys.Stdio } { say_raw(text.replace("\u{1}", "")) }
+
+/// Write a text to the standard output. If the reader of the output closed it, the program continues.
+priv fn say_raw(text: str) needs { std.sys.Stdio } {
+    if (try std.sys.Stdio.write_out_no_sigpipe(std.bytes.of_str(text))) is .Err(e) && e.kind != .BrokenPipe {
+        std.sys.Stdio.eprintln("can not show the progress: $e")
+    }
+}
+
+pub fn Progress.stage(mut p: Progress, text: str) needs { std.sys.Stdio, std.sys.Clock } {
+    p.count += 1
+    p.start = std.sys.Clock.now()
+    say("[${p.count}/${p.total}] $text")
+}
+
+/// End the stage. The line shows its time in seconds, and a note.
+pub fn Progress.done(p: Progress, note: str) needs { std.sys.Stdio, std.sys.Clock } {
+    let seconds = (std.sys.Clock.now() - p.start).to_f64() / 1e9
+    say(" — ${fixed(seconds, 1)} s${if note.is_empty() { "" } else { "  $note" }}\n")
+}
+
+test "the start of a stage shows its number, the number of all the stages, and its name" {
+    provide { std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } {
+        let p = Progress { total: 3 }
+        p.stage("talismans")
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == "[1/3] talismans"
+    }
+}
+
+test "the end of a stage shows its time in seconds and its note" {
+    provide { std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } {
+        let p = Progress { total: 3 }
+        p.stage("talismans")
+        std.sys.Clock.sleep(std.time.millis(1500))
+        p.done("base, cap")
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == "[1/3] talismans — 1.5 s  base, cap\n"
+    }
+}
+
+test "the end of a stage without a note shows only its time" {
+    provide { std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } {
+        let p = Progress { total: 3 }
+        p.stage("ritual")
+        p.done("")
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == "[1/3] ritual — 0.0 s\n"
+    }
+}
+
+test "the second stage has the number 2 and its own time" {
+    provide { std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } {
+        let p = Progress { total: 3 }
+        p.stage("talismans")
+        std.sys.Clock.sleep(std.time.millis(1500))
+        p.done("")
+        p.stage("ritual")
+        p.done("")
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.ends_with("\n[2/3] ritual — 0.0 s\n")
+    }
+}
+
+test "a text that a cast shows loses the byte that starts a question" {
+    provide { std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } {
+        say("en\u{1}d\n")
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == "end\n"
+    }
+}
+
+test "a closed output does not stop a cast" {
+    provide { std.sys.Stdio.BrokenPipe } {
+        let .Err(e) = try std.sys.Stdio.write_out_no_sigpipe(std.bytes.of_str("text")) else { assert false }
+        assert e.kind == .BrokenPipe
+        say("text")
+    }
+}

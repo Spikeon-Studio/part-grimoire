@@ -1,5 +1,8 @@
 $ part-grimoire scry demo
-Demo v1.0 (occt engine), incantation demo.py
+compile the incantation — done
+[1/2] talismans — 0.1 s  base, cap
+[2/2] ritual — 0.0 s  6 items, 1 rites
+Demo v1.0 (occt engine), incantation demo.blood
 
 aspect (default)
   talisman base: exact, 19.0 cm³

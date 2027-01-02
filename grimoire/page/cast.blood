@@ -1,0 +1,296 @@
+/// The end of a job: the stage of the ritual, then the page, the cameras, or the answer to `part-grimoire scry`.
+namespace grimoire
+
+/// Examine the talismans, and start the stage of the ritual.
+pub fn Job.start_ritual(mut j: Job, talismans: Talismans) needs { badbloodcad.Kernel, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error } {
+    talismans.check()?
+    j.progress.done(std.text.join([t.name.clone() for t in talismans.list], ", "))
+    j.progress.stage("ritual")
+}
+
+/// Make the page, and write it to the disk. For a different work, find the cameras, or answer the requests of the glass.
+/// `figures` has the name of each figure of the guide.
+pub fn Job.finish(mut j: Job, talismans: Talismans, ritual: Ritual, figures: Vec<(str, Figure)> = []) needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { Error, badbloodcad.Error } {
+    if j.work == .Oracle { return serve_oracle(j, talismans, ritual)? }
+    let rubric = j.page.build.rubric.clone()
+    let bound = ritual.bind(rubric)?
+    let plan = plan_pauses(talismans, ritual.traps)?
+    for w in magnet_warnings(ritual.magnets) { j.page.build.warnings.push(w.clone()) }
+    for w in plan.warnings() { j.page.build.warnings.push(w.clone()) }
+    let entrapped = if plan.trapped.is_empty() { "" } else { ", ${plan.trapped.len()} entrapped" }
+    bound.trapped = plan.trapped.clone()
+    j.progress.done("${bound.items.len()} items, ${bound.rites.len()} rites$entrapped")
+    if j.work == .Scry { return send_seen(look_at(j.aspect(), talismans, bound, rubric)?) }
+    if j.work != .Page { return divine(j, bound, talismans, j.work == .AllCameras)? }
+    try { j.page.make(mut j.progress, talismans, bound, figures)? } catch {
+        std.json.Bad { .. } => fail Error { message: "can not write a number as JSON" }
+        Error { message } => fail Error { message }
+        badbloodcad.Error { op, message } => fail badbloodcad.Error { op, message }
+    }
+    write_page(j.folder, j.page.files)?
+    let target = zip_path(j.folder)
+    if rubric.wants("spell") {
+        j.progress.stage("the spell (zip of the page)")
+        write_zip(j.folder, j.page.files)?
+        j.progress.done(std.path.file_name(target) ?? target)
+    } else {
+        remove_zip(j.folder)?
+    }
+    for w in j.page.build.warnings { say("WARNING: $w\n") }
+}
+
+/// The talisman `lid`, a box of 3 x 2 x 1 mm.
+priv fn cast_lid() -> Talismans needs { badbloodcad.Kernel } fails { badbloodcad.Error } { Talismans.of([("lid", badbloodcad.cube(3.0, 2.0, 1.0)?)]) }
+
+/// Do the work of these arguments from the start to the end. The chapter has only the talisman `lid`.
+priv fn cast_job(args: JobArgs) needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { Error, badbloodcad.Error } {
+    let parts = cast_lid()?
+    let job = Job.open(args.to_list())?
+    job.start_ritual(parts)?
+    job.finish(parts, Ritual.of(parts)?)?
+}
+
+test "a cast writes the STL file of a talisman" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        cast_job(write_job("'stl', 'text', 'spell'")?)?
+        assert is_file("/c/pages/x--size-2/parts/lid.stl")
+    }
+}
+
+test "a cast writes the build record" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        cast_job(write_job("'stl', 'text', 'spell'")?)?
+        assert is_file("/c/pages/x--size-2/build.json")
+    }
+}
+
+test "a cast writes the zip file of the page" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        cast_job(write_job("'stl', 'text', 'spell'")?)?
+        assert is_file("/c/pages/x--size-2.zip")
+    }
+}
+
+test "a cast shows its stages from the talismans to the files" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        cast_job(write_job("'stl', 'text', 'spell'")?)?
+        let log = std.sys.Stdio.CaptureControl.stdout_text()?
+        assert log.starts_with("[1/5] talismans — 0.0 s  lid\n[2/5] ritual — 0.0 s  1 items, 0 rites\n[3/5] STL and STEP of each talisman")
+    }
+}
+
+test "a cast shows the warnings after its last stage" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        let parts = cast_lid()?
+        let job = Job.open(write_job("'stl', 'text', 'spell'")?.to_list())?
+        job.start_ritual(parts)?
+        job.page.build.warnings.push("be careful")
+        job.finish(parts, Ritual.of(parts)?)?
+        let log = std.sys.Stdio.CaptureControl.stdout_text()?
+        assert log.ends_with("[5/5] the spell (zip of the page) — 0.0 s  x--size-2.zip\nWARNING: be careful\n")
+    }
+}
+
+/// Cast a page with a text and a zip file. Then cast the same page with only the STL files.
+priv fn cast_two_times() needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { Error, badbloodcad.Error, std.sys.IoError } {
+    cast_job(write_job("'stl', 'text', 'spell'")?)?
+    cast_job(write_job("'stl'")?)?
+}
+
+test "a cast without a zip file removes the zip file of the old page" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        cast_two_times()?
+        assert !is_file("/c/pages/x--size-2.zip")
+    }
+}
+
+test "a cast without a text removes the text of the old page" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        cast_two_times()?
+        assert !is_file("/c/pages/x--size-2/README.md")
+    }
+}
+
+/// Find the cameras of the chapter. The file visions.toml has the camera (30, 5) for the talisman `lid`.
+priv fn cast_cameras(work: Work) needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { Error, badbloodcad.Error, std.sys.IoError } {
+    // the rubric wants a print file, but this work makes no page
+    let args = JobArgs { work, auto: "fit", ..write_job("'manifestation'")? }
+    std.sys.Fs.write("/c/visions.toml", std.bytes.of_str("[talismans.lid]\ncamera = [30, 5]\n"))?
+    cast_job(args)?
+}
+
+test "the work `Cameras` tells that a stored camera stays" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        cast_cameras(.Cameras)?
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.contains("  talisman:lid: stored camera [30, 5] stays\n")
+    }
+}
+
+test "the work `Cameras` keeps a stored camera in visions.toml" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        cast_cameras(.Cameras)?
+        let views = read_visions(read_text("/c/visions.toml")?, "v")?
+        assert find_view(views, "talisman:lid").camera == .Some((30.0, 5.0))
+    }
+}
+
+test "the work `Cameras` writes the views of the part and of each talisman" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        cast_cameras(.Cameras)?
+        let views = read_visions(read_text("/c/visions.toml")?, "v")?
+        assert [v.0.clone() for v in views] == ["sigil", "talisman:lid"]
+    }
+}
+
+test "the work `AllCameras` tells the new camera in place of a stored camera" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        cast_cameras(.AllCameras)?
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.contains("  talisman:lid: fit camera [")
+    }
+}
+
+test "the work `AllCameras` replaces a stored camera in visions.toml" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        cast_cameras(.AllCameras)?
+        let views = read_visions(read_text("/c/visions.toml")?, "v")?
+        assert [v.0.clone() for v in views] == ["sigil", "talisman:lid"] && find_view(views, "talisman:lid").camera != .Some((30.0, 5.0))
+    }
+}
+
+test "a job that finds cameras has two stages, and it shows the name of the page and the search" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        cast_cameras(.Cameras)?
+        let log = std.sys.Stdio.CaptureControl.stdout_text()?
+        assert log.starts_with("[1/2] talismans — 0.0 s  lid\n[2/2] ritual — 0.0 s  1 items, 0 rites\nx--size-2: divining with fit\n  sigil: fit camera [")
+    }
+}
+
+test "a job that finds cameras tells the path of its file at the end" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        cast_cameras(.Cameras)?
+        let log = std.sys.Stdio.CaptureControl.stdout_text()?
+        assert log.ends_with("\nwrote /c/visions.toml\n")
+    }
+}
+
+test "a job that finds cameras makes no page" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        cast_cameras(.Cameras)?
+        assert !std.sys.Fs.exists("/c/pages")?
+    }
+}
+
+test "the work `Scry` sends its answer in the last line" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        cast_job(JobArgs { work: .Scry, ..write_job("'stl'")? })?
+        let log = std.sys.Stdio.CaptureControl.stdout_text()?
+        assert log.contains("1 items, 0 rites\n\u{1}$SEEN") && log.contains("\"tag\":\"--size-2\"")
+    }
+}
+
+test "the work `Scry` makes no page" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        cast_job(JobArgs { work: .Scry, ..write_job("'stl'")? })?
+        assert !std.sys.Fs.exists("/c/pages")?
+    }
+}
+
+/// Cast the box `base` with a ritual. The result is the text of the standard output, and the text of the page.
+priv fn cast_box(base: badbloodcad.Solid, mut r: Ritual) -> (str, str) needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.sys.Clock, std.tasks.Tasks } fails { Error, badbloodcad.Error, std.sys.IoError, std.Malformed } {
+    let job = Job.open(write_job("'reagents', 'text'")?.to_list())?
+    r.talisman("base", base)?
+    let parts = Talismans.of([("base", base)])
+    job.start_ritual(parts)?
+    job.finish(parts, r)?
+    (std.sys.Stdio.CaptureControl.stdout_text()?, read_text("/c/pages/x--size-2/README.md")?)
+}
+
+/// Cast a box with an entrapped nut and its screw.
+priv fn cast_nut() -> (str, str) needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.sys.Clock, std.tasks.Tasks } fails { Error, badbloodcad.Error, std.sys.IoError, std.Malformed } {
+    let nut = install("M3", at: (-8.0, 0.0, 20.0), direction: (0.0, 0.0, -1.0), length: 16.0, end: .Nut { entrapped: true })?
+    let r = Ritual.new()
+    r.rite("lid")?
+    r.fastener(nut, rite: "lid")?
+    cast_box(badbloodcad.cube(30.0, 20.0, 16.0, center: true)?.translate(z: 8.0)?.cut(nut.cut()?)?, mut r)?
+}
+
+/// Cast a box with two magnets that have opposite poles.
+priv fn cast_magnets() -> (str, str) needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.sys.Clock, std.tasks.Tasks } fails { Error, badbloodcad.Error, std.sys.IoError, std.Malformed } {
+    let r = Ritual.new()
+    r.rite("lid")?
+    let base = badbloodcad.cube(30.0, 20.0, 16.0, center: true)?.translate(z: 8.0)?
+    for z in [-1.0f64, 1.0] {
+        let m = install_magnet("6x3", at: (8.0, 0.0, 16.0), direction: (0.0, 0.0, z))?
+        base = base.cut(m.cut()?)?
+        r.magnet(m, rite: "lid")?
+    }
+    cast_box(base, mut r)?
+}
+
+test "a cast counts the items, the rites, and the entrapped items" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        let (log, _) = cast_nut()?
+        assert log.contains("ritual — 0.0 s  3 items, 1 rites, 1 entrapped\n")
+    }
+}
+
+test "a cast shows a warning for an entrapped nut without a print file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        let (log, _) = cast_nut()?
+        assert log.contains("WARNING: $NO_PRINT_FILE\n")
+    }
+}
+
+test "a cast has the pause for an entrapped nut before the assembly in the page text" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        let (_, text) = cast_nut()?
+        assert text.contains("### Pause 1: base at 6.6 mm\n\nPut in:\n\n- 1 × M3 hex nut\n\n## Assembly\n")
+    }
+}
+
+test "a cast has an entrapped nut in the bill of materials with the use `print`" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        let (_, text) = cast_nut()?
+        assert text.contains("| M3 hex nut | hardware | 1 | print |")
+    }
+}
+
+test "a cast has the screw of an entrapped nut in the list of its rite" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        let (_, text) = cast_nut()?
+        assert text.contains("- 1 × M3x16 socket head screw\n")
+    }
+}
+
+test "a cast counts the two halves of each magnet as items" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        let (log, _) = cast_magnets()?
+        assert log.contains("ritual — 0.0 s  5 items, 1 rites\n")
+    }
+}
+
+test "a cast shows a warning for two magnets with opposite poles" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        let (log, _) = cast_magnets()?
+        assert log.contains("WARNING: two magnets (")
+    }
+}
+
+test "a cast has two equal magnets in one line of the list of their rite" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        let (_, text) = cast_magnets()?
+        assert text.contains("- 2 × 6x3 mm magnet\n")
+    }
+}
+
+test "a cast draws a figure of the incantation for the guide" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, std.tasks.Tasks.Deterministic, Familiar.Fake } {
+        write_test_fonts("/f")?
+        let args = JobArgs { fonts: "/f", ..write_job("'guide']\n[scrying]\nsize = 60\nsupersample = 1\n[guide]\ncover = 'cube'\ntools = ['a key'")? }
+        let parts = cast_lid()?
+        let job = Job.open(args.to_list())?
+        job.start_ritual(parts)?
+        job.finish(parts, Ritual.of(parts)?, [("cube", cube_figure()?)])?
+        assert is_file("/c/pages/x--size-2/images/figures/cube.png")
+    }
+}

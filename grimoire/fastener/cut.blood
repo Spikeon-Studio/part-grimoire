@@ -1,0 +1,225 @@
+/// The hole for a fastener.
+namespace grimoire
+
+/// The clearance of the seat of a head or a washer.
+priv const HEAD_GAP: f64 = 0.6
+/// The clearance at each side of a nut.
+priv const NUT_GAP: f64 = 0.2
+/// The hole continues this far past the tip of the screw.
+priv const TIP_GAP: f64 = 1.0
+/// A cut continues this far out of the face.
+priv const AIR: f64 = 1.0
+
+/// The solid to remove from each talisman that the fastener goes through.
+pub fn Fastener.cut(f: Fastener) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let (size, tip, clear) = (f.screw.size.clone(), f.tip(), f.screw.size.clearance)
+    let start = f.recess + grip_of(f.end)
+    let tools = head_room(f)?
+    match f.end {
+        .Through { .. } | .RailNut { .. } => tools.push(bore(clear, -AIR, tip + f.gaps.tip)?),
+        .Threaded { .. } => {
+            tools.push(bore(clear, -AIR, start + 0.001)?)
+            tools.push(bore(size.pilot(f.screw.tip, f.screw.thread), start, tip + f.gaps.tip)?)
+        }
+        .HeatSetInsert { mount, recess, .. } => {
+            let (_, length, hole) = size.insert
+            if mount == .Front {
+                tools.push(bore(clear, -AIR, start + 0.001)?)
+                tools.push(bore(hole, start, start + length + 0.5)?)
+                if tip + f.gaps.tip > start + length + 0.5 { tools.push(bore(clear, start + length, tip + f.gaps.tip)?) }
+            } else {
+                tools.push(bore(clear, -AIR, tip - length + 0.001)?)
+                tools.push(bore(hole, tip - length - 0.5, tip + recess + AIR)?)
+            }
+        }
+        .Nut { shape, recess, entrapped } => if entrapped {
+            tools.push(bore(clear, -AIR, tip + f.gaps.tip)?)
+            tools.push(pocket_solid(nut_pocket(f, shape))?)
+        } else {
+            let (across, h) = nut_size(size, shape)
+            let (top, bottom) = (tip - h - f.gaps.nut, tip + recess + AIR)
+            tools.push(bore(clear, -AIR, top + 0.001)?)
+            tools.push(prism(nut_corners(shape, across + 2.0 * f.gaps.nut), bottom - top, -bottom)?.rotate(z: f.spin)?)
+        }
+    }
+    into_face(fused(tools)?, f.at, f.direction)?
+}
+
+/// The hole for an M3x12 screw that goes down from the height 15, with a recess of 2 mm. For the tests.
+priv fn fastener_cut_down(end: End, head: Head) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    install("M3", at: (1.0, 2.0, 15.0), direction: (0.0, 0.0, -1.0), length: 12.0, end: end.clone(), recess: 2.0, head: head)?.cut()?
+}
+
+test "the hole for a threaded screw has the volume of the Python version for each head" {
+    provide { badbloodcad.Kernel.Exact } {
+        let volumes: [f64; 5] = [107.571902370, 168.008291044, 168.008291044, 173.851653379, 234.968121227]
+        for i in 0..5u64 { assert std.f64.abs(fastener_cut_down(.Threaded { grip: 3.0 }, HEADS[i])?.volume()? - volumes[i]) < 1e-3 }
+    }
+}
+
+test "the hole for a through screw has the volume of the Python version for each head" {
+    provide { badbloodcad.Kernel.Exact } {
+        let volumes: [f64; 5] = [145.267244302, 205.703632975, 205.703632975, 211.546995311, 272.663463159]
+        for i in 0..5u64 { assert std.f64.abs(fastener_cut_down(.Through { grip: 3.0 }, HEADS[i])?.volume()? - volumes[i]) < 1e-3 }
+    }
+}
+
+test "the hole for a front insert has the volume of the Python version for each head" {
+    provide { badbloodcad.Kernel.Exact } {
+        let volumes: [f64; 5] = [166.887684944, 227.324073617, 227.324073617, 233.167435953, 294.283903801]
+        for i in 0..5u64 { assert std.f64.abs(fastener_cut_down(.HeatSetInsert { grip: 3.0 }, HEADS[i])?.volume()? - volumes[i]) < 1e-3 }
+    }
+}
+
+test "the hole for a back insert has the volume of the Python version for each head" {
+    provide { badbloodcad.Kernel.Exact } {
+        let volumes: [f64; 5] = [182.941223404, 243.377612077, 243.377612077, 249.220974413, 310.337442260]
+        for i in 0..5u64 { assert std.f64.abs(fastener_cut_down(.HeatSetInsert { mount: .Back, recess: 1.0 }, HEADS[i])?.volume()? - volumes[i]) < 1e-3 }
+    }
+}
+
+test "the hole for a hex nut has the volume of the Python version for each head" {
+    provide { badbloodcad.Kernel.Exact } {
+        let volumes: [f64; 5] = [281.401642446, 341.838031120, 341.838031120, 347.681393455, 408.797861303]
+        for i in 0..5u64 { assert std.f64.abs(fastener_cut_down(.Nut { recess: 2.0 }, HEADS[i])?.volume()? - volumes[i]) < 1e-3 }
+    }
+}
+
+test "the hole for a square nut has the volume of the Python version for each head" {
+    provide { badbloodcad.Kernel.Exact } {
+        let volumes: [f64; 5] = [257.269635995, 317.706024669, 317.706024669, 323.549387004, 384.665854852]
+        for i in 0..5u64 { assert std.f64.abs(fastener_cut_down(.Nut { shape: .Square, recess: 1.0 }, HEADS[i])?.volume()? - volumes[i]) < 1e-3 }
+    }
+}
+
+test "the hole for an entrapped nut has the volume of the Python version for each head" {
+    provide { badbloodcad.Kernel.Exact } {
+        let volumes: [f64; 5] = [204.255240605, 264.691629279, 264.691629279, 270.534991614, 331.651459462]
+        for i in 0..5u64 { assert std.f64.abs(fastener_cut_down(.Nut { entrapped: true }, HEADS[i])?.volume()? - volumes[i]) < 1e-3 }
+    }
+}
+
+test "the hole for a threaded screw goes from 1 mm above the face to 1 mm past the tip for each head" {
+    provide { badbloodcad.Kernel.Exact } {
+        for head in HEADS {
+            let b = fastener_cut_down(.Threaded { grip: 3.0 }, head)?.bounds()?
+            assert std.f64.abs(b.z1 - 16.0) < 1e-6 && std.f64.abs(b.z0 - 0.0) < 1e-6
+        }
+    }
+}
+
+test "the hole for a through screw goes from 1 mm above the face to 1 mm past the tip for each head" {
+    provide { badbloodcad.Kernel.Exact } {
+        for head in HEADS {
+            let b = fastener_cut_down(.Through { grip: 3.0 }, head)?.bounds()?
+            assert std.f64.abs(b.z1 - 16.0) < 1e-6 && std.f64.abs(b.z0 - 0.0) < 1e-6
+        }
+    }
+}
+
+test "the hole for a front insert goes from 1 mm above the face to 1 mm past the tip for each head" {
+    provide { badbloodcad.Kernel.Exact } {
+        for head in HEADS {
+            let b = fastener_cut_down(.HeatSetInsert { grip: 3.0 }, head)?.bounds()?
+            assert std.f64.abs(b.z1 - 16.0) < 1e-6 && std.f64.abs(b.z0 - 0.0) < 1e-6
+        }
+    }
+}
+
+test "the hole for a back insert with a recess of 1 mm goes from 1 mm above the face to 2 mm past the tip for each head" {
+    provide { badbloodcad.Kernel.Exact } {
+        for head in HEADS {
+            let b = fastener_cut_down(.HeatSetInsert { mount: .Back, recess: 1.0 }, head)?.bounds()?
+            assert std.f64.abs(b.z1 - 16.0) < 1e-6 && std.f64.abs(b.z0 - (-1.0)) < 1e-6
+        }
+    }
+}
+
+test "the hole for a hex nut with a recess of 2 mm goes from 1 mm above the face to 3 mm past the tip for each head" {
+    provide { badbloodcad.Kernel.Exact } {
+        for head in HEADS {
+            let b = fastener_cut_down(.Nut { recess: 2.0 }, head)?.bounds()?
+            assert std.f64.abs(b.z1 - 16.0) < 1e-6 && std.f64.abs(b.z0 - (-2.0)) < 1e-6
+        }
+    }
+}
+
+test "the hole for a square nut with a recess of 1 mm goes from 1 mm above the face to 2 mm past the tip for each head" {
+    provide { badbloodcad.Kernel.Exact } {
+        for head in HEADS {
+            let b = fastener_cut_down(.Nut { shape: .Square, recess: 1.0 }, head)?.bounds()?
+            assert std.f64.abs(b.z1 - 16.0) < 1e-6 && std.f64.abs(b.z0 - (-1.0)) < 1e-6
+        }
+    }
+}
+
+test "the hole for an entrapped nut goes from 1 mm above the face to 1 mm past the tip for each head" {
+    provide { badbloodcad.Kernel.Exact } {
+        for head in HEADS {
+            let b = fastener_cut_down(.Nut { entrapped: true }, head)?.bounds()?
+            assert std.f64.abs(b.z1 - 16.0) < 1e-6 && std.f64.abs(b.z0 - 0.0) < 1e-6
+        }
+    }
+}
+
+test "the hole for a fastener is around its point on the face" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = fastener_cut_down(.Through { grip: 3.0 }, .Grub)?.bounds()?
+        assert is_near(b.x0 + b.x1, 2.0) && is_near(b.y0 + b.y1, 4.0)
+    }
+}
+
+/// A horizontal M4x16 screw with a washer and a nut that turns 10 degrees. For the tests.
+priv fn fastener_cut_nut_screw() -> Fastener fails { Error } {
+    install("M4", at: ORIGIN, direction: (1.0, 0.0, 0.0), length: 16.0, end: .Nut {}, washer: true, spin: 10.0)?
+}
+
+test "the hole for a horizontal M4 screw with a nut agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(fastener_cut_nut_screw()?.cut()?, 412.238828842, [-1.0, -4.207485, -4.014735, 16.2, 4.207485, 4.014735])?
+    }
+}
+
+test "the hole for a nut has the same turn as the nut" {
+    provide { badbloodcad.Kernel.Exact } {
+        let f = fastener_cut_nut_screw()?
+        let nut = f.parts()?[2].placed()?
+        assert nut.cut(f.cut()?)?.volume()? < 1e-6
+    }
+}
+
+test "the hole for a horizontal M5 screw in a rail agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        let g = install("M5", at: (67.0, 50.0, 10.0), direction: (-1.0, 0.0, 0.0), length: 10.0, end: .RailNut { grip: 7.0 }, head: .Button)?
+        assert is_like(g.cut()?, 285.099533313, [56.0, 47.25, 7.25, 68.0, 52.75, 12.75])?
+    }
+}
+
+test "the clearance of a head is 0.6 mm" { assert HEAD_GAP == 0.6 }
+
+test "the clearance at each side of a nut is 0.2 mm" { assert NUT_GAP == 0.2 }
+
+test "a hole continues 1 mm past the tip of the screw" { assert TIP_GAP == 1.0 }
+
+test "a cut continues 1 mm out of the face" { assert AIR == 1.0 }
+
+/// The box of the hole for an M3x12 screw in a hex nut with these gaps. The screw goes up from the height 0. For the tests.
+priv fn nut_hole_box(gaps: Gaps) -> badbloodcad.Bounds needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    install("M3", at: ORIGIN, direction: UP, length: 12.0, end: .Nut {}, gaps: gaps)?.cut()?.bounds()?
+}
+
+test "the gap of the nut makes each side of its pocket wider" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (usual, wide) = (nut_hole_box(Gaps {})?, nut_hole_box(Gaps { nut: 0.5 })?)
+        assert is_near(std.f64.min(wide.x1 - usual.x1, wide.y1 - usual.y1), 0.3)
+    }
+}
+
+test "the gap of the tip makes the hole longer" {
+    provide { badbloodcad.Kernel.Exact } {
+        for (gap, top) in [(1.0f64, 13.0f64), (2.5, 14.5)] {
+            let f = install("M3", at: ORIGIN, direction: UP, length: 12.0, end: .Through {}, gaps: Gaps { tip: gap })?
+            assert is_near(f.cut()?.bounds()?.z1, top)
+        }
+    }
+}

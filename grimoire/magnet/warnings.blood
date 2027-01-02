@@ -1,0 +1,68 @@
+/// The warnings for magnets that push each other away.
+namespace grimoire
+
+/// Two magnets on one line act on each other if the space between them is less than this factor of the diameter.
+priv const REACH: f64 = 1.0
+
+/// One warning for each pair of magnets on one line that has the same pole at the two near ends.
+pub fn magnet_warnings(magnets: Vec<Magnet>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..magnets.len() {
+        for k in i + 1..magnets.len() {
+            let (a, b) = (magnets[i].clone(), magnets[k].clone())
+            let (pole, along) = (a.polarity(), dot(moved(b.center(), a.center(), -1.0), a.polarity()))
+            if a.repels || b.repels || dot(pole, b.polarity()) > -0.99 { continue }
+            let d = std.f64.max(a.size.d, b.size.d)
+            let gap = moved(b.center(), a.center(), -1.0)
+            if length(moved(gap, pole, -along)) > d / 2.0 || std.f64.abs(along) - (a.size.h + b.size.h) / 2.0 > REACH * d { continue }
+            let sign = if along > 0.0 { "+" } else { "-" }
+            let c = a.center()
+            let place = std.text.join([general(rounded(v, 2)) for v in [c.0, c.1, c.2]], ", ")
+            out.push("two magnets (${a.size.name} and ${b.size.name}, near ($place)) face $sign to $sign, so they push each other away. Give flip: true to one of them, or repel: true if this is on purpose")
+        }
+    }
+    out
+}
+
+/// Two magnets that face each other. For the tests.
+priv fn magnet_pair(second: InstallMagnet) -> Vec<Magnet> fails { Error } {
+    [install_magnet("6x3", at: (0.0, 0.0, 10.0), direction: (0.0, 0.0, -1.0))?, install_magnet("6x3", second)?]
+}
+
+test "two magnets with their negative poles together give one warning" {
+    let list = magnet_warnings(magnet_pair(InstallMagnet { at: (0.0, 0.0, 10.0), direction: UP })?)
+    assert list == ["two magnets (6x3 mm magnet and 6x3 mm magnet, near (0, 0, 8.5)) face - to -, so they push each other away. Give flip: true to one of them, or repel: true if this is on purpose"]
+}
+
+test "two magnets with their positive poles together give one warning" {
+    let below = magnet_warnings(magnet_pair(InstallMagnet { at: (0.0, 0.0, 4.0), direction: UP })?)
+    assert below.len() == 1 && below[0].contains("face + to +")
+}
+
+test "the warning for two magnets gives their sizes and the center of the first magnet" {
+    let first = install_magnet("10x2", at: (1.0, 2.0, 10.0), direction: (0.0, 0.0, -1.0))?
+    let second = install_magnet("6x3", at: (1.0, 2.0, 10.0), direction: UP)?
+    assert magnet_warnings([first, second])[0].starts_with("two magnets (10x2 mm magnet and 6x3 mm magnet, near (1, 2, 9)) face - to -")
+}
+
+test "two magnets act on each other to a distance of one diameter" { assert REACH == 1.0 }
+
+/// The number of warnings for a magnet that goes down from the height 10, and a second magnet. For the tests.
+priv fn magnet_warning_count(second: InstallMagnet) -> u64 fails { Error } { magnet_warnings(magnet_pair(second)?).len() }
+
+/// The second magnet: it goes up from the same point, and it repels the first magnet. For the tests.
+priv fn magnet_up() -> InstallMagnet { InstallMagnet { at: (0.0, 0.0, 10.0), direction: UP } }
+
+test "two magnets that attract each other give no warning" { assert magnet_warning_count(InstallMagnet { flip: true, ..magnet_up() })? == 0 }
+
+test "a magnet that repels on purpose gives no warning" { assert magnet_warning_count(InstallMagnet { repel: true, ..magnet_up() })? == 0 }
+
+test "two magnets on one line that are far from each other give no warning" {
+    assert magnet_warning_count(InstallMagnet { at: (0.0, 0.0, 30.0), ..magnet_up() })? == 0
+}
+
+test "two magnets that are not on one line give no warning" { assert magnet_warning_count(InstallMagnet { at: (10.0, 0.0, 10.0), ..magnet_up() })? == 0 }
+
+test "two magnets with an angle of 90 degrees give no warning" {
+    assert magnet_warning_count(InstallMagnet { direction: (1.0, 0.0, 0.0), ..magnet_up() })? == 0
+}

@@ -1,0 +1,94 @@
+/// The magnets of a ritual.
+namespace grimoire
+
+pub struct MagnetSteps {
+    pub rite: str = ""
+    pub explode: f64 = 1.0
+}
+
+/// Add the two halves of a magnet.
+pub fn Ritual.magnet(mut r: Ritual, m: Magnet, steps: MagnetSteps = MagnetSteps {}) needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    for p in m.parts()? {
+        r.installed.push(p.name.clone())
+        r.items.push(part_item(p, steps.rite, steps.explode)?)
+    }
+    for t in m.traps()? { r.traps.push(t.clone()) }
+    r.magnets.push(m.clone())
+}
+
+/// A ritual with a magnet of 6 x 3 mm that a person pushes into its hole. For the tests.
+priv fn magnet_ritual(steps: MagnetSteps) -> Ritual needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let r = Ritual.new()
+    r.magnet(install_magnet("6x3", at: (0.0, 0.0, 10.0), direction: (0.0, 0.0, -1.0))?, steps)?
+    r
+}
+
+/// A ritual with a magnet in a closed pocket in the rite `a`. For the tests.
+priv fn magnet_entrapped_ritual() -> Ritual needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let r = Ritual.new()
+    r.magnet(install_magnet("6x3", at: (0.0, 0.0, 10.0), direction: (0.0, 0.0, -1.0), mount: .Entrapped, recess: 1.0)?, rite: "a")?
+    r
+}
+
+test "a magnet adds its two halves to the ritual" {
+    provide { badbloodcad.Kernel.Exact } { assert magnet_ritual(MagnetSteps {})?.items.len() == 2 }
+}
+
+test "the two halves of a magnet have the rite of the caller" {
+    provide { badbloodcad.Kernel.Exact } { assert magnet_ritual(MagnetSteps { rite: "a" })?.items.all({ i => i.rite == "a" }) }
+}
+
+test "the two halves of a magnet are there from the start if the caller gives no rite" {
+    provide { badbloodcad.Kernel.Exact } { assert magnet_ritual(MagnetSteps {})?.items.all({ i => i.rite == "" }) }
+}
+
+test "the two halves of a magnet have the factor of the caller" {
+    provide { badbloodcad.Kernel.Exact } { assert magnet_ritual(MagnetSteps { explode: 3.0 })?.items.all({ i => i.explode == 3.0 }) }
+}
+
+test "the two halves of a magnet have the factor 1 if the caller gives none" {
+    provide { badbloodcad.Kernel.Exact } { assert magnet_ritual(MagnetSteps {})?.items.all({ i => i.explode == 1.0 }) }
+}
+
+test "only the second half of a magnet is a phantom" {
+    provide { badbloodcad.Kernel.Exact } {
+        let r = magnet_ritual(MagnetSteps {})?
+        assert !r.items[0].is_phantom && r.items[1].is_phantom
+    }
+}
+
+test "a ritual keeps all its magnets" {
+    provide { badbloodcad.Kernel.Exact } {
+        let r = magnet_ritual(MagnetSteps {})?
+        r.magnet(install_magnet("6x3", at: (0.0, 0.0, 20.0), direction: (0.0, 0.0, -1.0))?)?
+        assert [m.at for m in r.magnets] == [(0.0, 0.0, 10.0), (0.0, 0.0, 20.0)]
+    }
+}
+
+test "a magnet in a closed pocket is entrapped" {
+    provide { badbloodcad.Kernel.Exact } { assert magnet_entrapped_ritual()?.items[0].is_entrapped }
+}
+
+test "a magnet in a closed pocket has no rite" {
+    provide { badbloodcad.Kernel.Exact } { assert magnet_entrapped_ritual()?.items[0].rite == "" }
+}
+
+test "a magnet in a closed pocket adds the pocket to the ritual" {
+    provide { badbloodcad.Kernel.Exact } { assert magnet_entrapped_ritual()?.traps.len() == 1 }
+}
+
+test "a magnet in a closed pocket is in the list of the magnets" {
+    provide { badbloodcad.Kernel.Exact } { assert magnet_entrapped_ritual()?.magnets.len() == 1 }
+}
+
+test "the usual steps of a magnet have no rite and the factor 1" {
+    let m = MagnetSteps {}
+    assert m.rite == "" && m.explode == 1.0
+}
+
+test "a ritual keeps the names of the halves of a magnet" {
+    provide { badbloodcad.Kernel.Exact } {
+        let r = magnet_ritual(MagnetSteps {})?
+        assert !r.installed.is_empty() && r.installed == [i.name.clone() for i in r.items]
+    }
+}

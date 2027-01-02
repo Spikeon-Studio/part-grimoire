@@ -1,0 +1,127 @@
+/// A screw, its washer, and its end at one place of the model.
+namespace grimoire
+
+/// The distances along the screw are in mm from the face: the seat is at `recess`, and the tip is at `tip()`.
+pub struct Fastener {
+    pub screw: ScrewSpec
+    /// The point on the face, and the direction in which the screw goes in.
+    pub at: (f64, f64, f64)
+    pub direction: (f64, f64, f64)
+    pub end: End
+    pub recess: f64
+    pub has_washer: bool
+    /// The turn of the nut around the axis in degrees.
+    pub spin: f64
+    pub gaps: Gaps
+}
+
+pub struct Install {
+    /// The point on the face of the part.
+    pub at: (f64, f64, f64)
+    /// The direction in which the screw moves when a person drives it in.
+    pub direction: (f64, f64, f64)
+    /// A standard length: mm for a metric screw, and inches for an imperial screw.
+    pub length: f64
+    /// What holds the screw at its tip.
+    pub end: End = .Threaded { grip: 0.0 }
+    /// The depth of the seat below the face. 0 puts the head on the face.
+    pub recess: f64 = 0.0
+    pub head: Head = .Socket
+    pub bit: Bit = .Hex
+    pub tip: Tip = .Flat
+    pub thread: Thread = .Coarse
+    /// The length of the thread from the tip. No value is a full thread.
+    pub thread_length: Option<f64> = .None
+    /// A washer below the head.
+    pub washer: bool = false
+    /// Degrees around the axis for the nut and its pocket.
+    pub spin: f64 = 0.0
+    pub system: System = .Metric
+    /// The clearances of the hole.
+    pub gaps: Gaps = Gaps {}
+}
+
+/// Install a screw at a point on the face of a part. `cut()` gives the hole for the talismans, and `Ritual.fastener` adds
+/// the reagents.
+pub fn install(size: str, how: Install) -> Fastener fails { Error } {
+    let screw = screw_spec(size, ScrewOptions {
+        length: how.length, head: how.head, bit: how.bit, tip: how.tip, thread: how.thread, thread_length: how.thread_length, system: how.system,
+    })?
+    let f = Fastener { screw, at: how.at, direction: unit(how.direction)?, end: how.end.clone(), recess: how.recess, has_washer: how.washer, spin: how.spin, gaps: how.gaps }
+    check_fastener(f)?
+    f
+}
+
+/// The distance from the face to the seat of the screw: the face below the head, or the top of the screw.
+pub fn Fastener.head_seat(f: Fastener) -> f64 { f.recess - if f.has_washer { f.screw.size.washer.2 } else { 0.0 } }
+
+/// The distance from the face to the tip of the screw.
+pub fn Fastener.tip(f: Fastener) -> f64 { f.head_seat() + f.screw.length.mm }
+
+/// The point at this distance from the face.
+pub fn Fastener.point(f: Fastener, distance: f64) -> (f64, f64, f64) { moved(f.at, f.direction, distance) }
+
+/// An M3x10 screw that goes down from the height 15, with a washer and a recess of 2 mm. For the tests.
+priv fn fastener_install_down() -> Fastener fails { Error } {
+    install("M3", at: (1.0, 2.0, 15.0), direction: (0.0, 0.0, -2.0), length: 10.0, end: .Threaded { grip: 3.0 }, recess: 2.0, washer: true)?
+}
+
+test "install gives the direction the length 1" { assert fastener_install_down()?.direction == (0.0, 0.0, -1.0) }
+
+test "install keeps the point on the face" { assert fastener_install_down()?.at == (1.0, 2.0, 15.0) }
+
+test "a washer moves the seat of the head out by its thickness" { assert fastener_install_down()?.head_seat() == 1.5 }
+
+test "the tip of a fastener is at the seat plus the length of the screw" { assert fastener_install_down()?.tip() == 11.5 }
+
+test "the point of a fastener at a distance is in its direction from the face" { assert fastener_install_down()?.point(4.0) == (1.0, 2.0, 11.0) }
+
+/// A fastener with the usual values. For the tests.
+priv fn fastener_install_plain() -> Fastener fails { Error } { install("M3", at: ORIGIN, direction: UP, length: 10.0)? }
+
+test "a fastener has its seat on the face if the caller gives no recess" { assert fastener_install_plain()?.head_seat() == 0.0 }
+
+test "the tip of a fastener with no recess is at the length of the screw" { assert fastener_install_plain()?.tip() == 10.0 }
+
+test "install gives no washer if the caller does not ask for one" { assert !fastener_install_plain()?.has_washer }
+
+test "install gives a metric socket head screw if the caller gives only a size and a length" {
+    assert fastener_install_plain()?.screw.name() == "M3x10 socket head screw"
+}
+
+test "install gives a threaded end with no grip if the caller gives no end" { assert grip_of(fastener_install_plain()?.end) == 0.0 }
+
+/// An imperial fastener with a different value for each option of the screw. For the tests.
+priv fn fastener_install_imperial() -> Fastener fails { Error } {
+    install("#6", at: ORIGIN, direction: UP, length: 1.0, head: .Button, bit: .Torx, tip: .SelfTapping, thread: .Fine, thread_length: .Some(0.5),
+        spin: 10.0, system: .Imperial)?
+}
+
+test "install gives all the options of the screw to the screw" {
+    assert fastener_install_imperial()?.screw.name() == "#6-40 x 1\" button head screw, Torx, self-tapping, 1/2\" thread"
+}
+
+test "install keeps the turn of the nut" { assert fastener_install_imperial()?.spin == 10.0 }
+
+/// The options of a fastener with the usual values. For the tests.
+priv fn fastener_install_usual() -> Install { Install { at: ORIGIN, direction: UP, length: 10.0 } }
+
+test "the usual end of a fastener is threaded with no grip" { assert fastener_install_usual().end is .Threaded { grip } && grip == 0.0 }
+
+test "the usual recess of a fastener is 0" { assert fastener_install_usual().recess == 0.0 }
+
+test "the usual turn of the nut of a fastener is 0" { assert fastener_install_usual().spin == 0.0 }
+
+test "a fastener usually has no washer" { assert !fastener_install_usual().washer }
+
+test "a fastener usually has a full thread" { assert fastener_install_usual().thread_length is .None }
+
+test "the usual head of a fastener is a socket head" { assert fastener_install_usual().head == .Socket }
+
+test "the usual bit of a fastener is hex" { assert fastener_install_usual().bit == .Hex }
+
+test "the usual tip of a fastener is flat" { assert fastener_install_usual().tip == .Flat }
+
+test "the usual thread of a fastener is coarse" { assert fastener_install_usual().thread == .Coarse }
+
+test "the usual system of a fastener is metric" { assert fastener_install_usual().system == .Metric }

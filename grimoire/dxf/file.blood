@@ -1,0 +1,133 @@
+/// A DXF file (release R2010) with closed lines on layers. The unit is mm.
+namespace grimoire
+
+pub struct Layer {
+    pub name: str
+    /// The number of its color in the DXF palette.
+    pub color: i64
+    /// Each loop is a list of points.
+    pub loops: Vec<Vec<(f64, f64)>>
+}
+
+/// The text of the file.
+pub fn dxf_text(layers: Vec<Layer>) -> str {
+    let body = no_pairs()
+    put_tables(mut body, layers)
+    put_blocks(mut body)
+    put_lines(mut body, layers)
+    put_objects(mut body)
+    let file = no_pairs()
+    put_all(mut file, "0 SECTION|2 HEADER|9 $$ACADVER|1 AC1024|9 $$DWGCODEPAGE|3 ANSI_1252|9 $$INSUNITS|70 4|9 $$MEASUREMENT|70 1")
+    // the header has the first handle that no object uses
+    put_all(mut file, "9 $$HANDSEED|5 ${next_handle(mut body)}|0 ENDSEC|0 SECTION|2 CLASSES|0 ENDSEC")
+    file.text.push(body.text)
+    put_all(mut file, "0 EOF")
+    file.text
+}
+
+/// One closed polyline for each loop. A loop with fewer than three points has no area, so it is not in the file.
+priv fn put_lines(mut p: Pairs, layers: Vec<Layer>) {
+    put_all(mut p, "0 SECTION|2 ENTITIES")
+    for l in layers {
+        for loop_points in l.loops {
+            if loop_points.len() < 3 { continue }
+            let handle = next_handle(mut p)
+            put_all(mut p, "0 LWPOLYLINE|5 $handle|330 $MODEL|100 AcDbEntity|8 ${l.name}|100 AcDbPolyline|90 ${loop_points.len()}|70 1")
+            for (x, y) in loop_points {
+                put(mut p, 10, "$x")
+                put(mut p, 20, "$y")
+            }
+        }
+    }
+    put_all(mut p, "0 ENDSEC")
+}
+
+/// A layer with a square, a triangle, and a line with no area. For the tests.
+priv fn test_layer(name: str) -> Layer {
+    Layer {
+        name: name.clone(), color: 1,
+        loops: [[(0.0, 0.0), (2.0, 0.0), (2.0, 2.5), (0.0, 2.5)], [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)], [(0.0, 0.0), (1.0, 0.0)]],
+    }
+}
+
+/// The lines of the layers A and B. For the tests.
+priv fn dxf_test_lines() -> Pairs {
+    let p = no_pairs()
+    put_lines(mut p, [test_layer("A"), test_layer("B")])
+    p
+}
+
+test "the DXF writer makes one polyline for each loop with three or more points" {
+    let p = dxf_test_lines()
+    assert [v.clone() for v in values_of(p.text, "0") if v == "LWPOLYLINE"].len() == 4
+}
+
+test "each polyline of a DXF file is on its layer" {
+    let p = dxf_test_lines()
+    assert values_of(p.text, "8") == ["A", "A", "B", "B"]
+}
+
+test "each polyline of a DXF file has the number of its points" {
+    let p = dxf_test_lines()
+    assert values_of(p.text, "90") == ["4", "3", "4", "3"]
+}
+
+test "the DXF writer adds each point of a loop" {
+    let y = values_of(dxf_test_lines().text, "20")
+    assert y.len() == 14
+}
+
+test "a point of a DXF file keeps the decimals of its y" {
+    let y = values_of(dxf_test_lines().text, "20")
+    assert y[2] == "2.5"
+}
+
+test "a point of a DXF file has its x before its y" {
+    let p = dxf_test_lines()
+    assert values_of(p.text, "10")[1] == "2.0"
+}
+
+/// The file with the layers A and B. For the tests.
+priv fn dxf_test_file() -> str { dxf_text([test_layer("A"), test_layer("B")]) }
+
+test "a DXF file has the polylines of each layer" { assert values_of(dxf_test_file(), "90") == ["4", "3", "4", "3"] }
+
+test "a DXF file has a record for each layer" {
+    let file = dxf_test_file()
+    assert file.contains("AcDbLayerTableRecord\n2\nA\n") && file.contains("AcDbLayerTableRecord\n2\nB\n")
+}
+
+test "each object of a DXF file has its own handle" {
+    let handles = values_of(dxf_test_file(), "5")
+    for i in 1..handles.len() {
+        for j in i + 1..handles.len() { assert handles[i] != handles[j] }
+    }
+}
+
+test "no object of a DXF file has the free handle of the header" {
+    let handles = values_of(dxf_test_file(), "5")
+    let seed = handles[0].clone()
+    for i in 1..handles.len() { assert handles[i] != seed }
+}
+
+test "the owner of each object is in the DXF file" {
+    let text = dxf_test_file()
+    let handles = values_of(text, "5")
+    for owner in values_of(text, "330") { assert owner == "0" || handles.contains(owner) }
+}
+
+test "a DXF file starts with the release R2010" {
+    let text = dxf_test_file()
+    assert text.starts_with("0\nSECTION\n2\nHEADER\n9\n$$ACADVER\n1\nAC1024\n")
+}
+
+test "a DXF file ends with the marker EOF" {
+    let text = dxf_test_file()
+    assert text.ends_with("0\nENDSEC\n0\nEOF\n")
+}
+
+test "a DXF file has the start and the end of six sections" {
+    let text = dxf_test_file()
+    let sections = [v.clone() for v in values_of(text, "0") if v == "SECTION" || v == "ENDSEC"]
+    assert sections.len() == 12
+}

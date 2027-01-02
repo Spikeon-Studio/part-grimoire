@@ -1,0 +1,58 @@
+/// The place of a point in the picture.
+namespace grimoire
+
+/// The place of a point in the picture. (0, 0) is the corner at the top left.
+priv fn project(v: View, p: (f64, f64, f64)) -> (f64, f64) {
+    ((dot(p, v.axes.right) - v.cu) * v.px + v.width.to_f64() / 2.0, v.height.to_f64() / 2.0 - (dot(p, v.axes.up) - v.cv) * v.px)
+}
+
+/// The depth of a point: 0 is near, 1 is far.
+priv fn depth_of(v: View, p: (f64, f64, f64)) -> f64 { (dot(p, v.axes.forward) - v.near) / (v.far - v.near) }
+
+priv fn is_at(a: (f64, f64), b: (f64, f64)) -> bool { distance(a, b) < 1e-6 }
+
+test "a view without a margin has the lowest corner of the scene at the bottom left" {
+    let v = view_of_corners(1.0, .None)
+    assert is_at(project(v, (0.0, 0.0, 0.0)), (0.0, 100.0))
+}
+
+test "a view without a margin has the highest corner of the scene at the top right" {
+    let v = view_of_corners(1.0, .None)
+    assert is_at(project(v, (10.0, 0.0, 10.0)), (100.0, 0.0))
+}
+
+test "the zoom does not move the middle of the picture" {
+    let v = view_of_corners(2.0, .None)
+    assert is_at(project(v, (5.0, 0.0, 5.0)), (50.0, 50.0))
+}
+
+test "the zoom 2 moves a point two times as far from the middle of the picture" {
+    let v = view_of_corners(2.0, .None)
+    assert is_at(project(v, (10.0, 0.0, 10.0)), (150.0, -50.0))
+}
+
+test "the center of the options is in the middle of the picture" {
+    let c = view_of_corners(1.0, .Some((0.0, 0.0, 0.0)))
+    assert is_at(project(c, (0.0, 0.0, 0.0)), (50.0, 50.0))
+}
+
+test "the center of the options is in the middle of the picture for a camera at an angle" {
+    let v = view_of([p for p in CORNER_POINTS], (-50.0, 30.0), size: 100.0, center: .Some((1.0, 2.0, 3.0)))
+    assert is_at(project(v, (1.0, 2.0, 3.0)), (v.width.to_f64() / 2.0, v.height.to_f64() / 2.0))
+}
+
+test "a point of the test scene has the place of the Python version" {
+    let v = test_view()
+    assert is_at(project(v, (1.0, 2.0, 3.0)), (13.32516713, 51.32573516))
+}
+
+test "the depth of a point is a part of the distance from the near side to the far side" {
+    let v = test_view()
+    assert std.f64.abs(depth_of(v, (0.0, 0.0, 0.0)) - 6.0 / 25.1486163529602) < 1e-9
+}
+
+test "a point away from the camera has a larger depth" {
+    // the scene has the depths 0 to 10, and the near side and the far side are 1 mm away from it
+    let v = view_of([(0.0, 0.0, 0.0), (0.0, 10.0, 0.0)], (0.0, 0.0), size: 100.0)
+    assert std.f64.abs(depth_of(v, (3.0, 5.0, 4.0)) - 0.5) < 1e-9 && std.f64.abs(depth_of(v, (3.0, 11.0, 4.0)) - 1.0) < 1e-9
+}

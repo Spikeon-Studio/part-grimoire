@@ -1,5 +1,8 @@
 name: Publish
 
+# A version tag starts this workflow. It builds the archive, installs it, casts a part with it, and makes the GitHub
+# release with the archive. Without a tag, the workflow makes only the archive.
+
 on:
   push:
     tags: ["v*"]
@@ -8,44 +11,67 @@ on:
 permissions:
   contents: read
 
+env:
+  ARCHIVE: part-grimoire-linux-x86_64.tar.gz
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
+
       - name: Check that the tag is the version
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
-          version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          version=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' grimoire/version.blood)
           test "v$version" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} is not v$version"; exit 1; }
-      - name: Build the sdist and the wheel
-        run: python -m pip install --upgrade build twine && python -m build && twine check --strict dist/*
-      - name: Test the wheel
+
+      - uses: ./.github/actions/native
+
+      - name: Get the compiler and the packages
+        run: container/setup.sh
+
+      - name: Build the archive
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libglu1-mesa libxrender1 libegl-mesa0
-          python -m pip install "$(ls dist/*.whl)"
-          part-grimoire inscribe /tmp/smoke && part-grimoire cast /tmp/smoke --no-manifest
-          test -f /tmp/smoke/pages/smoke.zip
+          scripts/stage.sh out/archive/part-grimoire
+          tar -czf "$ARCHIVE" -C out/archive part-grimoire
+          ls -l "$ARCHIVE"
+
+      # A new user has no image, no packages, and no checkout.
+      - name: Test the archive
+        run: |
+          docker image rm -f "$(container/image.sh)"
+          docker volume rm badbloodcad-cache
+          test="$(mktemp -d)"
+          tar -xzf "$ARCHIVE" -C "$test"
+          cd "$test"
+          part-grimoire/install.sh
+          command rm -r part-grimoire
+          ~/.local/bin/part-grimoire inscribe box
+          ~/.local/bin/part-grimoire cast box --no-manifest
+          test -f box/pages/box.zip
+
       - uses: actions/upload-artifact@v7
         with:
-          name: dist
-          path: dist/
+          name: archive
+          path: ${{ env.ARCHIVE }}
+          compression-level: 0
 
-  publish:
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
-    environment:
-      name: pypi
-      url: https://pypi.org/project/part-grimoire/
+    timeout-minutes: 10
     permissions:
-      id-token: write
+      contents: write
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: dist
-          path: dist/
-      - uses: pypa/gh-action-pypi-publish@release/v1
+          name: archive
+
+      - name: Make the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" "$ARCHIVE" --title "${GITHUB_REF_NAME#v}" --generate-notes --verify-tag

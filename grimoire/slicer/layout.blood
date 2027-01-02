@@ -1,0 +1,235 @@
+/// Move the objects of a print project to their positions.
+///
+/// Bambu Studio puts the plates of a project in a grid. The distance between two plates is 1.2 times the size of the bed. The
+/// transform of an `<item>` in the main model gives the position of an object in this grid. The `<plate>` elements in the
+/// settings of the model tell which object is on which plate.
+namespace grimoire
+
+priv const PLATE_DISTANCE: f64 = 1.2
+
+/// The corner of a plate in the grid of a project with `count` plates. The first plate is 0.
+priv fn plate_corner(k: u64, count: u64, bed: Bed) -> (f64, f64) {
+    let columns = std.f64.ceil(std.f64.sqrt(count.to_f64())).to_u64()
+    (PLATE_DISTANCE * bed.width() * (k % columns).to_f64(), -PLATE_DISTANCE * bed.depth() * (k / columns).to_f64())
+}
+
+/// Move the objects to their positions on their plates. The names in `plates` are the names of the STL files.
+pub fn PrintFile.lay_out(mut f: PrintFile, plates: Vec<PlateSpots>, bed: Bed) fails { Error } {
+    let root = parse_xml(f.bytes(MODEL_SETTINGS)?[..], MODEL_SETTINGS)?
+    let ids: std.Map<str, str> = std.Map.new()
+    for o in root.children { if o.name == "object" { let _ = ids.put(o.metadata("name") ?? "", o.get("id") ?? "") } }
+    let model = std.text.from_utf8_lossy(f.bytes(MAIN_MODEL)?[..])
+    for k in 0..plates.len() {
+        let corner = plate_corner(k, plates.len(), bed)
+        for s in plates[k].spots {
+            let .Some(id) = ids.lookup_str(s.name) else { fail Error { message: "the slicer did not put ${s.name} in the print project" } }
+            let place = spot_transform(s.turn, f.object_points(id, s.turn)?, (corner.0 + bed.x0 + s.x, corner.1 + bed.y0 + s.y))
+            model = with_place(model, id, s.name, place)?
+        }
+    }
+    root.children = with_plates(root.children, plates, ids)?
+    f.put(MAIN_MODEL, std.bytes.of_str(model)[..])?
+    f.put(MODEL_SETTINGS, std.bytes.of_str(root.file())[..])?
+    // the pictures show the positions of the slicer
+    f.retain({ path => !is_plate_picture(path) })?
+}
+
+/// The transform that turns an object, puts its center at a point, and puts its bottom on the bed. `points` has the turned points.
+priv fn spot_transform(turn: f64, points: Vec<f64>, center: (f64, f64)) -> str {
+    let (low, high) = ([std.f64.INFINITY; 3], [std.f64.NEG_INFINITY; 3])
+    for i in 0..points.len() {
+        low[i % 3] = std.f64.min(low[i % 3], points[i])
+        high[i % 3] = std.f64.max(high[i % 3], points[i])
+    }
+    let by = [center.0 - (low[0] + high[0]) / 2.0, center.1 - (low[1] + high[1]) / 2.0, -low[2]]
+    let numbers = turn_of(turn).n
+    "${std.text.join([general(numbers[i]) for i in 0..9u64], " ")} ${std.text.join([fixed(v, 4) for v in by], " ")}"
+}
+
+/// The text of the main model with a new transform for one object. The file has a name prefix for some attributes, so the function
+/// changes the text and not an XML tree.
+priv fn with_place(model: str, id: str, name: str, place: str) -> str fails { Error } {
+    let (start, key) = ("<item objectid=\"$id\"", " transform=\"")
+    let pieces = model.split(start)
+    let (out, count) = (pieces[0].clone(), 0u64)
+    for piece in pieces[1..] {
+        out.push(start)
+        let end = std.text.find(piece, ">") ?? piece.len()
+        let from: Option<u64> = try std.text.find(piece[..end], key)
+        if from is .Some(at) {
+            let value = at + key.len()
+            let stop = std.text.find_from(piece, "\"", value) ?? piece.len()
+            out.push("${piece[..value]}$place${piece[stop..]}")
+            count += 1
+        } else { out.push(piece) }
+    }
+    if count != 1 { fail Error { message: "the print project has $count copies of $name, and it must have 1" } }
+    out
+}
+
+/// The elements of the settings with one plate for each item of `plates`. The first old plate gives the other values of a plate.
+priv fn with_plates(old: Vec<Element>, plates: Vec<PlateSpots>, ids: std.Map<str, str>) -> Vec<Element> fails { Error } {
+    let instances: std.Map<str, Element> = std.Map.new()
+    for p in old { if p.name == "plate" { for c in p.children { if c.name == "model_instance" { let _ = instances.put(c.metadata("object_id") ?? "", c.clone()) } } } }
+    let out: Vec<Element> = []
+    let is_done = false
+    for e in old {
+        if e.name != "plate" { out.push(e.clone()) }
+        if e.name != "plate" || is_done { continue }
+        is_done = true
+        for k in 0..plates.len() {
+            let plate = Element { children: [c.clone() for c in e.children if c.name != "model_instance"], ..e.clone() }
+            for i in 0..plate.children.len() { if plate.children[i].is_metadata("plater_id") { plate.children[i].set("value", "${k + 1}") } }
+            for s in plates[k].spots {
+                let .Some(x) = instances.lookup_str(ids.lookup_str(s.name) ?? "") else { fail Error { message: UNKNOWN_PLATES.clone() } }
+                plate.children.push(x)
+            }
+            out.push(plate)
+        }
+    }
+    if !is_done { fail Error { message: UNKNOWN_PLATES.clone() } }
+    out
+}
+
+priv const UNKNOWN_PLATES: str = "the print project does not have the plates that part-grimoire knows"
+
+/// True for a picture of a plate, for example `Metadata/plate_no_light_2.png` and `Metadata/plate_1_small.png`.
+priv fn is_plate_picture(path: str) -> bool {
+    if !path.starts_with("Metadata/") || !path.ends_with(".png") { return false }
+    let name = path["Metadata/".len()..path.len() - ".png".len()].clone()
+    if name.ends_with("_small") { name = name[..name.len() - "_small".len()].clone() }
+    for (_, start) in PLATE_PICTURES {
+        if name.starts_with(start) && name.len() > start.len() && std.bytes.of_str(name[start.len()..]).all({ b => b >= '0' && b <= '9' }) { return true }
+    }
+    false
+}
+
+/// A project with a block of 10 mm and a block of 20 mm on one plate, with an old picture. For the tests.
+priv fn layout_project() -> PrintFile fails { Error } {
+    test_print_file([
+        (MAIN_MODEL, "<model xmlns:p=\"u\"><resources><object id=\"2\">${block_xml(10.0)}</object><object id=\"4\"><components><component p:path=\"/3D/Objects/b.model\" objectid=\"1\" transform=\"1 0 0 0 1 0 0 0 1 5 0 -3\"/></components></object></resources><build><item objectid=\"2\" p:UUID=\"a\" transform=\"1 0 0 0 1 0 0 0 1 9 9 9\" printable=\"1\"/><item objectid=\"4\" transform=\"1 0 0 0 1 0 0 0 1 0 0 0\"/></build></model>"),
+        ("3D/Objects/b.model", "<model><resources><object id=\"1\">${block_xml(20.0)}</object></resources></model>"),
+        (MODEL_SETTINGS, "<config><object id=\"2\"><metadata key=\"name\" value=\"a.stl\"/></object><object id=\"4\"><metadata key=\"name\" value=\"b.stl\"/></object><plate><metadata key=\"plater_id\" value=\"1\"/><metadata key=\"locked\" value=\"false\"/><model_instance><metadata key=\"object_id\" value=\"2\"/></model_instance><model_instance><metadata key=\"object_id\" value=\"4\"/></model_instance></plate><assemble/></config>"),
+        ("Metadata/plate_1.png", "old"), ("Metadata/plate_1_small.png", "old"), ("Metadata/logo.png", "kept"),
+    ])?
+}
+
+/// The project of `layout_project` after its objects moved to these plates of a bed of 100 x 80 mm. For the tests.
+priv fn layout_moved(plates: str, x0: f64) -> PrintFile fails { Error, toml.Error } {
+    let f = layout_project()?
+    f.lay_out(plates_of_text(plates)?, Bed { x0, y0: x0, x1: x0 + 100.0, y1: x0 + 80.0 })?
+    f
+}
+
+/// The two objects on one plate. For the tests.
+priv const ONE_PLATE: str = "[{ \"a.stl\" = [20, 30], \"b.stl\" = [60, 40] }]"
+
+/// The two objects on two plates, with the object 4 on the first one. For the tests.
+priv const EACH_PLATE: str = "[{ \"b.stl\" = [60, 40] }, { \"a.stl\" = [20, 30] }]"
+
+/// The box of an object: the smallest x, y, and z, and then the largest x, y, and z. For the tests.
+priv fn layout_box(f: PrintFile, id: str) -> [f64; 6] fails { Error } {
+    let out = [std.f64.INFINITY, std.f64.INFINITY, std.f64.INFINITY, std.f64.NEG_INFINITY, std.f64.NEG_INFINITY, std.f64.NEG_INFINITY]
+    for (key, mesh) in f.meshes()? {
+        if key != id { continue }
+        for i in 0..mesh.points.len() {
+            out[i % 3] = std.f64.min(out[i % 3], mesh.points[i])
+            out[3 + i % 3] = std.f64.max(out[3 + i % 3], mesh.points[i])
+        }
+    }
+    out
+}
+
+/// The ids of the objects on each plate, with the number of the plate. For the tests.
+priv fn layout_plates(f: PrintFile) -> Vec<str> fails { Error } {
+    let root = parse_xml(f.bytes(MODEL_SETTINGS)?[..], MODEL_SETTINGS)?
+    ["${p.metadata("plater_id") ?? ""}: ${std.text.join([c.metadata("object_id") ?? "" for c in p.children if c.name == "model_instance"], " ")}" for p in root.children if p.name == "plate"]
+}
+
+test "the first plate is at the origin of the grid" { assert plate_corner(0, 5, Bed { x0: 0.0, y0: 0.0, x1: 100.0, y1: 80.0 }) == (0.0, 0.0) }
+
+test "two plates are side by side, and their distance is 1.2 times the width of the bed" {
+    assert plate_corner(1, 2, Bed { x0: -50.0, y0: 0.0, x1: 50.0, y1: 80.0 }) == (120.0, 0.0)
+}
+
+test "the third of four plates is in the second row" { assert plate_corner(2, 4, Bed { x0: 0.0, y0: 0.0, x1: 100.0, y1: 80.0 }) == (0.0, -96.0) }
+
+test "five plates have three columns" { assert plate_corner(2, 5, Bed { x0: 0.0, y0: 0.0, x1: 100.0, y1: 80.0 }) == (240.0, 0.0) }
+
+test "the center of an object goes to its position, and its bottom goes to the bed" { assert layout_box(layout_moved(ONE_PLATE, 0.0)?, "2")? == [15.0, 25.0, 0.0, 25.0, 35.0, 10.0] }
+
+test "an object with a part in a different file goes to its position" { assert layout_box(layout_moved(ONE_PLATE, 0.0)?, "4")? == [50.0, 30.0, 0.0, 70.0, 50.0, 20.0] }
+
+test "the positions of the objects start at the front left corner of the bed" { assert layout_box(layout_moved(ONE_PLATE, -50.0)?, "2")? == [-35.0, -25.0, 0.0, -25.0, -15.0, 10.0] }
+
+test "an object on the second plate is in the second column of the grid" { assert layout_box(layout_moved(EACH_PLATE, 0.0)?, "2")? == [135.0, 25.0, 0.0, 145.0, 35.0, 10.0] }
+
+test "a turn of an object is in its transform" {
+    let f = layout_moved("[{ \"a.stl\" = [20, 30, 45], \"b.stl\" = [60, 40] }]", 0.0)?
+    let b = layout_box(f, "2")?
+    assert std.f64.abs(b[3] - b[0] - 10.0 * std.f64.sqrt(2.0)) < 1e-3 && std.f64.abs(b[3] + b[0] - 40.0) < 1e-3
+    assert std.text.from_utf8_lossy(f.bytes(MAIN_MODEL)?[..]).contains("transform=\"0.707107 0.707107 0 -0.707107 0.707107 0 0 0 1 ")
+}
+
+test "the other text of the main model stays as it is" {
+    let text = std.text.from_utf8_lossy(layout_moved(ONE_PLATE, 0.0)?.bytes(MAIN_MODEL)?[..])
+    assert text.contains("<item objectid=\"2\" p:UUID=\"a\" transform=\"1 0 0 0 1 0 0 0 1 15.0000 25.0000 -0.0000\" printable=\"1\"/>")
+    assert text.contains("p:path=\"/3D/Objects/b.model\"")
+}
+
+test "the project has one plate for each plate of the rubric" {
+    assert layout_plates(layout_moved(EACH_PLATE, 0.0)?)? == ["1: 4", "2: 2"]
+    assert layout_plates(layout_moved(ONE_PLATE, 0.0)?)? == ["1: 2 4"]
+}
+
+test "each new plate has the other values of the first plate" {
+    let f = layout_moved(EACH_PLATE, 0.0)?
+    let root = parse_xml(f.bytes(MODEL_SETTINGS)?[..], MODEL_SETTINGS)?
+    for p in root.children { if p.name == "plate" { assert p.metadata("locked") == .Some("false") } }
+    assert [e.name.clone() for e in root.children] == ["object", "object", "plate", "plate", "assemble"]
+}
+
+test "the project does not keep the pictures of the old positions" {
+    let f = layout_moved(ONE_PLATE, 0.0)?
+    assert !f.has("Metadata/plate_1.png") && !f.has("Metadata/plate_1_small.png") && f.has("Metadata/logo.png")
+}
+
+test "each type of plate picture is a plate picture" {
+    for name in ["plate_1", "plate_12_small", "plate_no_light_3", "top_4", "pick_5"] { assert is_plate_picture("Metadata/$name.png") }
+}
+
+test "a picture with a different name is not a plate picture" {
+    for name in ["Metadata/plate_a.png", "Metadata/plate_.png", "Metadata/plate_1.gcode", "plate_1.png", "Metadata/logo_1.png"] { assert !is_plate_picture(name) }
+}
+
+test "an object that the slicer did not put in the project is an error" {
+    let f = layout_project()?
+    assert error_message(try f.lay_out(plates_of_text("[{ \"c.stl\" = [1, 1] }]")?, Bed { x0: 0.0, y0: 0.0, x1: 100.0, y1: 80.0 })) == "the slicer did not put c.stl in the print project"
+}
+
+test "a project with two copies of an object is an error" {
+    let place = "<item objectid=\"2\" transform=\"1\"/>"
+    assert error_message(try with_place("$place$place", "2", "a.stl", "x")) == "the print project has 2 copies of a.stl, and it must have 1"
+}
+
+test "an object without a transform is an error" {
+    assert error_message(try with_place("<item objectid=\"2\"/><b transform=\"1\"/>", "2", "a.stl", "x")) == "the print project has 0 copies of a.stl, and it must have 1"
+}
+
+test "an id does not match the start of a different id" {
+    assert with_place("<item objectid=\"21\" transform=\"1\"/><item objectid=\"2\" transform=\"1\"/>", "2", "a.stl", "x")? == "<item objectid=\"21\" transform=\"1\"/><item objectid=\"2\" transform=\"x\"/>"
+}
+
+test "a project without plates is an error" {
+    assert error_message(try with_plates([], plates_of_text(ONE_PLATE)?, std.Map.new())) == UNKNOWN_PLATES
+}
+
+test "a project with an object that is on no plate is an error" {
+    let f = layout_project()?
+    f.put(MODEL_SETTINGS, std.bytes.of_str("<config><object id=\"2\"><metadata key=\"name\" value=\"a.stl\"/></object><plate/></config>")[..])?
+    assert error_message(try f.lay_out(plates_of_text("[{ \"a.stl\" = [20, 30] }]")?, Bed { x0: 0.0, y0: 0.0, x1: 100.0, y1: 80.0 })) == UNKNOWN_PLATES
+}
+
+test "a project without the model of an object is an error" {
+    assert error_message(try layout_project()?.object_points("9", 0.0)) == "the print project has no object 9"
+}

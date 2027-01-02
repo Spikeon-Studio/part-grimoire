@@ -1,0 +1,163 @@
+/// The kinds of values in the rubric.
+namespace grimoire
+
+@derive(Copy, Eq)
+priv enum Kind { Text, Whole, Number, Size, Flag, Color, Camera, Point, Texts, Numbers, Choice, Choices, Group, Factors, Pairs, Triples, Plates, GuidePages, GuideBlocks }
+
+/// What the value must be, for an error message.
+priv fn kind_text(kind: Kind) -> str {
+    match kind {
+        .Text => "a string",
+        .Whole => "a whole number",
+        .Number => "a number",
+        .Size => "a number or a string",
+        .Flag => "true or false",
+        .Color => "a colour \"#rrggbb\"",
+        .Camera => "[azimuth, elevation]",
+        .Point => "[x, y, z]",
+        .Texts => "a list of strings",
+        .Numbers => "a list of numbers",
+        .Choice => "one of the permitted values",
+        .Choices => "a list",
+        .Group => "a table",
+        .Factors => "a table of item name = number",
+        .Pairs => "a list of rows with 2 strings",
+        .Triples => "a list of rows with 3 strings",
+        .Plates => "a list of tables of talisman name = position",
+        .GuidePages | .GuideBlocks => "a list of tables",
+    }
+}
+
+priv fn is_color(text: str) -> bool {
+    if text.len() != 7 || !text.starts_with("#") { return false }
+    for c in std.bytes.of_str(text)[1..] {
+        let good = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+        if !good { return false }
+    }
+    true
+}
+
+/// True if the value has the correct kind. The function `check_value` examines the contents of a list.
+priv fn has_kind(kind: Kind, value: toml.Value) -> bool {
+    match kind {
+        .Text | .Choice => value is .Str(_),
+        .Whole => value is .Int(_),
+        .Number => value is .Int(_) || value is .Float(_),
+        .Size => value is .Int(_) || value is .Float(_) || value is .Str(_),
+        .Flag => value is .Bool(_),
+        .Color => value is .Str(v) && is_color(v),
+        .Camera => value is .Array(items) && items.len() == 2,
+        .Point => value is .Array(items) && items.len() == 3,
+        .Numbers => value is .Array(items) && !items.is_empty(),
+        .Texts => value is .Array(items) && items.all({ i => i is .Str(_) }),
+        .Choices => value is .Array(_),
+        .Group | .Factors => value is .Table(_),
+        .Pairs => is_rows(value, 2),
+        .Triples => is_rows(value, 3),
+        .Plates => value is .Array(items) && items.all({ i => i is .Table(entries) && !entries.is_empty() }),
+        .GuidePages | .GuideBlocks => value is .Array(items) && items.all({ i => i is .Table(_) }),
+    }
+}
+
+/// True for a list of rows, each with `n` texts.
+priv fn is_rows(value: toml.Value, n: u64) -> bool {
+    value is .Array(items) && items.all({ i => i is .Array(row) && row.len() == n && row.all({ v => v is .Str(_) }) })
+}
+
+test "a color can have digits, small letters, and large letters" {
+    for text in ["#8f9296", "#ABCDEF", "#09afAF"] { assert is_color(text) }
+}
+
+test "a color has 7 characters" {
+    for text in ["", "red", "#8f929", "#8f92960"] { assert !is_color(text) }
+}
+
+test "a color starts with `#`" { assert !is_color("8f92960") }
+
+test "a color has only hexadecimal digits after `#`" {
+    for text in ["#8f929g", "#8f929/", "#8f929:", "#8f929@", "#8f929`", "#8f929G"] { assert !is_color(text) }
+}
+
+/// True if this TOML value has the correct kind.
+priv fn kind_accepts(kind: Kind, text: str) -> bool fails { toml.Error } { has_kind(kind, entries_of("v = $text")?[0].value) }
+
+test "the kind `Text` accepts a text, and refuses a number" { assert kind_accepts(.Text, "'x'")? && !kind_accepts(.Text, "3")? }
+
+test "the kind `Whole` accepts a whole number, and refuses a decimal number" { assert kind_accepts(.Whole, "3")? && !kind_accepts(.Whole, "3.0")? }
+
+test "the kind `Number` accepts a whole number and a decimal number" { assert kind_accepts(.Number, "3")? && kind_accepts(.Number, "2.5")? }
+
+test "the kind `Number` refuses `true` and a text" { assert !kind_accepts(.Number, "true")? && !kind_accepts(.Number, "'2'")? }
+
+test "the kind `Size` accepts a number and a text" { assert kind_accepts(.Size, "2.5")? && kind_accepts(.Size, "'M3'")? }
+
+test "the kind `Size` accepts a whole number" { assert kind_accepts(.Size, "3")? }
+
+test "the kind `Size` refuses `true` and a list" { assert !kind_accepts(.Size, "true")? && !kind_accepts(.Size, "[3]")? }
+
+test "the kind `Flag` accepts `false`, and refuses 0" { assert kind_accepts(.Flag, "false")? && !kind_accepts(.Flag, "0")? }
+
+test "the kind `Color` accepts a color, and refuses the name of a color" {
+    assert kind_accepts(.Color, "'#112233'")? && !kind_accepts(.Color, "'blue'")?
+}
+
+test "the kind `Camera` accepts two numbers, and refuses one number" { assert kind_accepts(.Camera, "[1, 2]")? && !kind_accepts(.Camera, "[1]")? }
+
+test "the kind `Point` accepts three numbers, and refuses two numbers" {
+    assert kind_accepts(.Point, "[1, 2, 3]")? && !kind_accepts(.Point, "[1, 2]")?
+}
+
+test "the kind `Texts` accepts a list of texts, and refuses a list with a number" {
+    assert kind_accepts(.Texts, "['a', 'b']")? && !kind_accepts(.Texts, "['a', 1]")?
+}
+
+test "the kind `Texts` accepts an empty list" { assert has_kind(.Texts, .Array([])) }
+
+test "the kind `Numbers` accepts a list with a number, and refuses an empty list" {
+    assert kind_accepts(.Numbers, "[1]")? && !kind_accepts(.Numbers, "[]")?
+}
+
+test "the kind `Choice` accepts a text, and refuses a number" { assert kind_accepts(.Choice, "'x'")? && !kind_accepts(.Choice, "1")? }
+
+test "the kind `Choices` accepts a list, and refuses a text" { assert kind_accepts(.Choices, "[]")? && !kind_accepts(.Choices, "'x'")? }
+
+test "the kind `Group` accepts a table, and refuses a list" { assert kind_accepts(.Group, "{}")? && !kind_accepts(.Group, "[]")? }
+
+test "the kind `Factors` accepts a table, and refuses a number" { assert kind_accepts(.Factors, "{}")? && !kind_accepts(.Factors, "1")? }
+
+test "the kind `Pairs` accepts rows with two texts" { assert kind_accepts(.Pairs, "[['a', 'b'], ['c', 'd']]")? }
+
+test "the kind `Pairs` accepts an empty list" { assert kind_accepts(.Pairs, "[]")? }
+
+test "the kind `Pairs` refuses a row with one text, three texts, or a number" {
+    for text in ["[['a']]", "[['a', 'b', 'c']]", "[['a', 1]]"] { assert !kind_accepts(.Pairs, text)? }
+}
+
+test "the kind `Pairs` refuses a list of texts and a text" { assert !kind_accepts(.Pairs, "['a', 'b']")? && !kind_accepts(.Pairs, "'a'")? }
+
+test "the kind `Triples` accepts a row with three texts, and refuses a row with two texts" {
+    assert kind_accepts(.Triples, "[['a', 'b', 'c']]")? && !kind_accepts(.Triples, "[['a', 'b']]")?
+}
+
+test "the kind `Plates` accepts a list of tables" { assert kind_accepts(.Plates, "[{ a = [1, 2] }]")? && kind_accepts(.Plates, "[]")? }
+
+test "the kind `Plates` refuses an empty table, a number, and a table that is not in a list" {
+    for text in ["[{}]", "[1]", "{ a = [1, 2] }"] { assert !kind_accepts(.Plates, text)? }
+}
+
+test "the kinds of the guide accept a list of tables" {
+    for kind in [Kind.GuidePages, Kind.GuideBlocks] { assert kind_accepts(kind, "[{}, { a = 1 }]")? }
+}
+
+test "the kinds of the guide refuse a table that is not in a list, and a list with a text" {
+    for kind in [Kind.GuidePages, Kind.GuideBlocks] { assert !kind_accepts(kind, "{}")? && !kind_accepts(kind, "['a']")? }
+}
+
+test "each kind has its text for an error message" {
+    let all: Vec<Kind> = [.Text, .Whole, .Number, .Size, .Flag, .Color, .Camera, .Point, .Texts, .Numbers, .Choice, .Choices, .Group, .Factors, .Pairs, .Triples, .Plates, .GuidePages, .GuideBlocks]
+    assert [kind_text(k) for k in all] == [
+        "a string", "a whole number", "a number", "a number or a string", "true or false", "a colour \"#rrggbb\"", "[azimuth, elevation]", "[x, y, z]",
+        "a list of strings", "a list of numbers", "one of the permitted values", "a list", "a table", "a table of item name = number",
+        "a list of rows with 2 strings", "a list of rows with 3 strings", "a list of tables of talisman name = position", "a list of tables", "a list of tables",
+    ]
+}

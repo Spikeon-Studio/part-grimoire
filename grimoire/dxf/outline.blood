@@ -1,0 +1,108 @@
+/// The outlines of a printed part.
+namespace grimoire
+
+/// `SHADOW` is the outline from above. `BED` is the outline of the first layer, `bed_lift` mm above the bottom.
+pub fn outline_dxf(solid: badbloodcad.Solid, bed_lift: f64) -> str needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    dxf_text(outline_layers(solid, bed_lift)?)
+}
+
+priv fn outline_layers(solid: badbloodcad.Solid, bed_lift: f64) -> Vec<Layer> needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let bottom = solid.bounds()?.z0
+    [
+        Layer { name: "SHADOW", color: 7, loops: solid.project()?.to_polygons()? },
+        Layer { name: "BED", color: 1, loops: solid.slice(bottom + bed_lift)?.to_polygons()? },
+    ]
+}
+
+/// The largest x of the loops. For the tests.
+priv fn largest_x(loops: Vec<Vec<(f64, f64)>>) -> f64 {
+    let out: f64 = -1e9
+    for l in loops { for p in l { out = std.f64.max(out, p.0) } }
+    out
+}
+
+/// A plate of 30 x 20 x 4 mm with a hole. Its bottom is at z = 7. For the tests.
+priv fn dxf_test_plate() -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let hole = badbloodcad.cylinder(h: 4.0, d: 6.0)?.translate(x: 15.0, y: 10.0, z: 7.0)?
+    badbloodcad.cube(30.0, 20.0, 4.0)?.translate(z: 7.0)?.cut(hole)?
+}
+
+/// The outline layers of the plate. For the tests.
+priv fn dxf_plate_layers() -> Vec<Layer> needs { badbloodcad.Kernel } fails { badbloodcad.Error } { outline_layers(dxf_test_plate()?, 0.05)? }
+
+test "the first outline layer has the name SHADOW" {
+    provide { badbloodcad.Kernel.Exact } {
+        let layers = dxf_plate_layers()?
+        assert layers[0].name == "SHADOW"
+    }
+}
+
+test "the shadow of an outline has the color 7" {
+    provide { badbloodcad.Kernel.Exact } {
+        let layers = dxf_plate_layers()?
+        assert layers[0].color == 7
+    }
+}
+
+test "the second outline layer has the name BED" {
+    provide { badbloodcad.Kernel.Exact } {
+        let layers = dxf_plate_layers()?
+        assert layers[1].name == "BED"
+    }
+}
+
+test "the bed layer of an outline has the color 1" {
+    provide { badbloodcad.Kernel.Exact } {
+        let layers = dxf_plate_layers()?
+        assert layers[1].color == 1
+    }
+}
+
+test "the shadow of a plate with a hole has two loops" {
+    provide { badbloodcad.Kernel.Exact } { assert dxf_plate_layers()?[0].loops.len() == 2 }
+}
+
+test "the bed layer of a plate with a hole has two loops" {
+    provide { badbloodcad.Kernel.Exact } { assert dxf_plate_layers()?[1].loops.len() == 2 }
+}
+
+test "the shadow of a plate has the width of the plate" {
+    provide { badbloodcad.Kernel.Exact } { assert std.f64.abs(largest_x(dxf_plate_layers()?[0].loops) - 30.0) < 1e-6 }
+}
+
+test "the bed layer of a plate has the width of the plate" {
+    provide { badbloodcad.Kernel.Exact } { assert std.f64.abs(largest_x(dxf_plate_layers()?[1].loops) - 30.0) < 1e-6 }
+}
+
+test "the outline file of a plate with a hole has two polylines for each layer" {
+    provide { badbloodcad.Kernel.Exact } {
+        let plate = dxf_test_plate()?
+        assert [v.clone() for v in values_of(outline_dxf(plate, 0.05)?, "0") if v == "LWPOLYLINE"].len() == 4
+    }
+}
+
+/// A cone with a radius of 5 mm at its bottom and 15 mm at its top, 10 mm above it. For the tests.
+priv fn dxf_test_cone() -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } { badbloodcad.conic(h: 10.0, d1: 10.0, d2: 30.0)? }
+
+test "the shadow of a cone is as wide as its top" {
+    provide { badbloodcad.Kernel.Exact } {
+        let layers = outline_layers(dxf_test_cone()?, 0.5)?
+        assert std.f64.abs(largest_x(layers[0].loops) - 15.0) < 0.1
+    }
+}
+
+test "the bed layer of a cone is as wide as the cone at the bed lift" {
+    provide { badbloodcad.Kernel.Exact } {
+        let layers = outline_layers(dxf_test_cone()?, 0.5)?
+        assert std.f64.abs(largest_x(layers[1].loops) - 5.5) < 0.1
+    }
+}
+
+test "the outline file of a cone has its bed layer at the bed lift of the caller" {
+    provide { badbloodcad.Kernel.Exact } {
+        let bed = read_dxf(outline_dxf(dxf_test_cone()?, 2.0)?, layer: "BED")?
+        assert std.f64.abs(largest_x(bed) - 7.0) < 0.1
+    }
+}
+
+test "the largest x of two loops is in one of their points" { assert largest_x([[(1.0, 9.0), (3.0, 0.0)], [(2.0, 0.0)]]) == 3.0 }

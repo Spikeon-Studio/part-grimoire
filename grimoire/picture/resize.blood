@@ -1,0 +1,86 @@
+/// Change the size of a picture with the package `image`.
+namespace grimoire
+
+/// The picture with a different size. The result has the bytes of the method LANCZOS of the Python library Pillow.
+priv fn resize(p: Picture, width: u64, height: u64) -> Picture fails { Error } {
+    if p.width == width && p.height == height { return p.clone() }
+    try { picture_of(image.resample(image_of(p), width.to_u32(), height.to_u32(), .Lanczos)?) } catch { e => fail Error { message: "can not make a picture with $width × $height pixels: $e" } }
+}
+
+/// A small PNG picture for a chat: its longer side is at most `size` pixels. The function does not make a picture larger.
+pub fn small_picture(bytes: [u8], name: str, size: u64) -> Vec<u8> fails { Error } {
+    let p = read_picture(bytes, name)?
+    let longer = std.num.max(p.width, p.height)
+    if longer <= size { return png_bytes(p)? }
+    let part = size.to_f64() / longer.to_f64()
+    let (width, height) = (std.f64.round_ties_even(p.width.to_f64() * part).to_u64(), std.f64.round_ties_even(p.height.to_f64() * part).to_u64())
+    png_bytes(resize(p, std.num.max(width, 1), std.num.max(height, 1))?)?
+}
+
+/// A picture with different values in its pixels. For the tests.
+priv fn resize_test_picture(width: u64, height: u64) -> Picture {
+    let pixels: Vec<u8> = []
+    for i in 0..height { for j in 0..width { for k in 0..4u64 { pixels.push(((i * 37 + j * 91 + k * 53 + i * j % 17 * 9) % 256).to_u8()) } } }
+    Picture { width, height, pixels }
+}
+
+test "a picture that becomes smaller has the new size" {
+    let p = resize(resize_test_picture(12, 10), 6, 5)?
+    assert p.width == 6 && p.height == 5
+}
+
+test "a picture that becomes smaller has the same bytes as in Pillow" {
+    let want: Vec<u8> = [
+        70, 114, 150, 163, 121, 121, 134, 138, 87, 138, 109, 105, 116, 84, 131, 118, 102, 113, 129, 142, 104, 94, 136, 105,
+        111, 115, 139, 121, 112, 96, 151, 158, 177, 111, 114, 96, 109, 93, 109, 112, 173, 105, 119, 94, 163, 83, 144, 134,
+        108, 132, 134, 110, 83, 118, 150, 161, 99, 147, 155, 126, 118, 124, 136, 133, 144, 101, 136, 161, 159, 104, 117, 147,
+        82, 87, 87, 105, 93, 100, 142, 147, 111, 74, 123, 140, 51, 96, 115, 135, 52, 125, 117, 130, 94, 147, 135, 154,
+        104, 80, 135, 168, 100, 95, 103, 91, 102, 85, 109, 105, 108, 118, 132, 110, 111, 79, 139, 119, 62, 99, 118, 148,
+    ]
+    assert resize(resize_test_picture(12, 10), 6, 5)?.pixels == want
+}
+
+test "a picture that becomes larger has the same bytes as in Pillow" {
+    let want: Vec<u8> = [
+        0, 26, 73, 136, 38, 87, 150, 207, 93, 149, 208, 255, 132, 202, 168, 183, 145, 255, 9, 77, 25, 94, 75, 122, 0, 48, 121, 179,
+        10, 48, 97, 164, 27, 87, 153, 178, 80, 138, 208, 180, 200, 170, 158, 121, 227, 132, 45, 102, 81, 102, 123, 175, 32, 96, 158, 233,
+        38, 85, 139, 217, 30, 106, 159, 144, 86, 184, 238, 47, 255, 19, 67, 53, 219, 43, 95, 152, 115, 108, 162, 220, 67, 142, 195, 248,
+        61, 112, 175, 249, 80, 141, 158, 162, 193, 255, 47, 54, 140, 96, 66, 100, 94, 65, 134, 186, 99, 112, 181, 149, 114, 189, 235, 105,
+        71, 123, 190, 255, 103, 153, 157, 185, 181, 232, 45, 100, 66, 140, 89, 154, 17, 94, 151, 194, 41, 115, 192, 86, 255, 255, 255, 1,
+    ]
+    assert resize(resize_test_picture(4, 3), 7, 5)?.pixels == want
+}
+
+test "a picture that keeps its size keeps its bytes" {
+    let p = Picture { width: 1, height: 1, pixels: [7, 8, 9, 100] }
+    assert resize(p, 1, 1)?.pixels == [7, 8, 9, 100]
+}
+
+/// The small picture of a white picture with this size. For the tests.
+priv fn resize_white(width: u64, height: u64, size: u64) -> Picture fails { Error } {
+    let file = png_bytes(Picture { width, height, pixels: Vec.filled(4 * width * height, 255) })?
+    read_picture(small_picture(file[..], "a", size)?[..], "a")?
+}
+
+test "the small picture of a wide picture has the size on its width" {
+    let small = resize_white(40, 20, 10)?
+    assert small.width == 10 && small.height == 5
+}
+
+test "the small picture of a high picture has the size on its height" {
+    let small = resize_white(20, 40, 10)?
+    assert small.width == 5 && small.height == 10
+}
+
+test "the small picture of a white picture is white" { assert resize_white(40, 20, 10)?.pixels[0] == 255 }
+
+test "a small picture is not larger than the picture" { assert resize_white(40, 20, 100)?.width == 40 }
+
+test "a small picture has 1 pixel or more on its height" { assert resize_white(40, 20, 1)?.height == 1 }
+
+test "a small picture has 1 pixel or more on its width" { assert resize_white(20, 40, 1)?.width == 1 }
+
+test "the error for a small picture has the name of the file" {
+    let .Err(e) = try small_picture([], "lid.png", 10) else { assert false }
+    assert e.message.starts_with("lid.png is not a picture")
+}

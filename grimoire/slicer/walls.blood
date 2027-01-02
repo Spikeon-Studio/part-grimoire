@@ -1,0 +1,67 @@
+/// The check of the print files: each one must use the wall generator Arachne.
+namespace grimoire
+
+priv const PROJECT_SETTINGS: str = "Metadata/project_settings.config"
+
+/// Make sure that a print file from the slicer uses Arachne. `process` is the process settings that the slicer read. If
+/// they name `wall_generator` as a change to the system preset, the print file must name it too.
+pub fn check_walls(f: PrintFile, label: str, process: Fields) fails { Error } {
+    let written = match try print_settings(f) {
+        .Ok(s) => s,
+        .Err(e) => fail Error { message: "can not read the settings in the print file from $label: ${e.message}" },
+    }
+    if written.text_of("wall_generator") != .Some(WALLS) {
+        fail Error { message: "$label wrote a print file with wall_generator = ${shown_json(written.get("wall_generator"))}, not 'arachne'" }
+    }
+    if names_walls(process) && !names_walls(written) { fail Error { message: "$label wrote a print file that does not name wall_generator in different_settings_to_system" } }
+}
+
+/// The settings in a print file.
+pub fn print_settings(f: PrintFile) -> Fields fails { Error } { Fields.parse(f.bytes(PROJECT_SETTINGS)?[..], PROJECT_SETTINGS)? }
+
+priv fn names_walls(f: Fields) -> bool { (f.text_of("different_settings_to_system") ?? "").split(";").any({ k => k == "wall_generator" }) }
+
+/// The error of the check for these settings in the print file. For the tests.
+priv fn walls_message(settings: str) -> str fails { Error } {
+    let process = test_fields("{\"different_settings_to_system\": [\"a;wall_generator\", \"\", \"\"]}")?
+    let files: Vec<(str, str)> = if settings.is_empty() { [] } else { [(PROJECT_SETTINGS, settings.clone())] }
+    if (try check_walls(test_print_file(files)?, "Fake Slicer", process)) is .Err(e) { e.message.clone() } else { "" }
+}
+
+test "a print file with Arachne that names the wall generator is correct" {
+    assert walls_message("{\"wall_generator\": \"arachne\", \"different_settings_to_system\": [\"wall_generator\", \"\", \"\"]}")? == ""
+}
+
+test "a print file with a classic wall generator is an error" {
+    assert walls_message("{\"wall_generator\": \"classic\", \"different_settings_to_system\": [\"wall_generator\", \"\", \"\"]}")? == "Fake Slicer wrote a print file with wall_generator = 'classic', not 'arachne'"
+}
+
+test "a print file with null as the wall generator is an error" {
+    assert walls_message("{\"wall_generator\": null, \"different_settings_to_system\": [\"wall_generator\", \"\", \"\"]}")? == "Fake Slicer wrote a print file with wall_generator = None, not 'arachne'"
+}
+
+test "a print file without a wall generator is an error" {
+    assert walls_message("{\"different_settings_to_system\": [\"wall_generator\", \"\", \"\"]}")? == "Fake Slicer wrote a print file with wall_generator = None, not 'arachne'"
+}
+
+test "a print file without project settings is an error" {
+    assert walls_message("")? == "can not read the settings in the print file from Fake Slicer: can not read Metadata/project_settings.config in the 3MF file"
+}
+
+test "a print file with Arachne and without a list of changes is an error" {
+    assert walls_message("{\"wall_generator\": \"arachne\"}")? == "Fake Slicer wrote a print file that does not name wall_generator in different_settings_to_system"
+}
+
+test "a print file with Arachne and with an empty list of changes is an error" {
+    assert walls_message("{\"wall_generator\": \"arachne\", \"different_settings_to_system\": [\"\", \"\", \"\"]}")? == "Fake Slicer wrote a print file that does not name wall_generator in different_settings_to_system"
+}
+
+test "a system preset with Arachne needs no name in the print file" {
+    let f = test_print_file([(PROJECT_SETTINGS, "{\"wall_generator\": \"arachne\"}")])?
+    check_walls(f, "L", test_fields("{\"different_settings_to_system\": [\"\", \"\", \"\"]}")?)?
+}
+
+test "the settings of a print file have its wall generator" {
+    let f = test_print_file([(PROJECT_SETTINGS, "{\"wall_generator\": \"arachne\"}")])?
+    assert print_settings(f)?.text_of("wall_generator") == .Some("arachne")
+}

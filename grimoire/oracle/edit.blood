@@ -1,0 +1,223 @@
+/// Change the rubric for the glass. The comments of the file stay.
+namespace grimoire
+
+/// One key of the rubric, and its new value. `null` and an empty text remove the key.
+priv struct RubricChange {
+    /// The names of the tables around the key.
+    priv tables: Vec<str>
+    priv key: str
+    priv value: std.json.Value
+}
+
+priv fn RubricChange.is_empty(c: RubricChange) -> bool { c.value.is_null() || c.value.as_str() == .Some("") }
+
+/// Make sure that the glass can change the key. It can also remove a rite.
+priv fn RubricChange.check(c: RubricChange) fails { Error } {
+    let is_rite = c.tables == ["rites"] && c.value.is_null()
+    if !is_rite && !editable(c.tables).contains(c.key) { fail Error { message: "the glass cannot change ${std.text.join(c.tables, ".")}.${c.key}" } }
+}
+
+priv fn read_change_of(v: std.json.Value) -> RubricChange fails { Error } {
+    let names: Vec<str> = []
+    if v.get_view("path") is .Some(path) { for i in 0..path.len() { names.push(if path.at_view(i) is .Some(item) { item.as_str() ?? "" } else { "" }) } }
+    let key = names.pop() ?? ""
+    if names.is_empty() || names.len() > 2 || key.is_empty() || names.any({ n => n.is_empty() }) {
+        fail Error { message: "${v.encode()}: a change needs a path of 2 or 3 names" }
+    }
+    let value = parsed(if v.get_view("value") is .Some(x) { x.encode() } else { "null" })
+    let out = RubricChange { tables: names, key, value }
+    out.check()?
+    out
+}
+
+/// The text of a rubric in JSON after one change.
+priv fn RubricChange.apply_json(c: RubricChange, text: str) -> str {
+    let names = c.tables.clone()
+    names.push(c.key.clone())
+    let new = json_with(parsed(text), names, if c.is_empty() { .Null } else { c.value.clone() })
+    let out: Option<str> = try std.json.format_pretty(new)
+    "${out ?? new}\n"
+}
+
+/// The text of a rubric in TOML after one change.
+priv fn RubricChange.apply(c: RubricChange, text: str) -> str fails { Error } {
+    let names = c.tables.clone()
+    names.push(c.key.clone())
+    let path = std.bytes.Bytes.new()
+    toml.write_toml_key_path(mut path, names)
+    let key = path.to_str() ?? ""
+    let op: toml.EditOp = if c.is_empty() {
+        .Del { path: key, if_exists: true }
+    } else if c.value.as_str() is .Some(new) {
+        .Set { path: key, raw_value: new, as_string: true }
+    } else {
+        .Set { path: key, raw_value: toml_value(c.value), as_string: false }
+    }
+    match try toml.edit(text, [op]) {
+        .Ok(out) => out,
+        .Err(_) => fail Error { message: "can not change ${std.text.join(names, ".")} in the rubric" },
+    }
+}
+
+/// A number, true or false, or a list of texts as TOML.
+priv fn toml_value(v: std.json.Value) -> str {
+    if !v.is_array() { return v.encode() }
+    let items: Vec<str> = []
+    for i in 0..v.len() { if v.at_view(i) is .Some(item) { items.push(item.encode()) } }
+    "[${std.text.join(items, ", ")}]"
+}
+
+/// Change the rubric, and read it again. After an error the file has its old text.
+pub fn Oracle.change_rubric(mut o: Oracle, changes: Vec<RubricChange>) needs { badbloodcad.Kernel, std.sys.Fs } fails { Error, badbloodcad.Error } {
+    let old = read_text(o.file)?
+    let text = old.clone()
+    for c in changes { text = if o.file.ends_with(".json") { c.apply_json(text) } else { c.apply(text)? } }
+    write_work_file(o.file, std.bytes.of_str(text))?
+    try { o.load()? } catch {
+        Error { message } => {
+            write_work_file(o.file, std.bytes.of_str(old))?
+            fail Error { message }
+        }
+        badbloodcad.Error { op, message } => {
+            write_work_file(o.file, std.bytes.of_str(old))?
+            fail badbloodcad.Error { op, message }
+        }
+    }
+}
+
+/// The rubric that the tests of a change use.
+priv const EDIT_RUBRIC: str = "# my notes\n[chapter]\nname = \"x\" # the name\ntitle = 'Old'\n\n[rites.lid]\ntext = \"a\"\n"
+
+/// The text of the rubric after a change, without the empty lines at its end. For the tests.
+priv fn edit_text(change: str) -> str fails { Error } { std.text.trim(test_change(change)?.apply(EDIT_RUBRIC)?).clone() }
+
+/// The tables of the rubric after a change. For the tests.
+priv fn edit_tables(change: str) -> Vec<toml.Entry> fails { Error, toml.Error } { entries_of(test_change(change)?.apply(EDIT_RUBRIC)?)? }
+
+test "a new title replaces only the old title" {
+    let want = "# my notes\n[chapter]\nname = \"x\" # the name\ntitle = \"A \\\"new\\\" one\"\n\n[rites.lid]\ntext = \"a\"\n"
+    assert edit_text("{\"path\": [\"chapter\", \"title\"], \"value\": \"A \\\"new\\\" one\"}")? == std.text.trim(want)
+}
+
+test "an empty title removes the title" {
+    let want = "# my notes\n[chapter]\nname = \"x\" # the name\n\n[rites.lid]\ntext = \"a\"\n"
+    assert edit_text("{\"path\": [\"chapter\", \"title\"], \"value\": \"\"}")? == std.text.trim(want)
+}
+
+test "`null` for a key that is not in the rubric changes nothing" { assert edit_text("{\"path\": [\"chapter\", \"author\"], \"value\": null}")? == std.text.trim(EDIT_RUBRIC) }
+
+test "`null` for a key of a rite that is not in the rubric changes nothing" { assert edit_text("{\"path\": [\"rites\", \"none\", \"title\"], \"value\": null}")? == std.text.trim(EDIT_RUBRIC) }
+
+test "`null` for a rite removes its table" {
+    let want = "# my notes\n[chapter]\nname = \"x\" # the name\ntitle = 'Old'\n"
+    assert edit_text("{\"path\": [\"rites\", \"lid\"], \"value\": null}")? == std.text.trim(want)
+}
+
+test "a new price adds the table of the reagent" {
+    let reagents = read_reagents(edit_tables("{\"path\": [\"reagents\", \"M2 screw\", \"price\"], \"value\": 2.5}")?, "r")?
+    assert reagents[0].name == "M2 screw" && reagents[0].price is .Some(p) && p.price == 2.5
+}
+
+test "a new list of hidden items goes into the table of the rite" {
+    let rites = read_rites(edit_tables("{\"path\": [\"rites\", \"lid\", \"hide\"], \"value\": [\"a\", \"b\"]}")?, "r")?
+    assert rites[0].hide == ["a", "b"] && rites[0].text == "a"
+}
+
+test "a new rite goes after the rites of the rubric" {
+    let rites = read_rites(edit_tables("{\"path\": [\"rites\", \"step-1\", \"after\"], \"value\": \"start\"}")?, "r")?
+    assert rites[1].key == "step-1" && rites[1].after == .Some("start")
+}
+
+test "a new table keeps the comment at the start of the rubric" { assert edit_text("{\"path\": [\"reagents\", \"M2 screw\", \"price\"], \"value\": 2.5}")?.starts_with("# my notes\n") }
+
+test "a change of a rubric in JSON keeps its other keys" {
+    let text = test_change("{\"path\": [\"chapter\", \"title\"], \"value\": \"New\"}")?.apply_json("{\"chapter\": {\"name\": \"x\", \"title\": \"Old\"}}")
+    assert text == "{\n  \"chapter\": {\n    \"name\": \"x\",\n    \"title\": \"New\"\n  }\n}\n"
+}
+
+test "an empty text removes the key of a rubric in JSON" {
+    assert test_change("{\"path\": [\"chapter\", \"title\"], \"value\": \"\"}")?.apply_json("{\"chapter\": {\"title\": \"Old\"}}") == "{\n  \"chapter\": {}\n}\n"
+}
+
+test "a number has the same text in TOML" { assert toml_value(parsed("2.5")) == "2.5" }
+
+test "a list of texts has its texts in quotes in TOML" { assert toml_value(parsed("[\"a\",\"b\"]")) == "[\"a\", \"b\"]" }
+
+test "an edit that breaks the rubric gives the error of the rubric" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        let answer = o.answer("{\"op\": \"edit\", \"changes\": [{\"path\": [\"reagents\", \"M2 screw\", \"pack\"], \"value\": 0}]}")
+        assert answer.contains("pack must be 1 or more")
+    }
+}
+
+test "an edit that breaks the rubric puts back the old file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        let before = read_text("/c/rubric.toml")?
+        let _ = o.answer("{\"op\": \"edit\", \"changes\": [{\"path\": [\"reagents\", \"M2 screw\", \"pack\"], \"value\": 0}]}")
+        assert read_text("/c/rubric.toml")? == before
+    }
+}
+
+test "a correct edit changes only its value in the file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        let before = read_text("/c/rubric.toml")?
+        o.change_rubric([test_change("{\"path\": [\"reagents\", \"M2 screw\", \"pack\"], \"value\": 25}")?])?
+        assert read_text("/c/rubric.toml")? == before.replace("pack = 50", "pack = 25")
+    }
+}
+
+test "a correct edit changes the rubric of the oracle" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        o.change_rubric([test_change("{\"path\": [\"reagents\", \"M2 screw\", \"pack\"], \"value\": 25}")?])?
+        assert o.rubric.reagents[0].price is .Some(p) && p.pack == 25
+    }
+}
+
+test "an edit with two changes does the two changes" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        o.change_rubric([test_change("{\"path\": [\"chapter\", \"title\"], \"value\": \"T\"}")?, test_change("{\"path\": [\"chapter\", \"author\"], \"value\": \"A\"}")?])?
+        assert o.rubric.chapter.title == "T" && o.rubric.chapter.author == "A"
+    }
+}
+
+priv fn test_change(text: str) -> RubricChange fails { Error } { read_change_of(parsed(text))? }
+
+/// The error for a change, or no text. For the tests.
+priv fn edit_error(text: str) -> str {
+    let .Err(e) = try test_change(text) else { return "" }
+    e.message
+}
+
+test "a change without a path is an error" { assert edit_error("{}").ends_with(": a change needs a path of 2 or 3 names") }
+
+test "a change that is a number is an error" { assert edit_error("3").ends_with(": a change needs a path of 2 or 3 names") }
+
+test "a change with a path of one name is an error" { assert edit_error("{\"path\": [\"chapter\"]}").ends_with(": a change needs a path of 2 or 3 names") }
+
+test "a change with a path of four names is an error" { assert edit_error("{\"path\": [\"a\", \"b\", \"c\", \"d\"]}").ends_with(": a change needs a path of 2 or 3 names") }
+
+test "a change with an empty name in its path is an error" { assert edit_error("{\"path\": [\"chapter\", \"\"]}").ends_with(": a change needs a path of 2 or 3 names") }
+
+test "a change with a number in its path is an error" { assert edit_error("{\"path\": [\"rites\", 3, \"title\"]}").ends_with(": a change needs a path of 2 or 3 names") }
+
+test "the error for a change without a path shows the change" { assert edit_error("{\"value\":7}").starts_with("{\"value\":7}: ") }
+
+test "a change has the names of the tables around its key" {
+    let c = test_change("{\"path\": [\"rites\", \"lid\", \"title\"], \"value\": \"T\"}")?
+    assert c.tables == ["rites", "lid"]
+}
+
+test "a change has the last name of its path as its key" {
+    let c = test_change("{\"path\": [\"rites\", \"lid\", \"title\"], \"value\": \"T\"}")?
+    assert c.key == "title"
+}
+
+test "a change has the value of the request" {
+    let c = test_change("{\"path\": [\"rites\", \"lid\", \"title\"], \"value\": \"T\"}")?
+    assert c.value.as_str() == .Some("T")
+}

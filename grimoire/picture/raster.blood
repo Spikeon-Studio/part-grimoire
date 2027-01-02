@@ -1,0 +1,135 @@
+/// The triangle that each pixel shows.
+namespace grimoire
+
+/// A pixel that shows no triangle.
+priv const NOTHING: u32 = 0xffffffff
+
+/// The triangle and the depth of each pixel.
+priv struct Raster {
+    priv width: u64
+    priv height: u64
+    priv shows: Vec<u32>
+    priv depth: Vec<f64>
+}
+
+/// Find the nearest triangle for each pixel. `scale` is the number of pixels for each pixel of the view.
+priv fn raster(all: Vec<Triangle>, view: View, scale: u64) -> Raster {
+    let (width, height) = (view.width * scale, view.height * scale)
+    let out = Raster { width, height, shows: Vec.filled(width * height, NOTHING), depth: Vec.filled(width * height, std.f64.INFINITY) }
+    let s = scale.to_f64()
+    for i in 0..all.len() {
+        let t = all[i]
+        let (p0, p1, p2) = (project(view, t.a), project(view, t.b), project(view, t.c))
+        let (x0, y0, x1, y1, x2, y2) = (p0.0 * s, p0.1 * s, p1.0 * s, p1.1 * s, p2.0 * s, p2.1 * s)
+        let area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
+        if std.f64.abs(area) < 1e-9 { continue }
+        let (left, right) = span(x0, x1, x2, width)
+        let (top, bottom) = span(y0, y1, y2, height)
+        let (z0, z1, z2) = (depth_of(view, t.a), depth_of(view, t.b), depth_of(view, t.c))
+        for y in top..bottom {
+            let gy = y.to_f64() + 0.5
+            for x in left..right {
+                let gx = x.to_f64() + 0.5
+                let b1 = ((gx - x0) * (y2 - y0) - (x2 - x0) * (gy - y0)) / area
+                let b2 = ((x1 - x0) * (gy - y0) - (gx - x0) * (y1 - y0)) / area
+                let b0 = 1.0 - b1 - b2
+                if b0 < 0.0 || b1 < 0.0 || b2 < 0.0 { continue }
+                let z = b0 * z0 + b1 * z1 + b2 * z2
+                let at = y * width + x
+                if z < out.depth[at] {
+                    out.depth[at] = z
+                    out.shows[at] = i.to_u32()
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The first pixel of a triangle and the pixel after the last one, in one direction of the picture.
+priv fn span(a: f64, b: f64, c: f64, size: u64) -> (u64, u64) {
+    let low = std.f64.max(std.f64.min(a, std.f64.min(b, c)), 0.0)
+    let high = std.f64.max(a, std.f64.max(b, c)) + 1.0
+    if high <= 0.0 || low >= size.to_f64() { return (0, 0) }
+    (low.to_u64(), if high >= size.to_f64() { size } else { high.to_u64() })
+}
+
+/// The item that each pixel shows, or `NOTHING`.
+priv fn items_of(r: Raster, all: Vec<Triangle>) -> Vec<u32> { [if t == NOTHING { NOTHING } else { all[t.to_u64()].item } for t in r.shows] }
+
+priv fn count(items: Vec<u32>, item: u32) -> u64 {
+    let n: u64 = 0
+    for i in items { if i == item { n += 1 } }
+    n
+}
+
+/// The view of the test scene that the Python version uses for its numbers.
+priv fn test_view() -> View { view_of(scene_points(test_figures(), [test_scene()]), (-50.0, 30.0), size: 60.0) }
+
+test "the raster has the size of the view times the scale" {
+    let all = triangles(test_figures(), test_scene())?
+    let r = raster(all, test_view(), 2)
+    assert r.width == 84 && r.height == 120
+}
+
+test "the raster of the test scene has the empty pixels of the Python version" {
+    let all = triangles(test_figures(), test_scene())?
+    let r = raster(all, test_view(), 2)
+    let items = items_of(r, all)
+    assert count(items, NOTHING) == 8253
+}
+
+test "the raster of the test scene has the pixels of the large block of the Python version" {
+    let all = triangles(test_figures(), test_scene())?
+    let r = raster(all, test_view(), 2)
+    let items = items_of(r, all)
+    assert count(items, 0) == 1577
+}
+
+test "the raster of the test scene has the pixels of the small block of the Python version" {
+    let all = triangles(test_figures(), test_scene())?
+    let r = raster(all, test_view(), 2)
+    let items = items_of(r, all)
+    assert count(items, 1) == 250
+}
+
+test "the raster of the test scene has the depths of the Python version" {
+    let all = triangles(test_figures(), test_scene())?
+    let r = raster(all, test_view(), 2)
+    let sum: f64 = 0.0
+    for z in r.depth { if z < 1.0 { sum += z } }
+    assert std.f64.abs(sum - 615.9567770768547) < 1e-6
+}
+
+/// The test scene with the small block at (0, -10, 0), in front of the large block. For the tests.
+priv fn raster_two_blocks() -> Scene { Scene { items: [Placed { figure: 0 }, Placed { figure: 1, shift: (-20.0, -10.0, 0.0) }] } }
+
+/// The items that the pixels show from the front: a picture of 100 x 100 pixels with 10 pixels for each mm. For the tests.
+priv fn raster_front_items() -> Vec<u32> fails { Error } {
+    let scene = raster_two_blocks()
+    let all = triangles(test_figures(), scene)?
+    let v = view_of(scene_points(test_figures(), [scene]), (0.0, 0.0), size: 100.0, margin: 0.0)
+    items_of(raster(all, v, 1), all)
+}
+
+test "the raster from the front has 100 x 100 pixels" { assert raster_front_items()?.len() == 10000 }
+
+test "a block of 4 mm in front of a different block shows 40 x 40 pixels" { assert count(raster_front_items()?, 1) == 1600 }
+
+test "a block behind a different block shows only the other pixels" { assert count(raster_front_items()?, 0) == 8400 }
+
+test "the pixel at the bottom left shows the block in front" { assert raster_front_items()?[99 * 100] == 1 }
+
+test "the pixel at the top left shows the block behind" { assert raster_front_items()?[0] == 0 }
+
+test "the span of a triangle has the first pixel and the pixel after the last one" { assert span(2.5, 7.1, 4.0, 100) == (2, 8) }
+
+test "the span of a triangle stays in the picture" { assert span(-3.0, 50.0, 2.0, 40) == (0, 40) }
+
+test "a triangle before the first pixel has an empty span" { assert span(-3.0, -2.0, -5.0, 40) == (0, 0) }
+
+test "a triangle after the last pixel has an empty span" { assert span(41.0, 50.0, 45.0, 40) == (0, 0) }
+
+test "the span of a triangle can end at its first corner" { assert span(7.1, 4.0, 2.5, 100) == (2, 8) }
+
+test "the span of a triangle can start at its second corner and end at its third corner" { assert span(4.0, 2.5, 7.1, 100) == (2, 8) }

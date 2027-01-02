@@ -1,0 +1,155 @@
+/// Build and start the program that answers the requests of the scrying glass.
+namespace grimoire_cli
+
+/// Build the program of a chapter, start it, and wait until it read the chapter. The filters of the options select the aspect.
+pub fn open_supervisor(o: Options) -> Supervisor needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { grimoire.Error } {
+    let chapter = read_chapter(o.chapter)?
+    check_options(o, chapter)?
+    let aspect = select_jobs(chapter.rubric, o.filters, "")?[0].aspect
+    let code = code_of(chapter)?
+    let program = make_program(numbered(o, 1), chapter)?
+    let child = start_oracle(o, chapter, program, aspect)?
+    Supervisor { o: o.clone(), chapter, program, code, count: 1, aspect, child: .Some(move child) }
+}
+
+/// The options with their own workspace for the program `n`.
+priv fn numbered(o: Options, n: u64) -> Options { Options { work: "${o.work}/$n", ..o.clone() } }
+
+/// All the code of the program. If it is the same, the compiler does not have to run again.
+priv fn code_of(c: Chapter) -> str fails { grimoire.Error } {
+    std.text.join([page_program(plan_of(c.rubric, c.sources, c.name)?), std.text.join(["${s.path}\u{0}${s.text}" for s in c.sources], "\u{0}")], "\u{0}")
+}
+
+/// Write a chapter with one axis on the real disk, and give the options for it. For the tests.
+priv fn oracle_chapter(folder: str) -> Options needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    write_test_file("$folder/rubric.toml", "[chapter]\nname = \"x\"\nversion = \"1\"\nincantation = \"x.blood\"\n[aspects]\nn = [1, 2]\n[page]\noutputs = [\"stl\", \"manifestation\"]\n[manifestation]\nprinter = \"P\"\n")?
+    write_test_file("$folder/x.blood", CHAPTER_CODE)?
+    Options {
+        chapter: folder.clone(), out: "", force: false, allow_mesh: false, filters: [], limits: Limits { seconds: 60, gigabytes: 8 },
+        home: std.sys.Env.var("GRIMOIRE_HOME") ?? "", work: "$folder.work",
+    }
+}
+
+priv const CHAPTER_CODE: str = "namespace x\n\npub struct Aspect { pub n: i64 }\n\npub fn talismans(a: Aspect) -> grimoire.Talismans needs { badbloodcad.Kernel } fails { badbloodcad.Error } {\n    grimoire.Talismans.of([(\"a\", badbloodcad.cube(a.n.to_f64(), 1.0, 1.0)?)])\n}\n"
+
+/// Open a supervisor, and stop it. For the tests of the errors.
+priv fn open_message(o: Options) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { grimoire.Error } {
+    let s = open_supervisor(o)?
+    (move s).stop()
+}
+
+test "each program of a chapter has its own workspace in the folder of the glass" {
+    let o = numbered(Options { chapter: "/d", ..small_cast() }, 2)
+    assert o.work == "/w/2"
+    assert o.chapter == "/d"
+}
+
+/// The code of the program for the chapter `/c` with this rubric and this incantation.
+priv fn code_in_test(rubric: str, incantation: str) -> str fails { grimoire.Error, std.sys.IoError } {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_test_file("/c/rubric.toml", "[chapter]\nname = \"x\"\nversion = \"1\"\nincantation = \"x.blood\"\n$rubric")?
+        write_test_file("/c/x.blood", incantation)?
+        code_of(read_chapter("/c")?)?
+    }
+}
+
+test "a change of the incantation changes the code of the program" {
+    let code = "namespace x\npub fn talismans() {}\n"
+    assert code_in_test("", code)? != code_in_test("", "$code\n")?
+}
+
+test "the code of the program calls the functions in the namespace of the chapter" {
+    assert code_in_test("", "namespace x.y\npub fn talismans() {}\n")?.contains("    x.y.talismans(")
+}
+
+test "a change of the kernel changes the code of the program" {
+    let code = "namespace x\npub fn talismans() {}\n"
+    assert code_in_test("", code)? != code_in_test("engine = \"manifold\"\n", code)?
+}
+
+test "a change of a text in the rubric does not change the code of the program" {
+    let code = "namespace x\npub fn talismans() {}\n"
+    assert code_in_test("", code)? == code_in_test("title = \"y\"\n", code)?
+}
+
+test "the renderer gl is an error for the glass" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.Process.Test, std.sim.SimClockStore(), std.sim.SimClock, std.sys.Stdio.Capture } {
+        let .Err(e) = try open_message(Options { renderer: "gl", ..oracle_chapter("/c")? }) else { assert false }
+        assert e.message.contains("there is only the renderer 'soft'")
+    }
+}
+
+test "filters that agree with no aspect are an error for the glass" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.Process.Test, std.sim.SimClockStore(), std.sim.SimClock, std.sys.Stdio.Capture } {
+        let .Err(e) = try open_message(Options { filters: [("n", "3")], ..oracle_chapter("/c")? }) else { assert false }
+        assert e.message == "no aspect agrees with n=3"
+    }
+}
+
+test "a chapter with an error in the selected aspect does not start with the real compiler" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        let o = oracle_chapter(folder)?
+        write_test_file("$folder/x.blood", CHAPTER_CODE.replace("a.n.to_f64()", "(2 - a.n).to_f64()"))?
+        let .Err(e) = try open_message(Options { filters: [("n", "2")], ..o }) else { assert false }
+        assert e.message.starts_with("cube: ")
+        remove_folder(folder)?
+        remove_folder("$folder.work")?
+    }
+}
+
+test "the glass changes its aspect, casts it, and reloads a changed chapter with the real compiler" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        let o = oracle_chapter(folder)?
+        let s = open_supervisor(o)?
+        let result = try check_requests(mut s, folder)
+        (move s).stop()
+        assert result is .Ok(_)
+        remove_folder(folder)?
+        remove_folder("$folder.work")?
+    }
+}
+
+priv fn check_requests(mut s: Supervisor, folder: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { std.sys.IoError } {
+    assert s.answer("{\"id\": 1, \"op\": \"views\"}").contains("\"aspect\":{\"n\":\"1\"}")
+    assert s.answer("{").starts_with("{\"id\":null,\"ok\":false")
+    assert s.answer("{\"id\": 2, \"op\": \"aspect\", \"aspect\": {\"n\": \"2\"}}").contains("\"aspect\":{\"n\":\"2\"}")
+    assert s.answer("{\"id\": 3, \"op\": \"aspect\", \"aspect\": {\"n\": 5}}") == "{\"id\":3,\"ok\":false,\"error\":\"no aspect agrees with n=5\"}"
+    // the cast makes only the page of this aspect, and it makes no print file
+    std.sys.Stdio.CaptureControl.clear_stdout()
+    let after = s.answer("{\"id\": 4, \"op\": \"cast\", \"all\": false}")
+    assert after.starts_with("{\"id\":4,\"ok\":true,\"data\":{\"pages\":[\"$folder/pages/x--n-2\"],\"title\":\"x\"")
+    assert after.contains("\"aspect\":{\"n\":\"2\"}")
+    assert grimoire.is_file("$folder/pages/x--n-2/parts/a.stl")
+    assert !std.sys.Fs.exists("$folder/pages/x--n-1")?
+    let events = std.text.from_utf8_lossy(std.sys.Stdio.CaptureControl.stdout_bytes()[..])
+    assert events.contains("{\"id\":4,\"event\":\"log\",\"text\":\"compile the incantation — done\"}\n")
+    assert events.split("\n").all({ l => l.is_empty() || l.starts_with("{\"id\":4,") })
+    // a reload with the same code does not compile, and a reload with an error keeps the old program
+    assert s.answer("{\"id\": 5, \"op\": \"reload\"}").contains("\"key\":\"talisman:a\"")
+    assert s.count == 1
+    write_test_file("$folder/x.blood", CHAPTER_CODE.replace("\"a\"", "\"b\""))?
+    assert s.answer("{\"id\": 6, \"op\": \"reload\"}").contains("\"key\":\"talisman:b\"")
+    assert s.count == 2
+    write_test_file("$folder/x.blood", CHAPTER_CODE.replace("cube(", "cub("))?
+    assert s.answer("{\"id\": 7, \"op\": \"reload\"}").contains("the chapter does not compile\\n")
+    assert s.answer("{\"id\": 8, \"op\": \"views\"}").contains("\"key\":\"talisman:b\"")
+}
+
+test "an aspect with an error keeps the old program, and a program that stopped starts again, with the real compiler" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        let o = oracle_chapter(folder)?
+        // the aspect 2 has an error
+        write_test_file("$folder/x.blood", CHAPTER_CODE.replace("a.n.to_f64()", "(2 - a.n).to_f64()"))?
+        let s = open_supervisor(o)?
+        assert s.answer("{\"id\": 1, \"op\": \"aspect\", \"aspect\": {\"n\": \"2\"}}").starts_with("{\"id\":1,\"ok\":false,\"error\":\"cube: ")
+        assert s.answer("{\"id\": 2, \"op\": \"views\"}").contains("\"aspect\":{\"n\":\"1\"}")
+        if std.mem.replace(mut s.child, .None) is .Some(old) { (move old).stop() }
+        assert s.answer("{\"id\": 3, \"op\": \"views\"}").contains("\"ok\":true")
+        (move s).stop()
+        remove_folder(folder)?
+        remove_folder("$folder.work")?
+    }
+}

@@ -1,0 +1,125 @@
+/// The hole for a magnet, and the closed pocket of an entrapped magnet.
+namespace grimoire
+
+/// The solid to remove from each talisman around the magnet.
+pub fn Magnet.cut(m: Magnet) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let tool = if m.mount == .Entrapped { pocket_solid(magnet_pocket(m))? } else { press_fit_hole(m.size.d, m.recess + m.size.h + m.gaps.depth, m.direction, m.gaps)? }
+    into_face(tool, m.at, m.direction)?
+}
+
+priv fn magnet_pocket(m: Magnet) -> Pocket {
+    Pocket { shape: .Circle, width: m.size.d + m.gaps.pocket, from: m.recess, to: m.recess + m.size.h + m.gaps.pocket, direction: m.direction }
+}
+
+/// The closed pocket of an entrapped magnet, for the pause of the print.
+pub fn Magnet.traps(m: Magnet) -> Vec<Trap> needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    if m.mount != .Entrapped { return [] }
+    [trap_of(m.size.name, magnet_pocket(m), m.at, m.parts()?)?]
+}
+
+test "the hole for a vertical 6x3 magnet agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(install_magnet("6x3", magnet_down())?.cut()?, 142.497264588, [-4.5, -4.5, 6.95, 4.5, 4.5, 11.0])?
+    }
+}
+
+test "the hole for a 6x3 magnet with a recess agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        let m = install_magnet("6x3", InstallMagnet { recess: 0.5, flip: true, ..magnet_down() })?
+        assert is_like(m.cut()?, 157.264896661, [-4.5, -4.5, 6.45, 4.5, 4.5, 11.0])?
+    }
+}
+
+test "the hole for a horizontal 6x3 magnet agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        let m = install_magnet("6x3", InstallMagnet { direction: (0.0, 1.0, 0.0), ..magnet_down() })?
+        assert is_like(m.cut()?, 149.200863244, [-4.5, -1.0, 5.5, 4.5, 3.05, 14.5])?
+    }
+}
+
+test "the hole for an imperial 1/4x1/8 magnet agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        let i = install_magnet("1/4x1/8", InstallMagnet { at: ORIGIN, system: .Imperial, ..magnet_down() })?
+        assert is_like(i.cut()?, 163.496115592, [-4.675, -4.675, -3.225, 4.675, 4.675, 1.0])?
+    }
+}
+
+test "the hole for a magnet is around its point on the face" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = install_magnet("6x3", InstallMagnet { at: (10.0, 20.0, 30.0), ..magnet_down() })?.cut()?.bounds()?
+        assert is_near(b.x0, 5.5) && is_near(b.y0, 15.5) && is_near(b.z1, 31.0)
+    }
+}
+
+test "the hole for an entrapped magnet agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(magnet_entrapped()?.cut()?, 124.320844914, [-3.2, -9.0, 4.8, 3.2, -5.6, 11.2])?
+    }
+}
+
+test "the closed pocket of an entrapped magnet agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(magnet_entrapped()?.traps()?[0].pocket, 124.320844914, [-3.2, -9.0, 4.8, 3.2, -5.6, 11.2])?
+    }
+}
+
+test "the skin around an entrapped magnet agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(magnet_entrapped()?.traps()?[0].skin, 90.769642627, [-3.7, -9.5, 4.3, 3.7, -5.1, 11.7])?
+    }
+}
+
+test "the closed pocket of a magnet has the name of the magnet" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert magnet_entrapped()?.traps()?[0].label == "6x3 mm magnet"
+    }
+}
+
+test "the closed pocket of a magnet has the two halves of the magnet" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert magnet_entrapped()?.traps()?[0].parts.len() == 2
+    }
+}
+
+test "the closed pocket of a magnet is 0.4 mm wider than the magnet" { assert magnet_pocket(magnet_entrapped()?).width == 6.4 }
+
+test "the closed pocket of a magnet has the direction of the magnet" { assert magnet_pocket(magnet_entrapped()?).direction == (0.0, 1.0, 0.0) }
+
+test "a press-fit magnet has no closed pocket, also with flip" {
+    provide { badbloodcad.Kernel.Exact } {
+        for m in magnet_flips()? { assert m.traps()?.is_empty() }
+    }
+}
+
+/// The box of the hole for a 6x3 magnet that goes down from the height 10. For the tests.
+priv fn magnet_hole_box(how: InstallMagnet) -> badbloodcad.Bounds needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    install_magnet("6x3", how)?.cut()?.bounds()?
+}
+
+test "the gap of a magnet makes its press-fit hole wider" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (usual, wide) = (magnet_hole_box(magnet_down())?, magnet_hole_box(InstallMagnet { gaps: Gaps { magnet: 0.3 }, ..magnet_down() })?)
+        assert is_near(wide.x1 - usual.x1, 0.05)
+    }
+}
+
+test "the gap of the depth makes the press-fit hole deeper" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(magnet_hole_box(magnet_down())?.z0, 6.95) && is_near(magnet_hole_box(InstallMagnet { gaps: Gaps { depth: 0.5 }, ..magnet_down() })?.z0, 6.5)
+    }
+}
+
+test "the gap of the ribs makes the press-fit hole smaller" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (usual, tight) = (install_magnet("6x3", magnet_down())?, install_magnet("6x3", InstallMagnet { gaps: Gaps { ribs: 0.4 }, ..magnet_down() })?)
+        assert tight.cut()?.volume()? < usual.cut()?.volume()? - 1.0
+    }
+}
+
+test "the gap of the pocket makes the closed pocket of a magnet wider" {
+    assert is_near(magnet_pocket(Magnet { gaps: Gaps { pocket: 1.0 }, ..magnet_entrapped()? }).width, 7.0)
+}
+
+test "the top of an entrapped magnet is half of the gap below its cover" {
+    assert is_near(install_magnet("6x3", InstallMagnet { mount: .Entrapped, recess: 1.0, gaps: Gaps { pocket: 1.0 }, ..magnet_down() })?.top(), 1.5)
+}

@@ -1,0 +1,62 @@
+/// The wires of a rite.
+namespace grimoire
+
+/// A pin of a connector: its number, or its name on the board.
+@derive(Eq)
+pub enum Pin { Number(i64), Name(str) }
+
+/// The pin in a table: `Pin 17` for a number, and the name itself for a name.
+pub fn Pin.text(p: Pin) -> str {
+    match p {
+        .Number(n) => "Pin $n",
+        .Name(name) => name.clone(),
+    }
+}
+
+/// The number or the name.
+pub fn Pin.plain(p: Pin) -> str {
+    match p {
+        .Number(n) => "$n",
+        .Name(name) => name.clone(),
+    }
+}
+
+pub struct Wire {
+    pub name: str
+    pub pin: Pin
+    pub signal: str = ""
+    /// The name of the color for the reader.
+    pub color_name: str = ""
+    /// The color `#rrggbb` in the picture.
+    pub color: str = "#8f9296"
+    /// A short name for the picture. An empty text gives the name.
+    pub label: str = ""
+}
+
+/// The name of the color, with a capital letter at the start.
+pub fn Wire.color_text(w: Wire) -> str {
+    let out = ""
+    for c in w.color_name.chars() {
+        let letter = ""
+        letter.push_char(c)
+        out.push(if out.is_empty() { std.text.ascii_upper_str(letter) } else { letter })
+    }
+    out
+}
+
+test "a pin with a number has the word Pin in the table" { assert Pin.Number(17).text() == "Pin 17" }
+
+test "a pin with a name has only its name in the table" { assert Pin.Name("GND").text() == "GND" }
+
+test "the plain text of a pin is its number or its name" { assert Pin.Number(17).plain() == "17" && Pin.Name("GND").plain() == "GND" }
+
+/// A wire with this name for its color. For the tests.
+priv fn wire_of_color(name: str) -> Wire { Wire { name: "a", pin: .Number(1), color_name: name.clone() } }
+
+test "the name of a color starts with a capital letter in the table" { assert wire_of_color("light blue").color_text() == "Light blue" }
+
+test "a wire without the name of a color has an empty text" { assert wire_of_color("").color_text() == "" }
+
+test "the name of a color that does not start with a letter of the alphabet does not change" { assert wire_of_color("“red”").color_text() == "“red”" }
+
+test "a wire is usually grey" { assert wire_of_color("").color == "#8f9296" }

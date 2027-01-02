@@ -1,0 +1,134 @@
+/// Cuts for the features of a wall or a skin: a cap that a person can push out, and a hole for an item in a panel.
+/// The axis points out of the part: `at` is the point on the outer face, and the cut goes into the part.
+namespace grimoire
+
+pub struct Knockout {
+    pub at: (f64, f64, f64)
+    pub axis: (f64, f64, f64)
+    pub d: f64
+    /// The thickness of the skin at the point.
+    pub skin: f64
+    /// The thickness of the material that holds the cap.
+    pub film: f64 = 0.6
+    /// The difference between the outer and the inner diameter of the groove around the cap.
+    pub ring: f64 = 0.8
+}
+
+/// The cut of a closed position for a control, a switch, or a jack. The cut is a groove in the inner side of the skin.
+/// The cap stays in the skin until a person pushes it out.
+pub fn knockout(k: Knockout) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let depth = k.skin - k.film
+    let groove = badbloodcad.cylinder(h: depth + 1.0, d: k.d + k.ring)?.cut(badbloodcad.cylinder(h: depth + 3.0, d: k.d)?.translate(z: -1.0)?)?
+    groove.translate(z: -k.skin - 1.0)?.orient(k.axis, origin: k.at)?
+}
+
+/// The cap that a knockout leaves, at its place. Use it as a phantom in the ritual.
+pub fn knockout_cap(k: Knockout) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    badbloodcad.cylinder(h: k.skin, d: k.d)?.translate(z: -k.skin)?.orient(k.axis, origin: k.at)?
+}
+
+pub struct PanelHole {
+    pub at: (f64, f64, f64)
+    pub axis: (f64, f64, f64)
+    pub d: f64
+    /// The thickness of the wall.
+    pub wall: f64
+    /// The diameter and the depth of a flat face on a curved wall, so that a washer is flat on it. 0 makes no flat face.
+    pub spot_d: f64 = 0.0
+    pub spot: f64 = 0.0
+}
+
+/// The cut of a hole through a wall for an item such as a jack, a switch, or a connector.
+pub fn panel_hole(p: PanelHole) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let cut = badbloodcad.cylinder(h: p.wall + 2.0, d: p.d)?.translate(z: -p.wall - 1.0)?
+    if p.spot_d > 0.0 { cut = cut.add(badbloodcad.cylinder(h: p.spot + 20.0, d: p.spot_d)?.translate(z: -p.spot)?)? }
+    cut.orient(p.axis, origin: p.at)?
+}
+
+/// A closed position with a diameter of 10 mm in a skin of 3 mm. For the tests.
+priv fn knockout_test() -> Knockout { Knockout { at: (0.0, 0.0, 20.0), axis: UP, d: 10.0, skin: 3.0 } }
+
+test "the groove of a knockout agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        let k = knockout_test()
+        assert is_like(knockout(k)?, 44.434686492, [-5.4, -5.4, 16.0, 5.4, 5.4, 19.4])?
+    }
+}
+
+test "the cap of a knockout agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        let k = knockout_test()
+        assert is_like(knockout_cap(k)?, 235.619449019, [-5.0, -5.0, 17.0, 5.0, 5.0, 20.0])?
+    }
+}
+
+test "the groove of a knockout in a side wall goes along the axis of the wall" {
+    provide { badbloodcad.Kernel.Exact } {
+        let k = Knockout { at: (30.0, 5.0, 8.0), axis: (1.0, 0.0, 0.0), ..knockout_test() }
+        assert is_like(knockout(k)?, 44.434686492, [26.0, -0.4, 2.6, 29.4, 10.4, 13.4])?
+    }
+}
+
+test "the cap of a knockout in a side wall goes along the axis of the wall" {
+    provide { badbloodcad.Kernel.Exact } {
+        let k = Knockout { at: (30.0, 5.0, 8.0), axis: (1.0, 0.0, 0.0), ..knockout_test() }
+        assert is_like(knockout_cap(k)?, 235.619449019, [27.0, 0.0, 3.0, 30.0, 10.0, 13.0])?
+    }
+}
+
+test "the groove of a knockout stops at the film that the caller gives" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(knockout(Knockout { film: 1.0, ..knockout_test() })?.bounds()?.z1, 19.0)
+    }
+}
+
+test "the ring of a knockout is the difference between the diameters of its groove" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(knockout(Knockout { ring: 2.0, ..knockout_test() })?.bounds()?.x1, 6.0)
+    }
+}
+
+/// A hole with a diameter of 9 mm in a side wall of 4 mm. For the tests.
+priv fn panel_hole_test() -> PanelHole { PanelHole { at: (50.0, 0.0, 10.0), axis: (1.0, 0.0, 0.0), d: 9.0, wall: 4.0 } }
+
+test "a panel hole agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        let p = panel_hole_test()
+        assert is_like(panel_hole(p)?, 381.703507411, [45.0, -4.5, 5.5, 51.0, 4.5, 14.5])?
+    }
+}
+
+test "a panel hole with a flat face agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        let p = panel_hole_test()
+        assert is_like(panel_hole(PanelHole { spot_d: 14.0, spot: 1.0, ..p })?, 3487.167845485, [45.0, -7.0, 3.0, 70.0, 7.0, 17.0])?
+    }
+}
+
+test "a panel hole in a top wall goes down from its point" {
+    provide { badbloodcad.Kernel.Exact } {
+        let p = PanelHole { at: (3.0, -2.0, 10.0), axis: UP, d: 8.0, wall: 3.0 }
+        assert is_like(panel_hole(p)?, 16.0 * std.f64.PI * 5.0, [-1.0, -6.0, 6.0, 7.0, 2.0, 11.0])?
+    }
+}
+
+test "the flat face of a panel hole starts at the outer face if the caller gives no depth" {
+    provide { badbloodcad.Kernel.Exact } {
+        let flat = panel_hole(PanelHole { spot_d: 14.0, ..panel_hole_test() })?
+        assert is_like(flat, 20.25 * std.f64.PI * 5.0 + 49.0 * std.f64.PI * 20.0, [45.0, -7.0, 3.0, 70.0, 7.0, 17.0])?
+    }
+}
+
+test "a panel hole has no flat face if the caller gives only its depth" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(panel_hole(PanelHole { spot: 1.0, ..panel_hole_test() })?.bounds()?.x1, 51.0)
+    }
+}
+
+test "the usual film of a knockout is 0.6 mm" { assert Knockout { at: ORIGIN, axis: UP, d: 8.0, skin: 3.0 }.film == 0.6 }
+
+test "the usual ring of a knockout is 0.8 mm" { assert Knockout { at: ORIGIN, axis: UP, d: 8.0, skin: 3.0 }.ring == 0.8 }
+
+test "the usual flat face of a panel hole has the diameter 0" { assert PanelHole { at: ORIGIN, axis: UP, d: 8.0, wall: 3.0 }.spot_d == 0.0 }
+
+test "the usual flat face of a panel hole has the depth 0" { assert PanelHole { at: ORIGIN, axis: UP, d: 8.0, wall: 3.0 }.spot == 0.0 }

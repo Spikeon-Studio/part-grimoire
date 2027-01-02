@@ -1,0 +1,68 @@
+/// The numbers of the standard lengths of screws.
+namespace grimoire
+
+/// The three lengths that are the nearest to the value. The shortest is the first.
+priv fn nearest(labels: Vec<str>, value: f64) -> Vec<str> fails { Error } {
+    let list: Vec<(f64, str)> = []
+    for l in labels { list.push((read_number(l)?, l.clone())) }
+    list.sort_by({ a, b => order_of(std.f64.abs(a.0 - value), std.f64.abs(b.0 - value)) })
+    let first: Vec<(f64, str)> = [x.clone() for x in list[..std.num.min(list.len(), 3u64)]]
+    first.sort_by({ a, b => order_of(a.0, b.0) })
+    [x.1.clone() for x in first]
+}
+
+priv fn order_of(a: f64, b: f64) -> std.Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+/// A number from a text: "10", "0.5", "1/2", or "1-1/4".
+priv fn read_number(text: str) -> f64 fails { Error } {
+    let sum: f64 = 0.0
+    // "1-1/4" is the sum of a whole number and a fraction
+    for part in std.text.split(text.trim().replace("\"", ""), if text.contains("/") { "-" } else { "\n" }) {
+        let ends: Vec<f64> = []
+        for x in std.text.split(part, "/") { ends.push(std.num.parse_f64(x) ?? fail no_length(text)) }
+        if ends.len() > 2 || (ends.len() == 2 && ends[1] == 0.0) { fail no_length(text) }
+        sum += if ends.len() == 2 { ends[0] / ends[1] } else { ends[0] }
+    }
+    sum
+}
+
+priv fn no_length(text: str) -> Error { Error { message: "${quoted(text)} is not a length" } }
+
+test "nearest gives the three nearest lengths in the order of their size" { assert nearest(["1", "5", "2", "9", "3"], 2.2)? == ["1", "2", "3"] }
+
+test "nearest gives the lengths around a large value" { assert nearest(["1", "5", "2", "9", "3"], 8.0)? == ["3", "5", "9"] }
+
+test "nearest gives one length for a list with one length" { assert nearest(["1"], 5.0)? == ["1"] }
+
+test "order_of puts a smaller number before a larger number" { assert order_of(1.0, 2.0) == .Less }
+
+test "order_of puts a larger number after a smaller number" { assert order_of(2.0, 1.0) == .Greater }
+
+test "order_of gives the same order to two equal numbers" { assert order_of(1.0, 1.0) == .Equal }
+
+test "read_number reads a whole number" { assert read_number("10")? == 10.0 }
+
+test "read_number reads a decimal number" { assert read_number("0.5")? == 0.5 }
+
+test "read_number reads a fraction" { assert read_number("1/2")? == 0.5 }
+
+test "read_number reads a whole number with a fraction" { assert read_number("1-1/4")? == 1.25 }
+
+test "read_number ignores the spaces and the inch mark" { assert read_number(" 3/4\" ")? == 0.75 }
+
+/// The error of `read_number` for a text. For the tests.
+priv fn fastener_length_error(text: str) -> str { message_of(match try read_number(text) { .Ok(_) => .Ok(()), .Err(e) => .Err(e) }) }
+
+test "an empty text is not a length" { assert fastener_length_error("") == "'' is not a length" }
+
+test "a letter is not a length" { assert fastener_length_error("x") == "'x' is not a length" }
+
+test "a fraction with 0 below the line is not a length" { assert fastener_length_error("1/0") == "'1/0' is not a length" }
+
+test "a fraction with a letter below the line is not a length" { assert fastener_length_error("1/x") == "'1/x' is not a length" }
+
+test "a fraction with a letter as its whole number is not a length" { assert fastener_length_error("a-1/2") == "'a-1/2' is not a length" }
+
+test "a fraction with two lines is not a length" { assert fastener_length_error("1/2/3") == "'1/2/3' is not a length" }
+
+test "the error of a length has the text" { assert no_length("1/x").message == "'1/x' is not a length" }

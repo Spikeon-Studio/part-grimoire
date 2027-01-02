@@ -1,0 +1,77 @@
+/// The files of a print, and the words of the command that makes them.
+namespace grimoire_cli
+
+priv fn all_words(lists: Vec<Vec<str>>) -> Vec<str> {
+    let out: Vec<str> = []
+    for list in lists { for w in list { out.push(w.clone()) } }
+    out
+}
+
+/// The page program gives the names, so make sure that each one is a file in the folder.
+priv fn check_part(name: str) fails { grimoire.Error } {
+    if name.contains("/") || !name.ends_with(".stl") || name.starts_with(".") || name.starts_with("-") { fail grimoire.Error { message: "$name is not the name of an STL file" } }
+}
+
+/// Check the wall generator, and correct the errors of the slicer in the file.
+priv fn finish_file(mut f: grimoire.PrintFile, path: str, label: str, process: grimoire.Fields) needs { std.sys.Fs } fails { grimoire.Error } {
+    grimoire.check_walls(f, label, process)?
+    f.repair()?
+    write_bytes(path, f.to_bytes())?
+}
+
+priv fn write_bytes(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { grimoire.Error } {
+    try { std.sys.Fs.write(path, bytes)? } catch { e => fail grimoire.Error { message: "can not write $path: $e" } }
+}
+
+test "a list of lists of words becomes one list in the same order" { assert all_words([["a"], [], ["b", "c"]]) == ["a", "b", "c"] }
+
+test "a part with a minus sign in its name is an STL file" { check_part("a-b.stl")? }
+
+test "a part in a different folder is an error" { assert failure_text(try check_part("../a.stl")) == "../a.stl is not the name of an STL file" }
+
+test "a part that is not an STL file is an error" { assert failure_text(try check_part("a.3mf")) == "a.3mf is not the name of an STL file" }
+
+test "a part whose name starts with a point is an error" { assert failure_text(try check_part(".stl")) == ".stl is not the name of an STL file" }
+
+test "a part whose name looks like an option of the slicer is an error" { assert failure_text(try check_part("--x.stl")) == "--x.stl is not the name of an STL file" }
+
+test "a part without a name is an error" { assert failure_text(try check_part("")) == " is not the name of an STL file" }
+
+test "the error for an incorrect part shows its name" {
+    let .Err(e) = try check_part("a.3mf") else { assert false }
+    assert e.message == "a.3mf is not the name of an STL file"
+}
+
+test "a print file in a folder that is not there is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } { assert failure_text(try write_bytes("/x/y", [1])) == "can not write /x/y: /x/y: No such file or directory" }
+}
+
+test "a print file has the bytes that the program writes" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_bytes("/a", [1, 2])?
+        assert std.sys.Fs.read("/a")? == [1, 2]
+    }
+}
+
+/// Finish a print file with Arachne that names no change, for a process with this list of changes. For the tests.
+priv fn files_finished(changes: str) needs { std.sys.Fs } fails { grimoire.Error } {
+    let f = grimoire.PrintFile.new()
+    f.put("Metadata/project_settings.config", std.bytes.of_str("{\"wall_generator\": \"arachne\"}")[..])?
+    let process = grimoire.Fields.new()
+    process.set_text("different_settings_to_system", changes)
+    finish_file(mut f, "/a.3mf", "Fake Slicer", process)?
+}
+
+test "a finished print file is on the disk" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        files_finished("")?
+        assert std.sys.Fs.exists("/a.3mf")?
+    }
+}
+
+test "a print file that does not name the wall generator is an error if the process names it" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        let .Err(e) = try files_finished("wall_generator") else { assert false }
+        assert e.message == "Fake Slicer wrote a print file that does not name wall_generator in different_settings_to_system"
+    }
+}

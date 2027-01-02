@@ -1,0 +1,18 @@
+/// The figures of the guide: pictures that the incantation makes, with labels and dimensions.
+namespace grimoire
+
+pub struct Figure {
+    /// The name, the solid, and the color `#rrggbb` of each object.
+    pub objects: Vec<(str, badbloodcad.Solid, str)>
+    pub camera: (f64, f64) = DEFAULT_CAMERA
+    /// The long side of the picture in pixels.
+    pub size: u64 = 1500
+    pub zoom: f64 = 1.0
+    /// The point in the middle of the picture. No value gives the middle of the objects.
+    pub center: Option<(f64, f64, f64)> = .None
+    pub margin: f64 = 0.04
+    pub marks: Vec<Mark> = []
+    /// The height of the text in pixels of the picture.
+    pub text_size: f64 = 36.0
+    pub caption: str = ""
+}

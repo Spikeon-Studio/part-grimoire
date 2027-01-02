@@ -1,0 +1,103 @@
+/// The wire table and the picture of the pins of a rite.
+namespace grimoire
+
+pub struct WiringOptions {
+    /// The names of the items in the picture. No value: the items that the rite does not move.
+    pub show: Option<Vec<str>> = .None
+    /// The camera must show the pins in one or two rows. No value: from above.
+    pub camera: Option<(f64, f64)> = .None
+    /// More labels in the picture.
+    pub marks: Vec<Mark> = []
+}
+
+pub struct Wiring {
+    pub rite: str
+    pub wires: Vec<Wire>
+    /// The point of each pin of the connector in the bound form, also of the pins without a wire.
+    pub pins: Vec<(Pin, (f64, f64, f64))>
+    pub options: WiringOptions
+}
+
+/// Add the wire table and the picture of the pins to a rite.
+pub fn Ritual.wiring(mut r: Ritual, rite: str, wires: Vec<Wire>, pins: Vec<(Pin, (f64, f64, f64))>, options: WiringOptions = WiringOptions {}) fails { Error } {
+    if r.wirings.any({ w => w.rite == rite }) { fail Error { message: "the rite \"$rite\" has two wirings" } }
+    r.wirings.push(Wiring { rite: rite.clone(), wires: wires.clone(), pins: pins.clone(), options: options.clone() })
+}
+
+/// Stop if two wires use one pin, or if a wire or the picture uses something that is not there.
+pub fn Wiring.check(w: Wiring, items: Vec<Item>) fails { Error } {
+    if w.wires.is_empty() { fail Error { message: "the wiring of the rite \"${w.rite}\" has no wires" } }
+    for i in 0..w.wires.len() {
+        let wire = w.wires[i].clone()
+        if !w.pins.any({ p => p.0 == wire.pin }) { fail Error { message: "the wire \"${wire.name}\" uses pin ${wire.pin.plain()}, but the connector has no such pin" } }
+        for other in w.wires[..i] {
+            if other.pin == wire.pin { fail Error { message: "the wires \"${other.name}\" and \"${wire.name}\" use the same pin ${wire.pin.plain()}" } }
+        }
+    }
+    for name in w.options.show ?? [] {
+        if !items.any({ i => i.name == name }) { fail Error { message: "the wiring of the rite \"${w.rite}\" shows \"$name\", but the ritual has no such item" } }
+    }
+}
+
+/// The title of the column of the pins in the wire table.
+pub fn Wiring.column(w: Wiring) -> str { if w.wires.all({ x => x.pin is .Number(_) }) { "Header" } else { "Pin" } }
+
+/// The wiring of a rite.
+pub fn Bound.wiring(b: Bound, rite: str) -> Option<Wiring> {
+    for w in b.wirings { if w.rite == rite { return .Some(w.clone()) } }
+    .None
+}
+
+/// A wiring with the pins 1 and 2 and the pin `GND`. For the tests.
+priv fn test_wiring(pins: Vec<Pin>, show: Option<Vec<str>>) -> Wiring {
+    let wires = [Wire { name: "w${i}", pin: pins[i].clone() } for i in 0..pins.len()]
+    let all: Vec<(Pin, (f64, f64, f64))> = [(.Number(1), ORIGIN), (.Number(2), UP), (.Name("GND"), UP)]
+    Wiring { rite: "wires", wires, pins: all, options: WiringOptions { show: show.clone() } }
+}
+
+/// The error of a wiring in a ritual with the item `board`, or `ok`. For the tests.
+priv fn wiring_message(pins: Vec<Pin>, show: Option<Vec<str>>) -> str fails { Error } {
+    let r = Ritual.new()
+    r.reagent("board", at: ORIGIN)?
+    message_of(try test_wiring(pins, show).check(r.items))
+}
+
+test "a wiring with different pins of the connector is correct" { assert wiring_message([.Number(1), .Name("GND")], .Some(["board"]))? == "ok" }
+
+test "a wiring without wires is an error" { assert wiring_message([], .None)? == "the wiring of the rite \"wires\" has no wires" }
+
+test "a wire on a pin that the connector does not have is an error" {
+    assert wiring_message([.Number(1), .Number(3)], .None)? == "the wire \"w1\" uses pin 3, but the connector has no such pin"
+}
+
+test "two wires on one pin are an error" { assert wiring_message([.Number(2), .Number(2)], .None)? == "the wires \"w0\" and \"w1\" use the same pin 2" }
+
+test "a wiring that shows an unknown item is an error" {
+    assert wiring_message([.Number(1)], .Some(["box"]))? == "the wiring of the rite \"wires\" shows \"box\", but the ritual has no such item"
+}
+
+test "the column of a wiring with only numbers is the header" { assert test_wiring([.Number(1), .Number(2)], .None).column() == "Header" }
+
+test "the column of a wiring with a name is the pin" { assert test_wiring([.Number(1), .Name("GND")], .None).column() == "Pin" }
+
+/// A ritual with a wiring that has all its options. For the tests.
+priv fn wiring_ritual() -> Ritual fails { Error } {
+    let r = Ritual.new()
+    r.wiring("a", [Wire { name: "VCC", pin: .Number(1) }], [(.Number(1), UP)], show: .Some(["x"]), camera: .Some((1.0, 2.0)), marks: [callout(UP, "m", (0.0, 0.0))])?
+    r
+}
+
+test "a ritual keeps the wires and the pins of a wiring" {
+    let w = wiring_ritual()?.wirings[0].clone()
+    assert w.rite == "a" && w.wires[0].name == "VCC" && w.pins[0].1 == UP
+}
+
+test "a ritual keeps the items, the camera, and the labels of a wiring" {
+    let o = wiring_ritual()?.wirings[0].options.clone()
+    assert o.show == .Some(["x"]) && o.camera == .Some((1.0, 2.0)) && o.marks.len() == 1
+}
+
+test "a rite with two wirings is an error" {
+    let r = wiring_ritual()?
+    assert message_of(try r.wiring("a", [], [])) == "the rite \"a\" has two wirings"
+}

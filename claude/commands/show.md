@@ -17,7 +17,7 @@ If the part-grimoire MCP tools are there, use the `view` tool to get each pictur
    - `sigil`: `thumbnail.png`
    - `unveiling`: `exploded.png`
    - `talisman:<name>`: `parts/<name>.png`
-   - `rite:<key>`: the file in `rites/` whose name ends in `-<key>.png`
+   - `rite:<key>`: the file in `steps/` whose name ends in `-<key>.png`
    - No second argument: `thumbnail.png` and `exploded.png`.
    - If a picture does not exist, list the pictures that the page has.
 3. Open each picture with your file reader and look at it.

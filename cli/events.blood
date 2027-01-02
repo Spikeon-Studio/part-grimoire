@@ -1,0 +1,102 @@
+/// The events in the bytes that a page program writes.
+namespace grimoire_cli
+
+/// What a page program writes.
+pub enum Event {
+    /// A text for the user.
+    Text(str)
+    /// A question or an answer: one line of JSON.
+    Line(str)
+    /// The program stopped.
+    End
+}
+
+/// Take the next event from the bytes. The text before a line of JSON comes immediately. `seen` is the number of bytes
+/// that have no end of a line, so that a long line does not cost more time for each part of it.
+priv fn next_event(mut buffer: std.bytes.Bytes, mut seen: u64) -> Option<Event> {
+    if buffer.is_empty() { return .None }
+    if buffer.byte(0) != grimoire.ASK {
+        let end = std.bytes.find_byte_opt(buffer.view_of(), grimoire.ASK) ?? whole_text(buffer.view_of())
+        if end == 0 { return .None }
+        return .Some(.Text(take_text(mut buffer, 0, end)))
+    }
+    let .Some(end) = std.bytes.find_byte_opt(buffer.view_range(seen, buffer.len()), '\n') else {
+        seen = buffer.len()
+        return .None
+    }
+    let line = take_text(mut buffer, 1, seen + end)
+    buffer.consume(1)
+    seen = 0
+    .Some(.Line(line))
+}
+
+/// The number of bytes up to the last complete character.
+priv fn whole_text(bytes: [u8]) -> u64 {
+    let start = bytes.len
+    while start > 0 && start + 4 > bytes.len {
+        start -= 1
+        let b = bytes[start]
+        if b < 0x80 { return bytes.len }
+        if b >= 0xc0 {
+            let size: u64 = if b >= 0xf0 { 4 } else if b >= 0xe0 { 3 } else { 2 }
+            return if start + size <= bytes.len { bytes.len } else { start }
+        }
+    }
+    bytes.len
+}
+
+/// Remove the first `end` bytes, and give the text from `start` to `end`.
+priv fn take_text(mut buffer: std.bytes.Bytes, start: u64, end: u64) -> str {
+    let text = std.text.from_utf8_lossy(buffer.view_range(start, end))
+    buffer.consume(end)
+    text
+}
+
+/// The events of a program that writes these parts at different times. `T` is a text, and `L` is a line. The last text
+/// is the number of the bytes that stay.
+priv fn events_of(parts: Vec<Vec<u8>>) -> Vec<str> {
+    let events: Vec<str> = []
+    let b = std.bytes.Bytes.new()
+    let seen: u64 = 0
+    for part in parts {
+        b.push_bytes(part[..])
+        while next_event(mut b, mut seen) is .Some(e) { events.push(match e { .Text(t) => "T$t", .Line(l) => "L$l", .End => "E" }) }
+    }
+    events.push("${b.len()}")
+    events
+}
+
+test "the events of a program come in the sequence of its bytes" {
+    let events = events_of([['2', ' ', 0xc3], [0xa9, 1, '{', '"', 'a'], ['"', '}'], ['\n', 1, '{', '}', '\n', 'e']])
+    assert events == ["T2 ", "Té", "L{\"a\"}", "L{}", "Te", "0"]
+}
+
+test "a character that comes in two parts is in one event" { assert events_of([[0xc3], [0xa9]]) == ["Té", "0"] }
+
+test "the start of a character stays until its other bytes come" { assert events_of([['a', 0xc3]]) == ["Ta", "1"] }
+
+test "a line of JSON that comes in parts is one event" { assert events_of([[1, '{'], ['1'], ['}', '\n']]) == ["L{1}", "0"] }
+
+test "a line of JSON without its end is not an event" { assert events_of([[1, '{', '}']]) == ["3"] }
+
+test "a line after a long line that came in parts has no bytes of that line" {
+    let b = std.bytes.Bytes.new()
+    let seen: u64 = 0
+    b.push_bytes([1, '{', '1'])
+    let _ = next_event(mut b, mut seen)
+    b.push_bytes(['}', '\n'])
+    assert next_event(mut b, mut seen) is .Some(.Line("{1}"))
+    assert seen == 0
+}
+
+test "a text with only ASCII is complete" { assert whole_text([0x61, 0x62, 0x63]) == 3 }
+
+test "a text with a complete character of two bytes at its end is complete" { assert whole_text([0x61, 0xc3, 0xa9]) == 3 }
+
+test "a complete text stops before the first byte of a character of two bytes" { assert whole_text([0x61, 0x62, 0xc3]) == 2 }
+
+test "a complete text stops before two bytes of a character of three bytes" { assert whole_text([0x61, 0xe2, 0x82]) == 1 }
+
+test "a complete text stops before three bytes of a character of four bytes" { assert whole_text([0xf0, 0x9f, 0x98]) == 0 }
+
+test "a text without bytes is complete" { assert whole_text([]) == 0 }

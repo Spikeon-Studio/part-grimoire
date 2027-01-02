@@ -7,7 +7,11 @@ This example shows the [interfaces](../../docs/interfaces.md). The back of each 
 | File | Contents |
 | --- | --- |
 | [`rubric.toml`](rubric.toml) | The name, the dowel, the step text, the material, and the printer |
-| [`holder.py`](holder.py) | The incantation: the bracket, and the ritual with the Fix-Points, the dowels, and the rolls |
+| [`holder.blood`](holder.blood) | The incantation: the ritual with the Fix-Points, the dowels, and the rolls |
+| [`bracket.blood`](bracket.blood) | The bracket with its rail channel |
+| [`wall.blood`](wall.blood) | The Fix-Points, the wall, and the rolls for the pictures |
+| [`sizes.blood`](sizes.blood) | The dimensions |
+| [`package.blood`](package.blood) | Only for work on part-grimoire itself. A chapter does not need this file. |
 
 ## Download the remix files first
 
@@ -35,7 +39,7 @@ See [Download the files that you use](../../docs/interfaces.md#download-the-file
 | Edges | 2 mm round corners on the outline | The faces on the bed and on top stay flat, with sharp edges |
 | Supports | Tree supports, slim style, on the build plate only | No support goes into the rail channel |
 
-To change the size of the rolls or the gap, change the constants at the top of `holder.py`. The rolls in the pictures are phantoms: they are not in the reagent list. The Fix-Points in the pictures are simple stand-in shapes.
+To change the size of the rolls or the gap, change the constants in `sizes.blood`. The rolls in the pictures are phantoms: they are not in the reagent list. The Fix-Points in the pictures are simple stand-in shapes.
 
 ## Cast it
 

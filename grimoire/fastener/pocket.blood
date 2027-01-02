@@ -1,0 +1,193 @@
+/// The closed pocket of an entrapped item.
+namespace grimoire
+
+@derive(Copy, Eq)
+priv enum PocketShape { Hex, Square, Circle }
+
+@derive(Copy)
+priv struct Pocket {
+    priv shape: PocketShape
+    /// The distance between two flat sides, or the diameter.
+    priv width: f64
+    /// The distances of its two ends below the face.
+    priv from: f64
+    priv to: f64
+    priv direction: (f64, f64, f64)
+    priv spin: f64 = 0.0
+}
+
+/// A closed pocket in the model. The talisman around it has the solid `skin`.
+pub struct Trap {
+    pub label: str
+    pub pocket: badbloodcad.Solid
+    pub skin: badbloodcad.Solid
+    /// The items in the pocket.
+    pub parts: Vec<FastenerPart>
+}
+
+/// The wiggle room that the width and the height of the pocket get.
+pub const ENTRAP_GAP: f64 = 0.4
+/// The thickness of the skin around the pocket.
+priv const SKIN: f64 = 0.5
+
+/// The pocket in the frame of the item. If the item is on its side, the pocket continues straight up to one flat roof, so
+/// that the item can go in from above.
+priv fn pocket_solid(p: Pocket) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let up = up_in_frame(p.direction)?
+    let is_on_its_side = std.f64.abs(up.2) < 0.5
+    let u = (up.0, up.1)
+    let shape = match p.shape {
+        .Circle => {
+            let r = p.width / 2.0
+            let round = badbloodcad.circle(d: p.width, segments: ROUND)?
+            if is_on_its_side { round.add(badbloodcad.polygon([beside(u, -r, 0.0), beside(u, r, 0.0), beside(u, r, r), beside(u, -r, r)])?)? } else { round }
+        }
+        .Hex | .Square => {
+            let (n, r) = if p.shape == .Hex { (6u64, p.width / std.f64.sqrt(3.0)) } else { (4u64, p.width / std.f64.sqrt(2.0)) }
+            let points = corners(n, r, if p.shape == .Hex { 30.0 + p.spin } else { 45.0 + p.spin })
+            badbloodcad.polygon(if is_on_its_side { badbloodcad.hull_loop([(rounded(c.0, 9), rounded(c.1, 9)) for c in with_roof(points, u)]) } else { points })?
+        }
+    }
+    shape.extrude(p.to - p.from)?.translate(z: -p.to)?
+}
+
+/// The trap of an item: its pocket and the skin around it. `skin` is the same pocket with a larger size.
+priv fn trap_of(label: str, p: Pocket, at: (f64, f64, f64), parts: Vec<FastenerPart>) -> Trap needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let pocket = into_face(pocket_solid(p)?, at, p.direction)?
+    let larger = Pocket { width: p.width + 2.0 * SKIN, from: p.from - SKIN, to: p.to + SKIN, ..p }
+    Trap { label: label.clone(), pocket, skin: into_face(pocket_solid(larger)?, at, p.direction)?.cut(pocket)?, parts: parts.clone() }
+}
+
+/// A vertical pocket from 2 mm to 5 mm below the face with a width of 6 mm. For the tests.
+priv fn pocket_down(shape: PocketShape) -> Pocket { Pocket { shape, width: 6.0, from: 2.0, to: 5.0, direction: (0.0, 0.0, -1.0) } }
+
+test "a vertical hex pocket is a prism with six sides" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(pocket_solid(pocket_down(.Hex))?, 3.0 * std.f64.sqrt(3.0) / 2.0 * 36.0, [-3.0, -3.464102, -5.0, 3.0, 3.464102, -2.0])?
+    }
+}
+
+test "a vertical square pocket is a box" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(pocket_solid(pocket_down(.Square))?, 108.0, [-3.0, -3.0, -5.0, 3.0, 3.0, -2.0])?
+    }
+}
+
+test "a vertical round pocket is a cylinder" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_like(pocket_solid(pocket_down(.Circle))?, 27.0 * std.f64.PI, [-3.0, -3.0, -5.0, 3.0, 3.0, -2.0])?
+    }
+}
+
+test "a square pocket that turns 45 degrees has a corner on the x axis" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert is_near(pocket_solid(Pocket { spin: 45.0, ..pocket_down(.Square) })?.bounds()?.x1, 3.0 * std.f64.sqrt(2.0))
+    }
+}
+
+/// The trap of a pocket on its side along y, at the height 8. The pocket turns 30 degrees. For the tests.
+priv fn pocket_trap(shape: PocketShape) -> Trap needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    trap_of("x", Pocket { shape, width: 6.0, from: 2.0, to: 5.0, direction: (0.0, 1.0, 0.0), spin: 30.0 }, (0.0, 0.0, 8.0), [])?
+}
+
+test "a pocket on its side starts and ends at its two distances from the face for each shape" {
+    provide { badbloodcad.Kernel.Exact } {
+        for shape in [PocketShape.Hex, .Square, .Circle] {
+            let b = pocket_trap(shape)?.pocket.bounds()?
+            assert is_near(b.y0, 2.0) && is_near(b.y1, 5.0)
+        }
+    }
+}
+
+/// The area of a thin slice below the roof of a pocket on its side, divided by the area of the box around it. For the tests.
+priv fn pocket_roof(shape: PocketShape) -> f64 needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let pocket = pocket_trap(shape)?.pocket
+    let b = pocket.bounds()?
+    let slab = badbloodcad.cube(40.0, 40.0, 0.01, center: true)?.translate(z: b.z1 - 0.02)?
+    pocket.common(slab)?.volume()? / 0.01 / ((b.x1 - b.x0) * (b.y1 - b.y0))
+}
+
+test "a hex pocket on its side has one flat roof" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert std.f64.abs(pocket_roof(.Hex)? - 1.0) < 0.02
+    }
+}
+
+test "a square pocket on its side has one flat roof" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert std.f64.abs(pocket_roof(.Square)? - 1.0) < 0.02
+    }
+}
+
+test "a round pocket on its side has one flat roof" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert std.f64.abs(pocket_roof(.Circle)? - 1.0) < 0.02
+    }
+}
+
+test "a trap keeps its label" {
+    provide { badbloodcad.Kernel.Exact } {
+        for shape in [PocketShape.Hex, .Square, .Circle] { assert pocket_trap(shape)?.label == "x" }
+    }
+}
+
+test "a trap with no parts has an empty list of parts" {
+    provide { badbloodcad.Kernel.Exact } {
+        for shape in [PocketShape.Hex, .Square, .Circle] { assert pocket_trap(shape)?.parts.is_empty() }
+    }
+}
+
+test "a trap keeps the parts in its pocket" {
+    provide { badbloodcad.Kernel.Exact } {
+        let part = FastenerPart { name: "nut", solid: badbloodcad.cube(1.0, 1.0, 1.0)?, at: ORIGIN, axis: UP, direction: UP, color: STEEL.clone(), role: .End }
+        assert [p.name.clone() for p in trap_of("x", pocket_down(.Hex), ORIGIN, [part])?.parts] == ["nut"]
+    }
+}
+
+test "a trap is at its point on the face" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = trap_of("x", pocket_down(.Circle), (10.0, 20.0, 30.0), [])?.pocket.bounds()?
+        assert (rounded(b.x0, 6), rounded(b.y0, 6), rounded(b.z0, 6)) == (7.0, 17.0, 25.0)
+    }
+}
+
+test "the skin of a trap starts 0.5 mm before the pocket for each shape" {
+    provide { badbloodcad.Kernel.Exact } {
+        for shape in [PocketShape.Hex, .Square, .Circle] { assert is_near(pocket_trap(shape)?.skin.bounds()?.y0, 1.5) }
+    }
+}
+
+test "the skin of a trap does not go into the pocket for each shape" {
+    provide { badbloodcad.Kernel.Exact } {
+        for shape in [PocketShape.Hex, .Square, .Circle] {
+            let trap = pocket_trap(shape)?
+            assert trap.skin.common(trap.pocket)?.volume()? < 1e-6
+        }
+    }
+}
+
+test "the wiggle room of an entrapped item is 0.4 mm" { assert ENTRAP_GAP == 0.4 }
+
+test "the skin around a pocket is 0.5 mm thick" { assert SKIN == 0.5 }
+
+/// The volume of a slice of a horizontal round pocket. The slice has a thickness of 0.01 mm and its middle at the height z.
+/// The axis of the pocket is at the height 8, the diameter is 6 mm, and the roof is at the height 11. For the tests.
+priv fn pocket_slice(direction: (f64, f64, f64), z: f64) -> f64 needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let t = trap_of("x", Pocket { shape: .Circle, width: 6.0, from: 2.0, to: 5.0, direction }, (0.0, 0.0, 8.0), [])?
+    t.pocket.common(badbloodcad.cube(40.0, 40.0, 0.01, center: true)?.translate(z: z)?)?.volume()?
+}
+
+/// Horizontal directions. For the tests.
+priv const POCKET_SIDES: [(f64, f64, f64); 5] = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (-1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.6, 0.8, 0.0)]
+
+test "a round pocket has its flat roof at the top for each horizontal direction" {
+    provide { badbloodcad.Kernel.Exact } {
+        for direction in POCKET_SIDES { assert std.f64.abs(pocket_slice(direction, 10.98)? - 0.18) < 1e-3 }
+    }
+}
+
+test "a round pocket has only a line at the bottom for each horizontal direction" {
+    provide { badbloodcad.Kernel.Exact } {
+        for direction in POCKET_SIDES { assert pocket_slice(direction, 5.02)? < 0.05 }
+    }
+}

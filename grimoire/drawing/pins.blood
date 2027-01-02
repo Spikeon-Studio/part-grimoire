@@ -1,0 +1,207 @@
+/// The picture of the pins of a connector.
+namespace grimoire
+
+/// The body of the connector below the picture.
+priv const BOARD_COLOR: str = "#26282c"
+
+/// A pin with no wire.
+priv const FREE_COLOR: str = "#3d4248"
+
+priv const FREE_TEXT_COLOR: str = "#9aa0a6"
+
+/// The number of the band of each value. Values that are nearer than `gap` are in the same band.
+priv fn bands(values: Vec<f64>, gap: f64) -> Vec<u64> {
+    let order = [i for i in 0..values.len()]
+    order.sort_by({ a, b => order_of(values[a], values[b]) })
+    let out: Vec<u64> = Vec.filled(values.len(), 0)
+    for i in 1..order.len() { out[order[i]] = out[order[i - 1]] + if values[order[i]] - values[order[i - 1]] > gap { 1 } else { 0 } }
+    out
+}
+
+priv fn most(values: Vec<u64>) -> u64 {
+    let out: u64 = 0
+    for v in values { out = std.num.max(out, v) }
+    out
+}
+
+/// The smallest distance between two pins in the picture.
+priv fn pitch_of(at: Vec<(f64, f64)>, width: f64) -> f64 fails { Error } {
+    if at.len() < 2 { return 0.05 * width }
+    let out = std.f64.INFINITY
+    for i in 1..at.len() { for k in 0..i { out = std.f64.min(out, distance(at[i], at[k])) } }
+    if out < 1.0 { fail Error { message: "two pins of the wiring are at one point in the picture: change the camera of the wiring" } }
+    out
+}
+
+/// Mark the pins with a wire in the picture. Then draw the connector again below the picture, and larger.
+priv fn draw_pins(mut d: Drawing, fonts: Fonts, view: View, w: Wiring) fails { Error, badbloodcad.Error } {
+    let at = [project(view, p.1) for p in w.pins]
+    let (width, height) = (d.picture.width.to_f64(), d.picture.height.to_f64())
+    let pitch = pitch_of(at, width)?
+    let (rows, columns) = (bands([p.1 for p in at], 0.5 * pitch), bands([p.0 for p in at], 0.5 * pitch))
+    if most(rows) > 1 { fail Error { message: "the camera of the wiring shows the pins in ${most(rows) + 1} rows, and it must show 1 or 2" } }
+    let wires: Vec<Option<Wire>> = [wire_at(w, p.0) for p in w.pins]
+    for i in 0..at.len() { if wires[i] is .Some(x) { d.circle(at[i], 0.27 * pitch, x.color, 0.07 * pitch) } }
+    let count = most(columns) + 1
+    let step = std.f64.min(std.f64.max(pitch, 0.06 * width), 0.8 * width / count.to_f64())
+    let (r, size, all) = (0.45 * step, 0.72 * step, count.to_f64() * step)
+    let (low, high) = (std.f64.INFINITY, -std.f64.INFINITY)
+    for p in at {
+        low = std.f64.min(low, p.0)
+        high = std.f64.max(high, p.0)
+    }
+    let left = std.f64.min(std.f64.max((low + high) / 2.0, all / 2.0), width - all / 2.0) - (count - 1).to_f64() * step / 2.0
+    // the names of the wires in the upper row are between the picture and the connector
+    let longest = 0.0
+    for i in 0..at.len() { if rows[i] == 0 { if wires[i] is .Some(x) { longest = std.f64.max(longest, fonts.width(wire_label(x), size, true)) } } }
+    // a pin with a long name gets a high mark with a turned text, because the name is too wide for a circle
+    let is_turned = widest_pin(fonts, w, 0.52 * step) > 1.7 * r
+    let letter = if is_turned { 0.62 * step } else { 0.52 * step }
+    let half = if is_turned { widest_pin(fonts, w, letter) / 2.0 + 0.3 * step } else { r }
+    let top = height + longest + half + 1.15 * step
+    let bottom = if most(rows) == 1 { top + 2.0 * half + 0.18 * step } else { top }
+    d.rect((left - 0.7 * step, top - half - 0.25 * step), (left + (count.to_f64() - 0.3) * step, bottom + half + 0.25 * step), BOARD_COLOR, 0.18 * step)
+    for i in 0..at.len() {
+        let middle = (left + columns[i].to_f64() * step, if rows[i] == 0 { top } else { bottom })
+        let fill = if wires[i] is .Some(x) { x.color.clone() } else { FREE_COLOR }
+        let edge = if wires[i] is .Some(_) { 0.07 * step } else { 0.0 }
+        if is_turned {
+            if edge > 0.0 { add_high_mark(mut d, middle, r, half, PAPER_COLOR) }
+            add_high_mark(mut d, middle, r - edge, half - edge, fill)
+        } else {
+            d.circle(middle, r, fill, edge)
+        }
+        let color = if edge > 0.0 { text_color(fill)? } else { FREE_TEXT_COLOR }
+        d.text(fonts, middle, w.pins[i].0.plain(), TextStyle { size: letter, color, before: 0.5, is_bold: true, is_turned })
+        let .Some(x) = wires[i].clone() else { continue }
+        let place = if rows[i] == 0 { (middle.0, top - half - 0.5 * step) } else { (middle.0, bottom + half + 0.5 * step) }
+        d.text(fonts, place, wire_label(x), TextStyle { size, before: if rows[i] == 0 { 0.0 } else { 1.0 }, is_bold: true, is_turned: true })
+    }
+}
+
+/// The mark of a pin with a long name.
+priv fn add_high_mark(mut d: Drawing, middle: (f64, f64), half_width: f64, half_height: f64, fill: str) {
+    d.rect((middle.0 - half_width, middle.1 - half_height), (middle.0 + half_width, middle.1 + half_height), fill, 0.6 * half_width)
+}
+
+priv fn widest_pin(fonts: Fonts, w: Wiring, size: f64) -> f64 {
+    let out = 0.0
+    for p in w.pins { out = std.f64.max(out, fonts.width(p.0.plain(), size, true)) }
+    out
+}
+
+/// The wire at a pin.
+priv fn wire_at(w: Wiring, pin: Pin) -> Option<Wire> {
+    for x in w.wires { if x.pin == pin { return .Some(x.clone()) } }
+    .None
+}
+
+/// The name of a wire in the picture.
+priv fn wire_label(w: Wire) -> str { if w.label.is_empty() { w.name.clone() } else { w.label.clone() } }
+
+/// A connector with these columns and rows. The distance is 2.54 mm. For the tests.
+priv fn pins_header(columns: u64, rows: u64) -> Vec<(Pin, (f64, f64, f64))> {
+    let out: Vec<(Pin, (f64, f64, f64))> = []
+    for c in 0..columns { for r in 0..rows { out.push((.Number((1 + rows * c + r).to_i64()), (2.54 * c.to_f64(), -2.54 * r.to_f64(), 0.0))) } }
+    out
+}
+
+/// The picture of these pins from above. It has a width of 1500 pixels and shows 70 mm. For the tests.
+priv fn pins_drawing(pins: Vec<(Pin, (f64, f64, f64))>, wires: Vec<Wire>) -> Drawing fails { Error, badbloodcad.Error } {
+    let v = view_of([(-10.0, 14.0, 0.0), (60.0, -14.0, 0.0)], (0.0, 90.0), size: 1500.0, margin: 0.0)
+    let d = drawing_of(empty_picture(v.width, v.height))
+    draw_pins(mut d, font_for_tests()?, v, Wiring { rite: "a", wires: wires.clone(), pins: pins.clone(), options: WiringOptions {} })?
+    d
+}
+
+/// A red wire at a pin with a number. For the tests.
+priv fn pins_wire(name: str, pin: i64) -> Wire { Wire { name: name.clone(), pin: .Number(pin), color: "#cf2a27" } }
+
+/// The texts of a picture. For the tests.
+priv fn pins_texts(d: Drawing) -> Vec<str> { [p.0.clone() for p in numbers_places(d)] }
+
+test "a pin with a wire has a dot in the picture with the color of the wire" {
+    let d = pins_drawing(pins_header(6, 1), [pins_wire("VCC", 3)])?
+    let .Circle { center, fill, .. } = d.inks[0].clone() else { assert false }
+    assert is_at(center, (15.08 * 1500.0 / 70.0, 300.0)) && fill == "#cf2a27"
+}
+
+test "the picture of the pins has the connector below it" {
+    let d = pins_drawing(pins_header(6, 1), [pins_wire("VCC", 3)])?
+    let .Rect { low, fill, .. } = d.inks[1].clone() else { assert false }
+    assert low.1 > d.picture.height.to_f64() && fill == BOARD_COLOR && d.high.1 > d.picture.height.to_f64() + 100.0
+}
+
+test "the connector shows the number of each pin and the name of each wire" {
+    assert pins_texts(pins_drawing(pins_header(3, 1), [pins_wire("VCC", 2)])?) == ["1", "2", "VCC", "3"]
+}
+
+test "a wire with a short name has it in the picture" {
+    assert pins_texts(pins_drawing(pins_header(1, 1), [Wire { label: "GND", ..pins_wire("Ground", 1) }])?) == ["1", "GND"]
+}
+
+test "a pin without a wire is gray" {
+    let d = pins_drawing(pins_header(2, 1), [pins_wire("VCC", 1)])?
+    let last = d.inks.len() - 1
+    assert d.inks[last - 1] is .Circle { fill, width, .. } && fill == FREE_COLOR && width == 0.0
+    assert labels_text(d.inks[last]).2.color == FREE_TEXT_COLOR
+}
+
+test "the names of the wires in the upper row are above the connector" {
+    let d = pins_drawing(pins_header(4, 2), [pins_wire("up", 1), pins_wire("down", 2)])?
+    let places = numbers_places(d)
+    // the pin 1, its wire, the pin 2, and its wire
+    assert places[1].1.1 < places[0].1.1 && places[0].1.1 < places[2].1.1 && places[2].1.1 < places[3].1.1
+}
+
+test "the name of a wire in the lower row ends at its pin" {
+    let d = pins_drawing(pins_header(1, 2), [pins_wire("up", 1), pins_wire("down", 2)])?
+    let styles = [labels_text(i).2.before for i in d.inks if i is .Text { style, .. } && style.is_turned]
+    assert styles == [0.0, 1.0]
+}
+
+test "the picture of many pins stays in the width of the picture" {
+    let d = pins_drawing(pins_header(20, 2), [pins_wire("VCC", 1)])?
+    assert d.low.0 == 0.0 && d.high.0 == 1500.0
+}
+
+test "a pin with a long name has a high mark" {
+    let pins: Vec<(Pin, (f64, f64, f64))> = [(.Name("3V3"), ORIGIN), (.Name("D15"), (2.54, 0.0, 0.0))]
+    let d = pins_drawing(pins, [Wire { name: "VCC", pin: .Name("3V3"), color: "#cf2a27" }])?
+    // the dot in the picture, the connector, then a white mark and a mark with the color of the wire
+    assert d.inks[2] is .Rect { fill, .. } && fill == PAPER_COLOR
+    assert d.inks[3] is .Rect { low, high, fill, .. } && fill == "#cf2a27" && high.1 - low.1 > high.0 - low.0
+    assert labels_text(d.inks[4]).2.is_turned
+}
+
+test "a connector with one pin has a picture" { assert pins_texts(pins_drawing(pins_header(1, 1), [pins_wire("VCC", 1)])?) == ["1", "VCC"] }
+
+test "a camera that shows three rows of pins is an error" {
+    assert pins_message(pins_header(4, 3)) == "the camera of the wiring shows the pins in 3 rows, and it must show 1 or 2"
+}
+
+test "a camera that shows two pins at one point is an error" {
+    assert pins_message([(.Number(1), ORIGIN), (.Number(2), (0.0, 0.0, 5.0))]) == "two pins of the wiring are at one point in the picture: change the camera of the wiring"
+}
+
+/// The error of the picture of these pins. For the tests.
+priv fn pins_message(pins: Vec<(Pin, (f64, f64, f64))>) -> str {
+    try {
+        pins_drawing(pins, [pins_wire("VCC", 1)])?
+        "ok"
+    } catch {
+        Error { message } => message
+        badbloodcad.Error { message, .. } => message
+    }
+}
+
+test "values that are near are in the same band" { assert bands([5.0, 1.0, 1.4, 9.0], 0.5) == [1, 0, 0, 2] }
+
+test "the size of one pin is a part of the width of the picture" { assert pitch_of([(1.0, 1.0)], 100.0)? == 5.0 }
+
+test "the point of a high mark is in its middle" {
+    let d = drawing_blank()
+    add_high_mark(mut d, (50.0, 60.0), 10.0, 20.0, "#ff0000")
+    let .Rect { low, high, .. } = d.inks[0].clone() else { assert false }
+    assert is_at(low, (40.0, 40.0)) && is_at(high, (60.0, 80.0))
+}

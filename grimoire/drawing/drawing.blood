@@ -1,0 +1,152 @@
+/// A picture with marks: lines, circles, rectangles, and lines of text.
+namespace grimoire
+
+priv const INK_COLOR: str = "#1f2730"
+
+priv const PAPER_COLOR: str = "#ffffff"
+
+/// A mark on a picture. The numbers are pixels of the picture. (0, 0) is the corner of the picture at the top left.
+pub enum Ink {
+    Line { from: (f64, f64), to: (f64, f64), color: str, width: f64 }
+    /// A circle with an edge. If `width` is 0, it has no edge.
+    Circle { center: (f64, f64), radius: f64, fill: str, edge: str, width: f64 }
+    Rect { low: (f64, f64), high: (f64, f64), fill: str, radius: f64 }
+    /// A line of text with this length.
+    Text { at: (f64, f64), line: str, length: f64, style: TextStyle }
+}
+
+pub struct TextStyle {
+    pub size: f64
+    pub color: str = INK_COLOR
+    /// The part of the line before its point: 0 at the start, 0.5 in the middle, and 1 at the end.
+    pub before: f64 = 0.0
+    pub is_bold: bool = false
+    /// A white edge makes the text visible on a dark part.
+    pub has_halo: bool = false
+    /// The text goes from the bottom to the top.
+    pub is_turned: bool = false
+}
+
+/// The paper gets larger if a mark is outside the picture. `low` and `high` are its corners.
+pub struct Drawing {
+    priv picture: Picture
+    priv low: (f64, f64)
+    priv high: (f64, f64)
+    priv inks: Vec<Ink>
+}
+
+priv fn drawing_of(move picture: Picture) -> Drawing {
+    Drawing { low: (0.0, 0.0), high: (picture.width.to_f64(), picture.height.to_f64()), picture, inks: [] }
+}
+
+/// Add a mark that is in this rectangle.
+priv fn add_ink(mut d: Drawing, move ink: Ink, low: (f64, f64), high: (f64, f64)) {
+    d.inks.push(ink)
+    d.low = (std.f64.min(d.low.0, low.0), std.f64.min(d.low.1, low.1))
+    d.high = (std.f64.max(d.high.0, high.0), std.f64.max(d.high.1, high.1))
+}
+
+pub fn Drawing.line(mut d: Drawing, from: (f64, f64), to: (f64, f64), color: str = INK_COLOR, width: f64 = 2.0) {
+    let (low, high) = ((std.f64.min(from.0, to.0), std.f64.min(from.1, to.1)), (std.f64.max(from.0, to.0), std.f64.max(from.1, to.1)))
+    add_ink(mut d, .Line { from, to, color: color.clone(), width }, low, high)
+}
+
+pub fn Drawing.circle(mut d: Drawing, center: (f64, f64), radius: f64, fill: str = INK_COLOR, width: f64 = 0.0, edge: str = PAPER_COLOR) {
+    let (low, high) = ((center.0 - radius, center.1 - radius), (center.0 + radius, center.1 + radius))
+    add_ink(mut d, .Circle { center, radius, fill: fill.clone(), edge: edge.clone(), width }, low, high)
+}
+
+pub fn Drawing.rect(mut d: Drawing, low: (f64, f64), high: (f64, f64), fill: str, radius: f64 = 0.0) {
+    add_ink(mut d, .Rect { low, high, fill: fill.clone(), radius }, low, high)
+}
+
+/// Add one line of text. The point is in the middle of the height of the letters.
+pub fn Drawing.text(mut d: Drawing, fonts: Fonts, at: (f64, f64), line: str, style: TextStyle) {
+    let length = fonts.width(line, style.size * SCALE, style.is_bold) / SCALE
+    let (before, half) = (style.before * length, 0.62 * style.size)
+    let (low, high) = if style.is_turned {
+        ((at.0 - half, at.1 - (length - before) - half), (at.0 + half, at.1 + before + half))
+    } else {
+        ((at.0 - before - 4.0, at.1 - half), (at.0 - before + length + 4.0, at.1 + half))
+    }
+    add_ink(mut d, .Text { at, line: line.clone(), length, style: style.clone() }, low, high)
+}
+
+/// Black or white: the color that a person can read on this color.
+priv fn text_color(fill: str) -> str fails { badbloodcad.Error } {
+    let (r, g, b) = color_bytes(fill)?
+    if 0.299 * r.to_f64() + 0.587 * g.to_f64() + 0.114 * b.to_f64() > 140.0 { "#15171a" } else { "#ffffff" }
+}
+
+/// A white picture of 400 x 200 pixels. For the tests.
+priv fn drawing_blank() -> Drawing { drawing_of(on_background(empty_picture(400, 200), (255, 255, 255))) }
+
+test "the paper has the size of the picture" {
+    let d = drawing_blank()
+    assert d.low == (0.0, 0.0) && d.high == (400.0, 200.0)
+}
+
+test "a mark in the picture does not change the paper" {
+    let d = drawing_blank()
+    d.line((10.0, 10.0), (390.0, 190.0))
+    assert d.low == (0.0, 0.0) && d.high == (400.0, 200.0)
+}
+
+test "a line outside the picture makes the paper larger" {
+    let d = drawing_blank()
+    d.line((410.0, -5.0), (-20.0, 230.0))
+    assert d.low == (-20.0, -5.0) && d.high == (410.0, 230.0)
+}
+
+test "a circle outside the picture makes the paper larger" {
+    let d = drawing_blank()
+    d.circle((-30.0, 100.0), 10.0)
+    assert d.low == (-40.0, 0.0) && d.high == (400.0, 200.0)
+}
+
+test "a rectangle outside the picture makes the paper larger" {
+    let d = drawing_blank()
+    d.rect((50.0, 150.0), (60.0, 260.0), PAPER_COLOR)
+    assert d.low == (0.0, 0.0) && d.high == (400.0, 260.0)
+}
+
+test "a text outside the picture makes the paper larger" {
+    let d = drawing_blank()
+    d.text(font_for_tests()?, (390.0, 100.0), "nnnnn", size: 20.0)
+    // 5 letters of 12 pixels and a space of 4 pixels
+    assert d.high == (454.0, 200.0)
+}
+
+test "a text with its end at the point goes to the left" {
+    let d = drawing_blank()
+    d.text(font_for_tests()?, (10.0, 100.0), "nnnnn", size: 20.0, before: 1.0)
+    assert d.low == (-54.0, 0.0) && d.high == (400.0, 200.0)
+}
+
+test "a turned text makes the paper higher" {
+    let d = drawing_blank()
+    d.text(font_for_tests()?, (200.0, 10.0), "nnnnn", size: 20.0, is_turned: true)
+    assert d.low == (0.0, -62.4) && d.high == (400.0, 200.0)
+}
+
+test "a turned text with its end at the point goes down" {
+    let d = drawing_blank()
+    d.text(font_for_tests()?, (200.0, 190.0), "nnnnn", size: 20.0, before: 1.0, is_turned: true)
+    assert d.low == (0.0, 0.0) && d.high == (400.0, 262.4)
+}
+
+test "a mark keeps its color and its width" {
+    let d = drawing_blank()
+    d.line((0.0, 0.0), (1.0, 1.0), "#ff0000", 3.0)
+    assert d.inks[0] is .Line { color, width, .. } && color == "#ff0000" && width == 3.0
+}
+
+test "a mark is dark if the caller gives no color" {
+    let d = drawing_blank()
+    d.circle((5.0, 5.0), 2.0)
+    assert d.inks[0] is .Circle { fill, width, .. } && fill == INK_COLOR && width == 0.0
+}
+
+test "the text on a light color is dark" { assert text_color("#efc51c")? == "#15171a" }
+
+test "the text on a dark color is white" { assert text_color("#26282c")? == "#ffffff" }

@@ -1,0 +1,176 @@
+/// The steps of the assembly in the page text.
+namespace grimoire
+
+/// One section for each step. The words of the rubric replace the words of the incantation.
+priv fn rites_text(b: Bound, rubric: Rubric, files: Vec<PageFile>) -> str {
+    let out = ""
+    for i in 0..b.rites.len() {
+        let rite = b.rites[i].clone()
+        let words = rubric.rite(rite.key) ?? RiteText { key: "", title: "", text: "" }
+        out.push("${if i == 0 { "## Assembly\n" } else { "" }}\n### Step ${i + 1}: ${step_title(rite, rubric)}\n")
+        let picture = step_picture(i, rite.key)
+        if has_file(files, picture) { out.push("\n![Step ${i + 1}]($picture)\n") }
+        for t in words.warnings { out.push("\n> **Warning.** $t\n") }
+        for t in words.cautions { out.push("\n> **Caution.** $t\n") }
+        let body = std.text.trim(first_text([words.text.clone(), rite.text.clone()]))
+        if !body.is_empty() { out.push("\n$body\n") }
+        if b.wiring(rite.key) is .Some(w) { out.push(wires_text(w, i, files)) }
+        let needed = [x.name.clone() for x in b.items if x.rite == rite.key && !x.is_phantom]
+        if !needed.is_empty() { out.push("\nYou need:\n\n${item_list(needed)}") }
+    }
+    let is_numbered = has_file(files, NUMBERED)
+    if is_numbered || has_file(files, EXPLODED) { out.push("\n### Exploded view\n\n![Exploded view](${if is_numbered { NUMBERED } else { EXPLODED }})\n") }
+    if is_numbered { out.push("\nThe numbers are in the bill of materials.\n") }
+    out
+}
+
+/// The picture of the pins, and the table of the wires. `i` is the index of the rite.
+priv fn wires_text(w: Wiring, i: u64, files: Vec<PageFile>) -> str {
+    let picture = wiring_picture(i, w.rite)
+    let rows = ["| ${x.name} | ${x.color_text()} | ${x.pin.text()} | ${x.signal} |\n" for x in w.wires]
+    "${if has_file(files, picture) { "\n![The pins and the wires of step ${i + 1}]($picture)\n" } else { "" }}\n| Wire | Color | ${w.column()} | Signal |\n| --- | --- | --- | --- |\n${std.text.join(rows, "")}"
+}
+
+/// The title of a step: the title of the rubric, the title of the incantation, or the key.
+priv fn step_title(rite: Rite, rubric: Rubric) -> str {
+    let title = if rubric.rite(rite.key) is .Some(r) { r.title.clone() } else { "" }
+    first_text([title, rite.title.clone(), rite.key.clone()])
+}
+
+/// The first text that is not empty.
+priv fn first_text(list: Vec<str>) -> str {
+    for t in list { if !t.is_empty() { return t.clone() } }
+    ""
+}
+
+/// The rite `one` with items, the rite `two` without a title, and the rite `three` without a text.
+priv fn assembly_bound() -> Bound needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let item = test_bound()?.items[0].clone()
+    let items: Vec<BoundItem> = [
+        BoundItem { name: "b", rite: "one", ..item.clone() }, BoundItem { name: "a", rite: "one", ..item.clone() },
+        BoundItem { name: "b", rite: "one", ..item.clone() }, BoundItem { name: "c", rite: "one", is_phantom: true, ..item.clone() },
+        BoundItem { name: "d", ..item },
+    ]
+    let rites: Vec<Rite> = [
+        Rite { key: "one", title: "First", text: "From the incantation.", camera: .None }, Rite { key: "two", title: "", text: " Turn it. \n", camera: .None },
+        Rite { key: "three", title: "Third", text: "", camera: .None },
+    ]
+    Bound { rites, items }
+}
+
+/// The steps of `assembly_bound`. The rubric has a text for the rite `one`, and a title for the rite `three`.
+priv fn assembly_text(files: Vec<PageFile>) -> str needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    rites_text(assembly_bound()?, test_rubric("[rites.one]\ntext = \"From the rubric.\"\n[rites.three]\ntitle = \"End\"")?, files)
+}
+
+test "the assembly has a section for each rite, and only the first section has the heading of the assembly" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert assembly_text([])? == """
+            ## Assembly
+
+            ### Step 1: First
+
+            From the rubric.
+
+            You need:
+
+            - 1 × a
+            - 2 × b
+
+            ### Step 2: two
+
+            Turn it.
+
+            ### Step 3: End
+
+            """
+    }
+}
+
+test "the text of the rubric replaces the text of a rite" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = assembly_text([])?
+        assert text.contains("From the rubric.") && !text.contains("From the incantation.")
+    }
+}
+
+test "the title of the rubric replaces the title of a rite" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = assembly_text([])?
+        assert text.contains("### Step 3: End\n") && !text.contains("Third")
+    }
+}
+
+test "a step without a title has the key of its rite" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert assembly_text([])?.contains("### Step 2: two\n")
+    }
+}
+
+test "a step does not need a phantom" { provide { badbloodcad.Kernel.Exact } { assert !assembly_text([])?.contains("× c\n") } }
+
+test "a step does not need an item without a rite" { provide { badbloodcad.Kernel.Exact } { assert !assembly_text([])?.contains("× d\n") } }
+
+test "a page without rites has no assembly" { assert rites_text(Bound { rites: [], items: [] }, test_rubric("")?, []) == "" }
+
+test "a step has its picture before its text if the page has the file" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = assembly_text([test_file("images/steps/02-two.png")])?
+        assert text.contains("### Step 2: two\n\n![Step 2](images/steps/02-two.png)\n\nTurn it.\n")
+    }
+}
+
+test "a step has no picture if the page does not have the file" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = assembly_text([test_file("images/steps/02-two.png")])?
+        assert !text.contains("![Step 1]")
+    }
+}
+
+test "the assembly ends with the exploded view if the page has its file" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = assembly_text([test_file(EXPLODED)])?
+        assert text.ends_with("### Step 3: End\n\n### Exploded view\n\n![Exploded view](images/exploded.png)\n")
+    }
+}
+
+test "`first_text` gives the first text that is not empty" { assert first_text(["", "a", "b"]) == "a" }
+
+test "`first_text` gives an empty text if all the texts are empty" { assert first_text(["", ""]) == "" }
+
+/// The steps of `guide_of`, with two warnings and one caution for the rite `lid`. For the tests.
+priv fn assembly_of_guide(paths: Vec<str>) -> str needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let g = guide_of("[rites.lid]\nwarnings = [\"Hot.\", \"Sharp.\"]\ncautions = [\"Soft.\"]\n")?
+    rites_text(g.bound, g.build.rubric, [test_file(p) for p in paths])
+}
+
+test "a step has its warnings, then its cautions, then its text" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert assembly_of_guide([])?.contains("### Step 1: Close the box\n\n> **Warning.** Hot.\n\n> **Warning.** Sharp.\n\n> **Caution.** Soft.\n\nPut the **lid** on.\n")
+    }
+}
+
+test "a step with wires has the table of the wires" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert assembly_of_guide([])?.contains("### Step 2: wires\n\n| Wire | Color | Pin | Signal |\n| --- | --- | --- | --- |\n| VCC | Red | Pin 1 | 3.3 V |\n| GND | Black | G<1> | Ground |\n\nYou need:")
+    }
+}
+
+test "a step without wires has no table" { provide { badbloodcad.Kernel.Exact } { assert !assembly_text([])?.contains("| Wire |") } }
+
+test "the picture of the pins is before the table of the wires" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert assembly_of_guide(["images/wiring/02-wires.png"])?.contains("\n![The pins and the wires of step 2](images/wiring/02-wires.png)\n\n| Wire |")
+    }
+}
+
+test "the assembly ends with the exploded view" {
+    provide { badbloodcad.Kernel.Exact } { assert assembly_of_guide([EXPLODED.clone()])?.ends_with("\n### Exploded view\n\n![Exploded view](images/exploded.png)\n") }
+}
+
+test "the assembly shows the numbered exploded view in place of the usual one" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = assembly_of_guide([EXPLODED.clone(), NUMBERED.clone()])?
+        assert text.ends_with("\n### Exploded view\n\n![Exploded view](images/exploded-numbered.png)\n\nThe numbers are in the bill of materials.\n")
+    }
+}

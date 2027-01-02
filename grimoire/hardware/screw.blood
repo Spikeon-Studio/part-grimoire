@@ -1,0 +1,66 @@
+/// The model of a screw.
+namespace grimoire
+
+@derive(Copy)
+pub struct Screw {
+    pub d: f64
+    pub length: f64
+    /// The diameter of the head. 0 gives 1.8 × `d`.
+    pub head_d: f64 = 0.0
+    /// The height of the head. 0 gives `d`.
+    pub head_h: f64 = 0.0
+}
+
+/// A screw with a hexagon socket. The head starts at z = 0 and goes up. The thread goes down.
+pub fn screw(size: Screw) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let head_d = if size.head_d == 0.0 { 1.8 * size.d } else { size.head_d }
+    let head_h = if size.head_h == 0.0 { size.d } else { size.head_h }
+    let socket = hexagon(0.5 * head_d, 0.6 * head_h)?.translate(z: 0.4 * head_h + 0.01)?
+    let thread = badbloodcad.cylinder(h: size.length, d: size.d)?.translate(z: -size.length)?
+    badbloodcad.cylinder(h: head_h, d: head_d)?.cut(socket)?.add(thread)?
+}
+
+test "the box around a plain screw with the usual head agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        // the sizes of `hardware.screw(3, 10)` of Python
+        let b = screw(d: 3.0, length: 10.0)?.bounds()?
+        for (value, want) in [(b.x0, -2.7f64), (b.x1, 2.7), (b.y0, -2.7), (b.y1, 2.7), (b.z0, -10.0), (b.z1, 3.0)] {
+            assert std.f64.abs(value - want) < 1e-6
+        }
+    }
+}
+
+test "the volume of a plain screw with the usual head agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = screw(d: 3.0, length: 10.0)?
+        assert std.f64.abs(s.volume()? - 128.09161394325525) < 1e-6
+    }
+}
+
+test "a plain screw is an exact solid" {
+    provide { badbloodcad.Kernel.Exact } {
+        let s = screw(d: 3.0, length: 10.0)?
+        assert s.is_exact()?
+    }
+}
+
+test "the head of a plain screw has the diameter that the caller gives" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = screw(d: 4.0, length: 6.0, head_d: 10.0, head_h: 2.0)?.bounds()?
+        assert std.f64.abs(b.x1 - 5.0) < 1e-6
+    }
+}
+
+test "the head of a plain screw has the height that the caller gives" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = screw(d: 4.0, length: 6.0, head_d: 10.0, head_h: 2.0)?.bounds()?
+        assert std.f64.abs(b.z1 - 2.0) < 1e-6
+    }
+}
+
+test "the thread of a plain screw has the length that the caller gives" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = screw(d: 4.0, length: 6.0, head_d: 10.0, head_h: 2.0)?.bounds()?
+        assert std.f64.abs(b.z0 + 6.0) < 1e-6
+    }
+}

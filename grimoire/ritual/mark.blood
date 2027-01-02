@@ -1,0 +1,44 @@
+/// The labels and the dimensions of a picture.
+namespace grimoire
+
+/// The side of the text at the position of its label: the left side, or the right side.
+@derive(Copy, Eq)
+pub enum Anchor { Start, End }
+
+/// A mark on a picture. A point is in mm in the bound form. The position of a label is a fraction of the picture: (0, 0) is
+/// the top left corner, and (1, 1) is the bottom right corner. A label can be outside the picture, for example at (1.1, 0.5).
+/// Then the picture gets more space.
+pub enum Mark {
+    /// A label with a line to a point.
+    Callout { point: (f64, f64, f64), text: str, at: (f64, f64), anchor: Anchor }
+    /// A dimension line from one point to a second point.
+    Dimension { start: (f64, f64, f64), end: (f64, f64, f64), text: str, offset: (f64, f64) }
+}
+
+priv const NO_OFFSET: (f64, f64) = (0.0, 0.0)
+
+/// A label with a line to a point. A new line in the text starts a new line of the label.
+pub fn callout(point: (f64, f64, f64), text: str, at: (f64, f64), anchor: Anchor = .Start) -> Mark { .Callout { point, text: text.clone(), at, anchor } }
+
+/// A dimension line from one point to a second point. `offset` moves the line away from the two points, as fractions of the picture.
+pub fn dimension(start: (f64, f64, f64), end: (f64, f64, f64), text: str, offset: (f64, f64) = NO_OFFSET) -> Mark {
+    .Dimension { start, end, text: text.clone(), offset }
+}
+
+test "a label has its point, its text, and its position" {
+    let .Callout { point, text, at, .. } = callout(UP, "Lid", (0.1, 0.2)) else { assert false }
+    assert point == UP && text == "Lid" && at == (0.1, 0.2)
+}
+
+test "the text of a label usually starts at its position" { assert callout(UP, "Lid", (0.1, 0.2)) is .Callout { anchor, .. } && anchor == .Start }
+
+test "the text of a label can end at its position" { assert callout(UP, "Lid", (0.1, 0.2), .End) is .Callout { anchor, .. } && anchor == .End }
+
+test "a dimension has its two points and its text" {
+    let .Dimension { start, end, text, .. } = dimension(ORIGIN, UP, "1 mm") else { assert false }
+    assert start == ORIGIN && end == UP && text == "1 mm"
+}
+
+test "the line of a dimension is usually at its two points" { assert dimension(ORIGIN, UP, "") is .Dimension { offset, .. } && offset == (0.0, 0.0) }
+
+test "the line of a dimension can be away from its two points" { assert dimension(ORIGIN, UP, "", (0.1, 0.0)) is .Dimension { offset, .. } && offset == (0.1, 0.0) }

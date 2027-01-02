@@ -1,0 +1,156 @@
+/// Read a value of a table. The check of the table comes before, so a wrong kind gives the default value.
+namespace grimoire
+
+priv fn find_value(entries: Vec<toml.Entry>, key: str) -> Option<toml.Value> {
+    for e in entries { if e.key == key { return .Some(e.value.clone()) } }
+    .None
+}
+
+/// A whole number or a number. All the other values are 0.
+priv fn number(value: toml.Value) -> f64 {
+    match value {
+        .Int(v) => v.to_f64(),
+        .Float(v) => v,
+        _ => 0.0,
+    }
+}
+
+priv fn text_or(entries: Vec<toml.Entry>, key: str, default: str) -> str {
+    if find_value(entries, key) is .Some(.Str(v)) { v.clone() } else { default.clone() }
+}
+
+priv fn number_or(entries: Vec<toml.Entry>, key: str, default: f64) -> f64 {
+    if find_value(entries, key) is .Some(v) { number(v) } else { default }
+}
+
+priv fn flag_or(entries: Vec<toml.Entry>, key: str, default: bool) -> bool {
+    if find_value(entries, key) is .Some(.Bool(v)) { v } else { default }
+}
+
+/// The texts of a list. No list gives `.None`.
+priv fn texts(entries: Vec<toml.Entry>, key: str) -> Option<Vec<str>> {
+    if find_value(entries, key) is .Some(.Array(items)) { .Some([plain(i) for i in items]) } else { .None }
+}
+
+priv fn optional_number(entries: Vec<toml.Entry>, key: str) -> Option<f64> {
+    if find_value(entries, key) is .Some(v) { .Some(number(v)) } else { .None }
+}
+
+/// The numbers of a list. No list gives no numbers.
+priv fn numbers(entries: Vec<toml.Entry>, key: str) -> Vec<f64> {
+    if find_value(entries, key) is .Some(.Array(items)) { [number(i) for i in items] } else { [] }
+}
+
+/// The entries of a table in TOML text. For the tests.
+priv fn entries_of(text: str) -> Vec<toml.Entry> fails { toml.Error } {
+    if toml.parse(text)? is .Table(entries) { entries.clone() } else { [] }
+}
+
+/// Entries with a value of each kind.
+priv fn value_entries() -> Vec<toml.Entry> fails { toml.Error } { entries_of("s = 'x'\nn = 3\nf = 2.5\nb = false\nl = ['a', 'b']\nm = [1, 2.5]")? }
+
+test "`find_value` gives the value of a key" {
+    let t = value_entries()?
+    assert find_value(t, "n") is .Some(.Int(3))
+}
+
+test "`find_value` gives no value for an unknown key" {
+    let t = value_entries()?
+    assert find_value(t, "z") is .None
+}
+
+test "`text_or` gives the text of a key" {
+    let t = value_entries()?
+    assert text_or(t, "s", "d") == "x"
+}
+
+test "`text_or` gives the default for an unknown key" {
+    let t = value_entries()?
+    assert text_or(t, "z", "d") == "d"
+}
+
+test "`text_or` gives the default for a number" {
+    let t = value_entries()?
+    assert text_or(t, "n", "d") == "d"
+}
+
+test "`number_or` gives a whole number" {
+    let t = value_entries()?
+    assert number_or(t, "n", 1.0) == 3.0
+}
+
+test "`number_or` gives a decimal number" {
+    let t = value_entries()?
+    assert number_or(t, "f", 1.0) == 2.5
+}
+
+test "`number_or` gives the default for an unknown key" {
+    let t = value_entries()?
+    assert number_or(t, "z", 1.5) == 1.5
+}
+
+test "`flag_or` gives the flag of a key" {
+    let t = value_entries()?
+    assert !flag_or(t, "b", true)
+}
+
+test "`flag_or` gives the default `true` for an unknown key" {
+    let t = value_entries()?
+    assert flag_or(t, "z", true)
+}
+
+test "`flag_or` gives the default `false` for a text" {
+    let t = value_entries()?
+    assert !flag_or(t, "s", false)
+}
+
+test "`texts` gives the texts of a list" {
+    let t = value_entries()?
+    assert texts(t, "l") == .Some(["a", "b"])
+}
+
+test "`texts` gives no list for an unknown key" {
+    let t = value_entries()?
+    assert texts(t, "z") is .None
+}
+
+test "the number of a whole number can be negative" { assert number(.Int(-2)) == -2.0 }
+
+test "the number of a decimal number is the same number" { assert number(.Float(0.5)) == 0.5 }
+
+test "the number of a text is 0" { assert number(.Str("7")) == 0.0 }
+
+test "`optional_number` gives the number of a key" {
+    let t = value_entries()?
+    assert optional_number(t, "n") == .Some(3.0)
+}
+
+test "`optional_number` gives no number for an unknown key" {
+    let t = value_entries()?
+    assert optional_number(t, "z") is .None
+}
+
+test "`numbers` gives the numbers of a list" {
+    let t = value_entries()?
+    assert numbers(t, "m") == [1.0, 2.5]
+}
+
+test "`numbers` gives no numbers for a key with one number" {
+    let t = value_entries()?
+    assert numbers(t, "n").is_empty()
+}
+
+test "`numbers` gives no numbers for an unknown key" {
+    let t = value_entries()?
+    assert numbers(t, "z").is_empty()
+}
+
+test "the entries of a TOML text keep their order" {
+    let t = entries_of("a = 1\nb = 2")?
+    assert [e.key.clone() for e in t] == ["a", "b"]
+}
+
+test "the entries of a wrong TOML text are an error" {
+    let .Err(e) = try entries_of("a =") else { assert false }
+    assert e.msg == "expected a value"
+}

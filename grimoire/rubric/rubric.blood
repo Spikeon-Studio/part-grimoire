@@ -1,0 +1,217 @@
+/// The rubric: all the data of a chapter.
+namespace grimoire
+
+pub struct Materia {
+    pub name: str
+    /// In g/cm³.
+    pub density: f64
+    pub price_per_kg: f64
+}
+
+pub struct Rubric {
+    pub chapter: Chapter
+    pub materia: Materia
+    pub aspects: Vec<Axis>
+    /// The color of each talisman, and of `default`.
+    pub tinctures: Vec<(str, str)>
+    pub reagents: Vec<Reagent>
+    pub rites: Vec<RiteText>
+    pub scrying: Scrying
+    /// The views of the pictures in the rubric. The key is `sigil`, `unveiling`, `talisman:<name>`, or `rite:<key>`.
+    pub views: Vec<(str, ViewSpec)>
+    /// The views of the file `visions.toml`.
+    pub visions: Vec<(str, ViewSpec)>
+    pub outputs: Vec<str>
+    /// The folder for the pages, relative to the chapter.
+    pub folder: str
+    pub bed_lift: f64
+    pub manifestation: Manifestation
+    /// The table `[guide]`. A rubric without this table has no guide.
+    pub guide: Option<GuideWords>
+    /// True: also make the exploded view with the numbers of the parts.
+    pub numbers: bool
+}
+
+/// Read the text of a rubric. `file` is its name in the error messages.
+pub fn read_rubric(text: str, file: str) -> Rubric fails { Error } {
+    let raw = tables_of(text, file)?
+    for e in raw {
+        if !table_names().contains(e.key) {
+            fail Error { message: "$file: unknown table [${e.key}]${hint(e.key, table_names())}" }
+        }
+    }
+    let chapter = read_chapter(raw, file)?
+    let aspects = read_aspects(raw, file)?
+    let tinctures = read_tinctures(raw, file)?
+    let reagents = read_reagents(raw, file)?
+    let rites = read_rites(raw, file)?
+    let (scrying, views) = read_scrying(raw, file)?
+    let materia = fixed_table(raw, "materia", materia_keys(), file)?
+    let page = fixed_table(raw, "page", page_keys(), file)?
+    let glyphs = fixed_table(raw, "glyphs", glyph_keys(), file)?
+    let manifestation = fixed_table(raw, "manifestation", manifestation_keys(), file)?
+    let guide = read_guide(raw, file)?
+    let enabled = flag_or(manifestation, "enabled", true)
+    let outputs = texts(page, "outputs") ?? [o.clone() for o in OUTPUTS]
+    Rubric {
+        chapter, aspects, tinctures, reagents, rites,
+        materia: Materia {
+            name: text_or(materia, "name", "PLA"),
+            density: number_or(materia, "density", 1.24),
+            price_per_kg: number_or(materia, "price_per_kg", 20.0),
+        },
+        scrying, views, visions: [],
+        outputs: [o.clone() for o in outputs if enabled || o != "manifestation"],
+        folder: text_or(page, "folder", "pages"),
+        bed_lift: number_or(glyphs, "bed_lift", 0.05),
+        manifestation: read_manifestation(manifestation), guide, numbers: flag_or(page, "numbers", false),
+    }
+}
+
+priv const HEAD: str = "[chapter]\nname = \"x\"\nversion = \"1\"\nincantation = \"x.blood\"\n"
+
+/// A rubric with these tables after `[chapter]`. For the tests.
+priv fn test_rubric(tables: str) -> Rubric fails { Error } { read_rubric("$HEAD$tables", "rubric.toml")? }
+
+test "a rubric has its aspects" {
+    let r = test_rubric("[aspects]\nsize = [10, 20]")?
+    assert [a.tag() for a in each_aspect(r.aspects)] == ["--size-10", "--size-20"]
+}
+
+test "a rubric has its reagents" {
+    let r = test_rubric("[reagents.\"M2 screw\"]\nkind = \"screw\"")?
+    assert r.reagents.len() == 1
+}
+
+test "a rubric has its rites" {
+    let r = test_rubric("[rites.lid]\ntitle = \"Close the box\"")?
+    assert r.rites.len() == 1
+}
+
+test "a rubric has the camera search of [scrying]" {
+    let r = test_rubric("[scrying]\nauto = \"fit\"")?
+    assert r.scrying.auto == "fit"
+}
+
+test "a rubric has the name of its material" {
+    let r = test_rubric("[materia]\nname = \"PETG\"")?
+    assert r.materia.name == "PETG"
+}
+
+test "a rubric has the density of its material" {
+    let r = test_rubric("[materia]\ndensity = 1")?
+    assert r.materia.density == 1.0
+}
+
+test "a rubric has the price of its material" {
+    let r = test_rubric("[materia]\nprice_per_kg = 30.5")?
+    assert r.materia.price_per_kg == 30.5
+}
+
+test "a rubric has the outputs of its page" {
+    let r = test_rubric("[page]\noutputs = [\"stl\", \"manifestation\"]")?
+    assert r.outputs == ["stl", "manifestation"]
+}
+
+test "a rubric has the folder of its pages" {
+    let r = test_rubric("[page]\nfolder = \"leaves\"")?
+    assert r.folder == "leaves"
+}
+
+test "a rubric has the bed lift of its glyphs" {
+    let r = test_rubric("[glyphs]\nbed_lift = 0.1")?
+    assert r.bed_lift == 0.1
+}
+
+test "a rubric without the table [aspects] has no axes" {
+    let r = test_rubric("")?
+    assert r.aspects.is_empty()
+}
+
+test "the usual material of a rubric is PLA" {
+    let r = test_rubric("")?
+    assert r.materia.name == "PLA"
+}
+
+test "the usual density of a rubric is 1.24 g/cm³" {
+    let r = test_rubric("")?
+    assert r.materia.density == 1.24
+}
+
+test "the usual price of the material of a rubric is 20 dollars for 1 kg" {
+    let r = test_rubric("")?
+    assert r.materia.price_per_kg == 20.0
+}
+
+test "a rubric has no camera search if [scrying] does not have the key `auto`" {
+    let r = test_rubric("")?
+    assert r.scrying.auto == "off"
+}
+
+test "the usual folder of the pages of a rubric is `pages`" {
+    let r = test_rubric("")?
+    assert r.folder == "pages"
+}
+
+test "the usual bed lift of a rubric is 0.05 mm" {
+    let r = test_rubric("")?
+    assert r.bed_lift == 0.05
+}
+
+test "a rubric has the numbers of its page" { assert test_rubric("[page]\nnumbers = true")?.numbers }
+
+test "a rubric has no numbers if [page] does not have the key `numbers`" { assert !test_rubric("")?.numbers }
+
+test "a rubric without the table [guide] has no guide" { assert test_rubric("")?.guide is .None }
+
+test "a rubric with an empty table [guide] has a guide" { assert test_rubric("[guide]")?.guide is .Some(_) }
+
+test "a rubric with a wrong table [guide] is an error" {
+    assert rubric_error("[guide]\npaper = \"a3\"") == "rubric.toml: [guide] paper must be one of 'letter', 'a4', not 'a3'"
+}
+
+test "a rubric has all the 13 outputs if [page] does not select them" {
+    let r = test_rubric("")?
+    assert r.outputs.len() == 13
+}
+
+/// The error for a rubric with these tables after `[chapter]`. The cases are the cases of `test_bad_rubrics` of Python.
+priv fn rubric_error(tables: str) -> str { error_message(try test_rubric(tables)) }
+
+test "a rubric with an unknown table is an error" {
+    assert rubric_error("[scryng]") == "rubric.toml: unknown table [scryng] (did you mean \"scrying\"?)"
+}
+
+test "a rubric with a key that is not in a table is an error" {
+    assert error_message(try read_rubric("name = \"x\"", "rubric.toml")) == "rubric.toml: unknown table [name]"
+}
+
+test "a rubric that is not TOML text is an error with the number of the line" {
+    let message = error_message(try read_rubric("\n[chapter", "rubric.toml"))
+    assert message.starts_with("rubric.toml: ") && message.contains("line 2")
+}
+
+test "a rubric with an unknown output is an error" {
+    let names = "stl, step, glyphs, bound, sigil, illuminations, rites, unveiling, manifestation, reagents, text, guide, spell"
+    assert rubric_error("[page]\noutputs = [\"stl\", \"gif\"]") == "rubric.toml: [page] outputs has 'gif'; use only $names"
+}
+
+test "a rubric with an empty axis is an error" {
+    assert rubric_error("[aspects]\nsize = []") == "rubric.toml: [aspects] size must be a list of one or more values"
+}
+
+test "a rubric with a wrong reagent is an error" {
+    assert rubric_error("[reagents.a]\nd = 3") == "rubric.toml: [reagents.\"a\"] has dimensions (d) but no \"kind\""
+}
+
+test "a rubric with a number for the settings of the slicer is an error" {
+    assert rubric_error("[manifestation]\nsettings = 3") == "rubric.toml: [manifestation] settings must be a table, not 3"
+}
+
+test "a rubric with a number for the name of its material is an error" {
+    assert rubric_error("[materia]\nname = 3") == "rubric.toml: [materia] name must be a string, not 3"
+}
+
+test "a rubric with a text for the bed lift is an error" {
+    assert rubric_error("[glyphs]\nbed_lift = \"x\"") == "rubric.toml: [glyphs] bed_lift must be a number, not 'x'"
+}

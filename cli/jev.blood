@@ -1,0 +1,191 @@
+/// Jev, a decision model, selects one of the pictures of a view. A script sends the pictures to Jev.
+namespace grimoire_cli
+
+/// The time limit of the script in seconds.
+priv const JEV_SECONDS: u64 = 600
+
+/// Start the script for the pictures of a page program. The files are in `folder`, and the function removes them.
+priv fn run_jev(order: grimoire.JevOrder, folder: str) -> grimoire.JevAnswer needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { grimoire.Error } {
+    let script = full_path(std.sys.Env.var_non_empty("PART_GRIMOIRE_JEV") ?? grimoire.JEV_SCRIPT)
+    if !grimoire.is_file(script) { return no_choice("$script does not exist") }
+    let result = try start_jev(order, script, folder)
+    let _: Option<()> = try remove_folder(folder)
+    result?
+}
+
+/// The answer that keeps the best camera of the search.
+priv fn no_choice(why: str) -> grimoire.JevAnswer { grimoire.JevAnswer { picture: .None, note: "$why; the best fit camera stays" } }
+
+priv fn start_jev(order: grimoire.JevOrder, script: str, folder: str) -> grimoire.JevAnswer needs { std.sys.Fs, std.sys.Process } fails { grimoire.Error } {
+    try { write_jev_files(order, folder)? } catch {
+        std.sys.IoError { .. } => fail grimoire.Error { message: "can not write the pictures for Jev to $folder" }
+        std.Malformed { .. } => fail grimoire.Error { message: "wrong pictures for Jev" }
+    }
+    let words: Vec<str> = if script.ends_with(".py") { ["python3", script.clone()] } else { [script.clone()] }
+    for w in ["batch", "--states", "@$folder/states.json", "--questions", "@$folder/questions.json", "--out", "$folder/out.jsonl"] { words.push(w.clone()) }
+    let r = run_words(words, "", JEV_SECONDS)?
+    let answers: Option<str> = try grimoire.read_text("$folder/out.jsonl")
+    if !r.is_good() || answers is .None { return no_choice("no answer (${last_text(r)})") }
+    let .Some((picture, score)) = best_answer(answers ?? "", order.pictures.len()) else { return no_choice("no usable answer") }
+    grimoire.JevAnswer { picture: .Some(picture), note: "view ${picture + 1} of ${order.pictures.len()} (score ${grimoire.fixed(score, 2)})" }
+}
+
+/// The last 200 characters of the errors, or of the output if there are no errors.
+priv fn last_text(r: Ran) -> str {
+    let errors = std.text.trim(std.text.from_utf8_lossy(r.errors[..])).clone()
+    let text = if errors.is_empty() { std.text.trim(r.out_text()).clone() } else { errors }
+    let all = std.bytes.of_str(text)
+    std.text.from_utf8_lossy(all[all.len() - std.num.min(all.len(), 200)..])
+}
+
+/// The files for the script: the pictures, one state for each picture, and the questions.
+priv fn write_jev_files(order: grimoire.JevOrder, folder: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.make_dir_all(folder)?
+    let states: Vec<str> = []
+    for i in 0..order.pictures.len() {
+        let file = "$folder/view-${i + 1}.png"
+        std.sys.Fs.write(file, std.enc.base64_decode_vec(std.bytes.of_str(order.pictures[i])[..], .Standard)?)?
+        states.push(grimoire.json_object([("text", std.json.encode("Assembly step: ${order.text}")), ("images", grimoire.json_list([std.json.encode(file)]))]))
+    }
+    let questions = grimoire.json_object([(r.key.clone(), grimoire.json_object([("type", "\"noul\""), ("instructions", std.json.encode(r.text))])) for r in grimoire.jev_rules()])
+    std.sys.Fs.write("$folder/states.json", std.bytes.of_str(grimoire.json_list(states)))?
+    std.sys.Fs.write("$folder/questions.json", std.bytes.of_str(questions))?
+}
+
+/// A script that gives the third picture the best score, and that keeps its files in `$folder.seen`. For the tests.
+priv const TEST_JEV: str = r#"#!/bin/sh
+cp -r "$(dirname "$7")" "$SEEN"
+for i in 0 1 2; do
+    p=0.2; [ $i = 2 ] && p=0.9
+    printf '{"index": %s, "answers": {"objects": {"noul": %s}, "destination": {"noul": %s}, "lines": {"noul": %s}}}\n' $i $p $p $p >> "$7"
+done
+"#
+
+/// What the script of Jev gets and gives in one trial.
+priv struct JevTrial {
+    priv answer: grimoire.JevAnswer
+    /// The folder of the trial. The files for the script are in its folder `w`.
+    priv folder: str
+    /// True if the folder `w` is there at the end.
+    priv has_files: bool
+    /// The files that `TEST_JEV` keeps. Empty for a different script.
+    priv states: str
+    priv questions: str
+    priv last_picture: u64
+}
+
+/// Four pictures for Jev. For the tests.
+priv fn jev_order() -> grimoire.JevOrder { grimoire.JevOrder { text: "Lid. Put it on.", pictures: [RED_PICTURE, RED_PICTURE, RED_PICTURE, RED_PICTURE] } }
+
+/// Run this script for an order. An empty script: there is no script.
+priv fn jev_trial(script: str, order: grimoire.JevOrder) -> JevTrial needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { grimoire.Error, std.sys.IoError } {
+    provide { std.sys.Env.Test } {
+        let folder = work_folder("/tmp")
+        std.sys.Fs.make_dir_all(folder)?
+        if !script.is_empty() { write_script("$folder/jev", script.replace("$$SEEN", "$folder/seen"))? }
+        std.sys.Env.TestControl.set("PART_GRIMOIRE_JEV", "$folder/jev")
+        let result = try run_jev(order, "$folder/w")
+        let has_files = std.sys.Fs.exists("$folder/w")?
+        let texts: Vec<str> = []
+        for name in ["states", "questions"] {
+            let text: Option<str> = try grimoire.read_text("$folder/seen/$name.json")
+            texts.push(text ?? "")
+        }
+        let picture: Option<Vec<u8>> = try std.sys.Fs.read("$folder/seen/view-4.png")
+        remove_folder(folder)?
+        JevTrial { answer: result?, folder, has_files, states: texts[0].clone(), questions: texts[1].clone(), last_picture: (picture ?? []).len() }
+    }
+}
+
+test "Jev selects the picture with the largest score" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert jev_trial(TEST_JEV, jev_order())?.answer.picture == .Some(2)
+    }
+}
+
+test "the note of Jev has the number of the picture and its score" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert jev_trial(TEST_JEV, jev_order())?.answer.note == "view 3 of 4 (score 0.73)"
+    }
+}
+
+test "the files for Jev are not there after the answer" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert !jev_trial(TEST_JEV, jev_order())?.has_files
+    }
+}
+
+test "Jev gets one state for each picture with the text of the step and the file" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let t = jev_trial(TEST_JEV, jev_order())?
+        assert t.states.starts_with("[{\"text\":\"Assembly step: Lid. Put it on.\",\"images\":[\"${t.folder}/w/view-1.png\"]},{")
+        assert t.states.split("\"text\"").len() == 5
+    }
+}
+
+test "Jev gets a question for each rule" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert jev_trial(TEST_JEV, jev_order())?.questions.starts_with("{\"objects\":{\"type\":\"noul\",\"instructions\":\"Every part")
+    }
+}
+
+test "Jev gets the file of the last picture" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert jev_trial(TEST_JEV, jev_order())?.last_picture > 60
+    }
+}
+
+test "a script of Jev that fails gives a note with its error" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let a = jev_trial("echo 'no key' >&2; exit 1", jev_order())?.answer
+        assert a.picture is .None
+        assert a.note == "no answer (no key); the best fit camera stays"
+    }
+}
+
+test "a script of Jev that writes no file gives a note with its output" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let a = jev_trial("echo done", jev_order())?.answer
+        assert a.picture is .None
+        assert a.note == "no answer (done); the best fit camera stays"
+    }
+}
+
+test "a script of Jev that writes a file without scores gives a note" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let a = jev_trial("echo x > \"$$7\"", jev_order())?.answer
+        assert a.picture is .None
+        assert a.note == "no usable answer; the best fit camera stays"
+    }
+}
+
+/// The message of the error for an order that does not get to the script `/jev`. For the tests.
+priv fn jev_error(picture: str, folder: str) -> str fails { std.sys.IoError } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.Process.Test } {
+        write_test_file("/jev", "")?
+        std.sys.Env.TestControl.set("PART_GRIMOIRE_JEV", "/jev")
+        match try run_jev(grimoire.JevOrder { text: "", pictures: [picture.clone()] }, folder) {
+            .Ok(a) => a.note,
+            .Err(e) => e.message,
+        }
+    }
+}
+
+test "an order for Jev with a wrong picture is an error" { assert jev_error("?", "/w")? == "wrong pictures for Jev" }
+
+test "a folder that can not have the pictures for Jev is an error" { assert jev_error(RED_PICTURE, "/jev/w")? == "can not write the pictures for Jev to /jev/w" }
+
+test "a script of Jev that does not exist gives a note with its path" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let t = jev_trial("", jev_order())?
+        assert t.answer.note == "${t.folder}/jev does not exist; the best fit camera stays"
+    }
+}
+
+test "the page program can ask Jev for a picture" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.Process.Test } {
+        std.sys.Env.TestControl.set("PART_GRIMOIRE_JEV", "/none")
+        let line = grimoire.question_line("jev", std.json.encode(jev_order()))
+        assert grimoire.answer_data(answer_question(line[1..], "/w"))?.contains("does not exist")
+    }
+}

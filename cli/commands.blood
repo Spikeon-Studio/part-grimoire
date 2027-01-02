@@ -1,0 +1,201 @@
+/// The commands of `part-grimoire`, and their options.
+namespace grimoire_cli
+
+/// Cast a chapter: make the STL, STEP, DXF, print, and BOM files, the pictures, and the text of each aspect.
+@derive(cli.Command)
+pub struct Cast {
+    @cli.Command(positional: true, help: "The folder of the chapter, or its rubric", default: ".")
+    pub chapter: str
+    @cli.Command(short: "o", help: "The folder for the pages (default: <chapter>/pages)", default: "")
+    pub out: str
+    @cli.Command(short: "f", help: "Cast again, also if nothing changed")
+    pub force: bool
+    @cli.Command(help: "Cast only the aspects with this AXIS=VALUE")
+    pub aspect: Vec<str>
+    @cli.Command(help: "The renderer: auto or soft (default: the renderer of the rubric)", default: "")
+    pub renderer: str
+    @cli.Command(help: "The search for the cameras that the chapter does not give: off, fit, or jev (default: auto of [scrying])", default: "")
+    pub auto: str
+    @cli.Command(help: "Skip the STEP file of a solid that is not exact, with a warning")
+    pub allow_mesh: bool
+    @cli.Command(help: "Do not start the slicer, and make no print files")
+    pub no_manifest: bool
+    @cli.Command(help: "The time limit of the page program in seconds", default: "600")
+    pub timeout: u64
+    @cli.Command(help: "The memory limit of the page program in GB", default: "8")
+    pub memory: u64
+}
+
+/// Find a camera for each picture, and keep the cameras in visions.toml.
+@derive(cli.Command)
+pub struct Divine {
+    @cli.Command(positional: true, help: "The folder of the chapter, or its rubric", default: ".")
+    pub chapter: str
+    @cli.Command(help: "Let Jev find from the best fit cameras. This sends the pictures to Jev")
+    pub jev: bool
+    @cli.Command(help: "Also find a new camera for the pictures that have one")
+    pub all: bool
+    @cli.Command(help: "Use the first aspect with this AXIS=VALUE")
+    pub aspect: Vec<str>
+    @cli.Command(help: "The renderer: auto or soft (default: the renderer of the rubric)", default: "")
+    pub renderer: str
+    @cli.Command(help: "The time limit of the page program in seconds", default: "600")
+    pub timeout: u64
+    @cli.Command(help: "The memory limit of the page program in GB", default: "8")
+    pub memory: u64
+}
+
+/// Show the talismans, the rites, and the reagent cost of a chapter, and write no files.
+@derive(cli.Command)
+pub struct Scry {
+    @cli.Command(positional: true, help: "The folder of the chapter, or its rubric", default: ".")
+    pub chapter: str
+    @cli.Command(help: "The time limit of the page program in seconds", default: "600")
+    pub timeout: u64
+    @cli.Command(help: "The memory limit of the page program in GB", default: "8")
+    pub memory: u64
+}
+
+/// The commands of `part-grimoire`.
+@derive(cli.Command)
+@cli.Command(about: "Make print files, pictures, and instructions of a part from its code")
+pub enum Command {
+    @cli.Command(help: "Cast a chapter: make all the files of each aspect")
+    Cast(Cast)
+    @cli.Command(help: "Find the cameras of the pictures, and keep them in visions.toml")
+    Divine(Divine)
+    @cli.Command(help: "Open the scrying glass: a window to find the camera of each picture by hand")
+    Gaze(Gaze)
+    @cli.Command(help: "The render server of the scrying glass (the glass starts it)")
+    Oracle(Oracle)
+    @cli.Command(help: "Show the talismans, the rites, and the reagent cost of a chapter, and write no files")
+    Scry(Scry)
+    @cli.Command(help: "Write a new chapter with an example part")
+    Inscribe(Inscribe)
+    @cli.Command(help: "Make sure that this computer has all the dependencies")
+    Augur(Augur)
+    @cli.Command(help: "List the slicer profiles that the familiar knows")
+    Lore(Lore)
+    @cli.Command(help: "List the interfaces, and the remix files that you must download")
+    Interfaces(Interfaces)
+    @cli.Command(help: "Serve the tools of part-grimoire to Claude (an MCP server)")
+    Mcp(Mcp)
+}
+
+/// The text of `part-grimoire --help`. For the tests.
+priv fn help_text() -> str {
+    let .Err(e) = try cli.parse_versioned<Command>("part-grimoire", "1.2.3", ["--help"]) else { assert false }
+    e.message
+}
+
+test "the help starts with the purpose of the program" { assert help_text().starts_with("Make print files, pictures, and instructions of a part from its code\n") }
+
+test "the help has a text for each command" {
+    let text = help_text()
+    for name in ["cast", "divine", "gaze", "oracle", "scry", "inscribe", "augur", "lore", "interfaces", "mcp"] {
+        let .Some(line) = text.split("\n").find({ l => l.starts_with("  $name ") }) else { assert false }
+        assert line.len() > 20
+    }
+}
+
+test "the option --version gives the version" {
+    let .Err(e) = try cli.parse_versioned<Command>("part-grimoire", "1.2.3", ["--version"]) else { assert false }
+    assert e.message == "1.2.3\n"
+}
+
+priv fn command_cast(words: Vec<str>) -> Cast fails { cli.Usage } {
+    let .Cast(c) = cli.parse<Command>(all_words([["cast"], words.clone()]))? else { assert false }
+    c
+}
+
+test "the command cast reads the chapter" { assert command_cast(["demo"])?.chapter == "demo" }
+
+test "the default chapter of cast is the present folder" { assert command_cast([])?.chapter == "." }
+
+test "the option --aspect of cast gives the aspect" { assert command_cast(["--aspect", "a=1"])?.aspect == ["a=1"] }
+
+test "cast without --aspect uses all the aspects" { assert command_cast([])?.aspect.is_empty() }
+
+test "the option --renderer of cast gives the renderer" { assert command_cast(["--renderer", "soft"])?.renderer == "soft" }
+
+test "cast without --renderer uses the renderer of the rubric" { assert command_cast([])?.renderer.is_empty() }
+
+test "the option --aspect of cast can come more than one time" { assert command_cast(["--aspect", "a=1", "--aspect", "b=2"])?.aspect == ["a=1", "b=2"] }
+
+test "the option -o of cast gives the folder for the pages" { assert command_cast(["-o", "out"])?.out == "out" }
+
+test "cast without -o uses the pages folder of the rubric" { assert command_cast([])?.out == "" }
+
+test "the option -f of cast casts again" { assert command_cast(["-f"])?.force }
+
+test "cast without -f does not cast a page again" { assert !command_cast([])?.force }
+
+test "the option --auto of cast gives the camera search" { assert command_cast(["--auto", "fit"])?.auto == "fit" }
+
+test "cast without --auto uses the camera search of the rubric" { assert command_cast([])?.auto.is_empty() }
+
+test "the option --allow-mesh of cast permits a mesh" { assert command_cast(["--allow-mesh"])?.allow_mesh }
+
+test "cast without --allow-mesh permits no mesh" { assert !command_cast([])?.allow_mesh }
+
+test "the option --no-manifest of cast makes no print files" { assert command_cast(["--no-manifest"])?.no_manifest }
+
+test "cast without --no-manifest makes the print files" { assert !command_cast([])?.no_manifest }
+
+test "the option --timeout of cast gives the time limit in seconds" { assert command_cast(["--timeout", "5"])?.timeout == 5 }
+
+test "the option --memory of cast gives the memory limit in GB" { assert command_cast(["--memory", "2"])?.memory == 2 }
+
+test "the default time limit of cast is 600 seconds" { assert command_cast([])?.timeout == 600 }
+
+test "the default memory limit of cast is 8 GB" { assert command_cast([])?.memory == 8 }
+
+priv fn command_divine(words: Vec<str>) -> Divine fails { cli.Usage } {
+    let .Divine(d) = cli.parse<Command>(all_words([["divine"], words.clone()]))? else { assert false }
+    d
+}
+
+test "the command divine reads the chapter" { assert command_divine(["demo"])?.chapter == "demo" }
+
+test "the default chapter of divine is the present folder" { assert command_divine([])?.chapter == "." }
+
+test "the option --aspect of divine gives the aspect" { assert command_divine(["--aspect", "a=1"])?.aspect == ["a=1"] }
+
+test "divine without --aspect uses the first aspect" { assert command_divine([])?.aspect.is_empty() }
+
+test "the option --renderer of divine gives the renderer" { assert command_divine(["--renderer", "soft"])?.renderer == "soft" }
+
+test "divine without --renderer uses the renderer of the rubric" { assert command_divine([])?.renderer.is_empty() }
+
+test "the option --jev of divine asks Jev" { assert command_divine(["--jev"])?.jev }
+
+test "divine without --jev does not ask Jev" { assert !command_divine([])?.jev }
+
+test "the option --all of divine also replaces the selected cameras" { assert command_divine(["--all"])?.all }
+
+test "divine without --all keeps the selected cameras" { assert !command_divine([])?.all }
+
+test "the option --timeout of divine gives the time limit in seconds" { assert command_divine(["--timeout", "5"])?.timeout == 5 }
+
+test "the option --memory of divine gives the memory limit in GB" { assert command_divine(["--memory", "2"])?.memory == 2 }
+
+test "the default time limit of divine is 600 seconds" { assert command_divine([])?.timeout == 600 }
+
+test "the default memory limit of divine is 8 GB" { assert command_divine([])?.memory == 8 }
+
+priv fn command_scry(words: Vec<str>) -> Scry fails { cli.Usage } {
+    let .Scry(s) = cli.parse<Command>(all_words([["scry"], words.clone()]))? else { assert false }
+    s
+}
+
+test "the command scry reads the chapter" { assert command_scry(["demo"])?.chapter == "demo" }
+
+test "the default chapter of scry is the present folder" { assert command_scry([])?.chapter == "." }
+
+test "the option --timeout of scry gives the time limit in seconds" { assert command_scry(["--timeout", "5"])?.timeout == 5 }
+
+test "the option --memory of scry gives the memory limit in GB" { assert command_scry(["--memory", "2"])?.memory == 2 }
+
+test "the default time limit of scry is 600 seconds" { assert command_scry([])?.timeout == 600 }
+
+test "the default memory limit of scry is 8 GB" { assert command_scry([])?.memory == 8 }

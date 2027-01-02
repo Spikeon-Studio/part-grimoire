@@ -2,10 +2,10 @@
   "name": "demo",
   "version": "1.0",
   "variant": {},
-  "build_hash": "3d5a233c6d1a4c3256a1170a0312f60d9baf8e619b2bfab7fce69d4ae5e83f00",
+  "build_hash": "ce0109ae23e5eb0f29e35c816972b5815ff7e4935505d527dff7a4766d24609f",
   "author": "",
   "license": "",
-  "part-grimoire": "1.2.0",
+  "part-grimoire": "2.0.0",
   "auto": "off",
   "cameras": {
     "sigil": {
@@ -31,8 +31,8 @@
     },
     "rite:screws": {
       "camera": [
-        -40,
-        35
+        -40.0,
+        35.0
       ],
       "zoom": 1.0
     },
@@ -46,31 +46,42 @@
   },
   "warnings": [],
   "slice": {
-    "seconds": 1168.0,
-    "time": "0 h 19 min",
+    "seconds": 1170.0,
+    "time": "0 h 20 min",
     "grams": 12.22,
-    "plates": 1
+    "plates": 1,
+    "each": [
+      {
+        "files": [
+          "base.stl",
+          "cap.stl"
+        ],
+        "seconds": 1170.0,
+        "time": "0 h 20 min",
+        "grams": 12.22
+      }
+    ]
   },
   "files": {
-    "parts/base.stl": "90711079de2515ee10d7a814eb7b7e97",
-    "parts/base.step": "191be56012b13731f539c62c0474c66f",
-    "parts/cap.stl": "c3d81297e75008f4ca63df416b27b865",
-    "parts/cap.step": "229c31b8d49ec11e527d04924d9c0ead",
-    "outlines/base.dxf": "380f3c93b0731c6c6b4cec1f2a8b3d8f",
-    "outlines/cap.dxf": "f4009f9da1ad52eeddfde75caa3b075b",
-    "assembly/demo.stl": "d063ed467b9ad2a57fe6ba3c64554893",
-    "assembly/demo.3mf": "96047358f875e91d3c134fa65477134c",
-    "assembly/demo.step": "8b855e1ca2c1b242ae9f937c1f09ca9e",
-    "images/thumbnail.png": "7f07534c928495b3aecbec024e4d6917",
-    "images/parts/base.png": "79300f378bc6e90fce674bab1e15830b",
-    "images/parts/cap.png": "1533969cc38ecb253d662dcd63729d30",
-    "images/steps/01-screws.png": "3a4d467d9c4aff7bf5ab2ca02f9e946f",
-    "images/exploded.png": "adb356496fa670114350ef9e732aeafc",
-    "print/demo.3mf": "b5e8a65f61177ad78113665ab1c2c7b6",
-    "print/demo.gcode.3mf": "1ad45e22201ba9fcd2adafae5a86fb22",
+    "parts/base.stl": "11c591405287f597213530c3fd4fe46d",
+    "parts/base.step": "8ebc4d098bfcc8110b25a1b52772f599",
+    "parts/cap.stl": "05b5308feea56be3722717042fe176d2",
+    "parts/cap.step": "dd379c3a7a83d4edcc6c6fd018149854",
+    "outlines/base.dxf": "326786adf8938ada7fda6c88c4c5af1c",
+    "outlines/cap.dxf": "57feebf80b1f9565bc4e8d4512a5b7ba",
+    "assembly/demo.stl": "6e24f4af2482e08713d6390f148d4121",
+    "assembly/demo.3mf": "8a90977b2789eaf5e4aad084d27298c5",
+    "assembly/demo.step": "98479562d2dc28bb5c7abfd6e9b12e77",
+    "images/thumbnail.png": "95129f2718fa4f1533a2d166649f80dc",
+    "images/parts/base.png": "0aead44bf08505341aabd7412e55a545",
+    "images/parts/cap.png": "bc8d5a81cdb8240c19010f37d1d13e74",
+    "images/steps/01-screws.png": "7d47426cc85eb88cea3876d284c339e9",
+    "images/exploded.png": "bbdb96cc6be6cae5029dcd503a2c79b6",
+    "print/demo.3mf": "77d5f45137fcaa9fd5118b9966ec6f6e",
+    "print/demo.gcode.3mf": "5be4b959a0c8fe9233586cbb32fc755c",
     "bom.csv": "6ecdd5774f14fc60cbc8891f784a0152",
     "bom.json": "da15993efba4c367bf0f714926867fce",
     "bom.md": "e004201c04f65ed6ae9e9b8ae41fa64a",
-    "README.md": "d2341559e2418bf910714e45ba467e12"
+    "README.md": "3f517945ffe32eb35a71b6c73bfecd68"
   }
 }

@@ -12,7 +12,7 @@ line: "Release-Level: major", "Release-Level: minor", or
 "Release-Level: revision", or "Release-Level: none". The highest level in the commits wins, and the
 script does not ask Jev. The words in the body text do not set the level.
 
-If pyproject.toml already has a version with no tag, a person made the
+If grimoire/version.blood already has a version with no tag, a person made the
 release commit by hand. The script then keeps that version and does not
 increase it.
 
@@ -25,8 +25,8 @@ install. It reads the key from the OPENROUTER_API_KEY environment variable.
 If the key is missing or Jev fails, the level is "revision", so that a
 change always gets a release.
 
-The release writes the version to pyproject.toml, to the package, and to
-the manifest of the Claude Code plugin.
+The release writes the version to grimoire/version.blood and to the manifest
+of the Claude Code plugin.
 """
 
 from __future__ import annotations
@@ -42,8 +42,7 @@ import urllib.error
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PYPROJECT = ROOT / "pyproject.toml"
-INIT = ROOT / "src" / "partgrimoire" / "__init__.py"
+SOURCE = ROOT / "grimoire" / "version.blood"
 PLUGIN = ROOT / "claude" / ".claude-plugin" / "plugin.json"
 
 ENDPOINT = "https://openrouter.ai/api/alpha/decisions"
@@ -55,8 +54,7 @@ MAJOR_CONFIDENCE = 0.6
 # The commit text that the script sends to Jev, at most.
 MAX_CHANGES = 24000
 
-VERSION_RE = re.compile(r'^version = "(\d+)\.(\d+)\.(\d+)"$', re.M)
-INIT_RE = re.compile(r"^__version__ = '(\d+\.\d+\.\d+)'$", re.M)
+VERSION_RE = re.compile(r'^(pub const VERSION: str = )"(\d+\.\d+\.\d+)"$', re.M)
 PLUGIN_RE = re.compile(r'^(  "version": )"\d+\.\d+\.\d+"', re.M)
 FORCE_RE = re.compile(
     r"^Release-Level:[ \t]*(major|minor|revision|none)[ \t]*$", re.I | re.M
@@ -66,18 +64,18 @@ QUESTIONS = {
     "level": {
         "type": "score",
         "instructions": (
-            "These are the commits merged into a Python CAD tool since its last "
+            "These are the commits merged into a CAD tool since its last "
             "release. Which part of the version must increase?"
         ),
         "criteria": [
             "none: only documentation, tests, CI, examples, or code comments. "
-            "The installed package works the same as before.",
-            "revision: a bug fix, or an internal change to the package code. "
+            "The installed program works the same as before.",
+            "revision: a bug fix, or an internal change to the code. "
             "A user sees no new feature.",
             "minor: a new feature, command, option, or part type. "
-            "Old configs, commands, and imports work as before.",
-            "major: a breaking change. A user must change a config, a command, "
-            "or an import, or a feature is removed.",
+            "Old config files, part code, and commands work as before.",
+            "major: a breaking change. A user must change a config file, part "
+            "code, or a command, or a feature is removed.",
         ],
     }
 }
@@ -115,11 +113,11 @@ def bump(version: str, level: str) -> str:
 
 
 def current_version(text: str | None = None) -> str:
-    text = PYPROJECT.read_text(encoding="utf-8") if text is None else text
+    text = SOURCE.read_text(encoding="utf-8") if text is None else text
     m = VERSION_RE.search(text)
     if not m:
-        raise ReleaseError("pyproject.toml has no version = \"X.Y.Z\" line")
-    return ".".join(m.groups())
+        raise ReleaseError(f"{SOURCE} has no line with VERSION")
+    return m[2]
 
 
 def last_tag() -> str | None:
@@ -196,7 +194,7 @@ def decide(key: str | None = None) -> dict:
     # A person made the release commit by hand: keep that version.
     if tag is None or parse(version) > parse(tag):
         return {"version": version, "previous": tag, "level": "manual",
-                "source": "pyproject.toml", "confidence": 1.0}
+                "source": "grimoire/version.blood", "confidence": 1.0}
 
     log = commit_log(tag)
     if not log.strip():
@@ -234,23 +232,12 @@ def result(version: str, tag: str, level: str, source: str,
 
 def write_version(version: str) -> None:
     parse(version)
-    text = PYPROJECT.read_text(encoding="utf-8")
-    new, n = VERSION_RE.subn(f'version = "{version}"', text, count=1)
-    if n != 1:
-        raise ReleaseError("could not write the version to pyproject.toml")
-    PYPROJECT.write_text(new, encoding="utf-8")
-
-    text = INIT.read_text(encoding="utf-8")
-    new, n = INIT_RE.subn(f"__version__ = '{version}'", text, count=1)
-    if n != 1:
-        raise ReleaseError(f"could not write the version to {INIT}")
-    INIT.write_text(new, encoding="utf-8")
-
-    text = PLUGIN.read_text(encoding="utf-8")
-    new, n = PLUGIN_RE.subn(rf'\g<1>"{version}"', text, count=1)
-    if n != 1:
-        raise ReleaseError(f"could not write the version to {PLUGIN}")
-    PLUGIN.write_text(new, encoding="utf-8")
+    for path, pattern in ((SOURCE, VERSION_RE), (PLUGIN, PLUGIN_RE)):
+        text = path.read_text(encoding="utf-8")
+        new, n = pattern.subn(rf'\g<1>"{version}"', text, count=1)
+        if n != 1:
+            raise ReleaseError(f"could not write the version to {path}")
+        path.write_text(new, encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:

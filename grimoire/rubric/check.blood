@@ -1,0 +1,140 @@
+/// The check of one value of the rubric.
+namespace grimoire
+
+/// Where an error is: the file, and the name of the table in the file.
+pub struct Place {
+    pub file: str
+    pub table: str
+}
+
+pub fn Place.error(at: Place, message: str) -> Error { Error { message: "${at.file}: ${at.table} $message" } }
+
+/// The place of one key of the table.
+pub fn Place.key(at: Place, key: str) -> Place { Place { file: at.file.clone(), table: "${at.table} $key" } }
+
+priv fn check_value(kind: Kind, value: toml.Value, choices: Vec<str>, at: Place) fails { Error } {
+    if kind == .Choice && !(value is .Str(v) && choices.contains(v)) {
+        let all = std.text.join([quoted(c) for c in choices], ", ")
+        fail at.error("must be one of $all, not ${shown(value)}")
+    }
+    if !has_kind(kind, value) { fail at.error("must be ${kind_text(kind)}, not ${shown(value)}") }
+    match value {
+        .Array(items) => {
+            if kind == .Plates { check_plates(items, at)? }
+            for i in items {
+                if kind == .Camera || kind == .Point || kind == .Numbers { check_value(.Number, i, [], at)? }
+                if kind == .GuidePages { check_guide_row(i, guide_page_keys(), "[[guide.pages]]", at)? }
+                if kind == .GuideBlocks { check_guide_row(i, guide_block_keys(), "[[guide.pages.blocks]]", at)? }
+                if kind == .Choices && !(i is .Str(v) && choices.contains(v)) {
+                    fail at.error("has ${shown(i)}; use only ${std.text.join(choices, ", ")}")
+                }
+            }
+        }
+        .Table(entries) => if kind == .Factors { check_factors(entries, at)? },
+        _ => {}
+    }
+}
+
+priv fn check_factors(entries: Vec<toml.Entry>, at: Place) fails { Error } {
+    let has_negative = false
+    for e in entries {
+        check_value(.Number, e.value, [], Place { file: at.file.clone(), table: "${at.table}.${e.key}" })?
+        if number(e.value) < 0.0 { has_negative = true }
+    }
+    if has_negative { fail Error { message: "${at.file}: ${at.table}: an explode factor must be 0 or more" } }
+}
+
+/// The message of the error, or `ok`. For the tests.
+priv fn message_of(result: Result<(), Error>) -> str {
+    match result {
+        .Ok(_) => "ok",
+        .Err(e) => e.message.clone(),
+    }
+}
+
+test "the message of a correct result is `ok`" { assert message_of(.Ok(())) == "ok" }
+
+test "the message of a wrong result is the message of its error" { assert message_of(.Err(Error { message: "bad" })) == "bad" }
+
+test "the place of an error gives the file, the table, and the message" {
+    let at = Place { file: "r.toml", table: "[page]" }
+    assert at.error("is wrong").message == "r.toml: [page] is wrong"
+}
+
+test "the place of a key has the name of the key after its table" {
+    let at = Place { file: "r.toml", table: "[page]" }
+    assert at.key("folder").table == "[page] folder"
+}
+
+test "the place of a key is in the file of its table" {
+    let at = Place { file: "r.toml", table: "[page]" }
+    assert at.key("folder").file == "r.toml"
+}
+
+/// The message for this value of the key `k`, or `ok`. The choices are `a` and `b`.
+priv fn check_message(kind: Kind, text: str) -> str fails { toml.Error } {
+    message_of(try check_value(kind, entries_of("k = $text")?[0].value, ["a", "b"], Place { file: "r.toml", table: "[t] k" }))
+}
+
+test "the check of a whole number refuses a text" { assert check_message(.Whole, "'big'")? == "r.toml: [t] k must be a whole number, not 'big'" }
+
+test "the check of a camera refuses a text in the list" { assert check_message(.Camera, "[1, 'x']")? == "r.toml: [t] k must be a number, not 'x'" }
+
+test "the check of a point refuses `true` in the list" { assert check_message(.Point, "[1, true, 2]")? == "r.toml: [t] k must be a number, not True" }
+
+test "the check of a list of numbers refuses a text in the list" {
+    assert check_message(.Numbers, "[1, 'a']")? == "r.toml: [t] k must be a number, not 'a'"
+}
+
+test "the check of a choice refuses a text that is not permitted" {
+    assert check_message(.Choice, "'c'")? == "r.toml: [t] k must be one of 'a', 'b', not 'c'"
+}
+
+test "the check of a choice refuses a number" { assert check_message(.Choice, "1")? == "r.toml: [t] k must be one of 'a', 'b', not 1" }
+
+test "the check of a list of choices refuses a text that is not permitted" {
+    assert check_message(.Choices, "['a', 'c']")? == "r.toml: [t] k has 'c'; use only a, b"
+}
+
+test "the check of a list of choices refuses a number" { assert check_message(.Choices, "[1]")? == "r.toml: [t] k has 1; use only a, b" }
+
+test "the check of a camera accepts two numbers" { assert check_message(.Camera, "[1, 2.5]")? == "ok" }
+
+test "the check of a choice accepts a permitted text" { assert check_message(.Choice, "'b'")? == "ok" }
+
+test "the check of a list of choices accepts permitted texts" { assert check_message(.Choices, "['b', 'a']")? == "ok" }
+
+test "the check of a list of texts accepts a text that is not a choice" { assert check_message(.Texts, "['z']")? == "ok" }
+
+test "the check of the plates examines the positions" { assert check_message(.Plates, "[{ lid = [1] }]")?.contains("must be [x, y] or [x, y, turn]") }
+
+test "the check of the pages of the guide examines their keys" {
+    assert check_message(.GuidePages, "[{ titel = 'A' }]")? == "r.toml: [[guide.pages]] has an unknown key \"titel\" (did you mean \"title\"?)"
+}
+
+test "the check of the blocks of the guide examines their values" {
+    assert check_message(.GuideBlocks, "[{ beside = 1 }]")? == "r.toml: [[guide.pages.blocks]] beside must be true or false, not 1"
+}
+
+/// The message for these factors, or `ok`.
+priv fn check_factors_message(text: str) -> str fails { toml.Error } {
+    message_of(try check_factors(entries_of(text)?, Place { file: "r.toml", table: "[rites.a] items" }))
+}
+
+test "the check of the explode factors accepts 0 and more" { assert check_factors_message("x = 0\ny = 1.5")? == "ok" }
+
+test "the check of the explode factors refuses a text" {
+    assert check_factors_message("x = 'a'")? == "r.toml: [rites.a] items.x must be a number, not 'a'"
+}
+
+test "the check of the explode factors refuses a negative number" {
+    assert check_factors_message("x = -1")? == "r.toml: [rites.a] items: an explode factor must be 0 or more"
+}
+
+test "the check of the explode factors gives the error for a text before the error for a negative number" {
+    assert check_factors_message("x = -1\ny = 'a'")?.ends_with("must be a number, not 'a'")
+}
+
+test "the check of a value of the kind `Factors` also examines its factors" {
+    assert check_message(.Factors, "{ x = -1 }")? == "r.toml: [t] k: an explode factor must be 0 or more"
+}

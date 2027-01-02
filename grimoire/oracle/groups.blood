@@ -1,0 +1,151 @@
+/// The items of a rite as the glass shows them.
+namespace grimoire
+
+/// The items of a rite scene that have the same name.
+priv struct Group {
+    priv name: str
+    /// The positions of the items in the scene.
+    priv members: Vec<u64>
+    /// True if the glass can move the items: the items of the rite, or each item of a free rite.
+    priv moves: bool
+    priv direction: (f64, f64, f64)
+}
+
+pub fn Oracle.groups(o: Oracle, key: str, scene: Scene) -> Vec<Group> {
+    let rite = o.bound.rites[o.rite_number(key)].clone()
+    let out: Vec<Group> = []
+    for n in 0..scene.items.len() {
+        let item = o.bound.items[scene.items[n].figure].clone()
+        let moves = rite.is_free || item.rite == rite.key
+        match out.find_index({ g => g.name == item.name }) {
+            .Some(i) => {
+                out[i].members.push(n)
+                out[i].moves = out[i].moves || moves
+            }
+            .None => out.push(Group { name: item.name.clone(), members: [n], moves, direction: item.direction }),
+        }
+    }
+    out
+}
+
+@derive(std.Json)
+priv struct ItemRow {
+    pub name: str
+    pub factor: f64
+    pub default: f64
+    /// The file that has the factor: `rubric`, `visions`, or `incantation`.
+    pub r#from: str
+}
+
+/// The items that a rite moves, and their factors.
+pub fn Oracle.item_rows(o: Oracle, key: str) -> Vec<ItemRow> {
+    let stored = o.rubric.stored_view(key)
+    let rubric = find_view(o.rubric.views, key)
+    let rite = o.bound.rites[o.rite_number(key)].clone()
+    let out: Vec<ItemRow> = []
+    for g in o.groups(key, o.scene(key, Change { hide: .Some([]) })) {
+        if !g.moves { continue }
+        let default = 0.0f64
+        if !rite.is_free { if o.bound.items.find_index({ i => i.rite == rite.key && i.name == g.name }) is .Some(at) { default = o.bound.items[at].explode } }
+        let place = if rubric.has_factor(g.name) { "rubric" } else if stored.has_factor(g.name) { "visions" } else { "incantation" }
+        out.push(ItemRow { name: g.name.clone(), factor: stored.factor(g.name, default), default, r#from: place })
+    }
+    out
+}
+
+priv fn ViewSpec.has_factor(v: ViewSpec, name: str) -> bool { v.factors.any({ f => f.0 == name }) }
+
+/// The names of the items that a rite hides.
+pub fn Oracle.hidden(o: Oracle, key: str) -> Vec<str> { if o.rubric.rite(key["rite:".len()..].clone()) is .Some(r) { r.hide.clone() } else { [] } }
+
+/// The oracle with changes of the rite `lid` in the rubric and in `visions.toml`. For the tests.
+priv fn groups_oracle() -> Oracle needs { badbloodcad.Kernel, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error, std.sys.IoError } {
+    let o = box_oracle(EXTRA)?
+    o.rubric.visions = [("rite:lid", ViewSpec { factors: [("M2 screw", 3.0), ("lid", 9.0)] })]
+    o
+}
+
+/// The groups of the rite `lid`. For the tests.
+priv fn groups_of_lid() -> Vec<Group> needs { badbloodcad.Kernel, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error, std.sys.IoError } {
+    let o = groups_oracle()?
+    o.groups("rite:lid", o.scene("rite:lid", Change {}))
+}
+
+/// The values of a row, for a comparison. For the tests.
+priv fn groups_row_values(r: ItemRow) -> (str, f64, f64, str) { (r.name.clone(), r.factor, r.default, r.r#from.clone()) }
+
+test "a rite has one group for each name of the items that it shows" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let groups = groups_of_lid()?
+        assert [g.name.clone() for g in groups] == ["shell", "lid", "M2 screw", "phantom rod"]
+    }
+}
+
+test "a group has the positions of all the items with its name" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let groups = groups_of_lid()?
+        assert groups[2].members == [2, 3]
+    }
+}
+
+test "only the groups of the items of a rite move" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let groups = groups_of_lid()?
+        assert [g.moves for g in groups] == [false, true, true, false]
+    }
+}
+
+test "a group has the direction of its first item" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let o = box_oracle("")?
+        o.bound.items[1].direction = (0.0, 1.0, 0.0)
+        let groups = o.groups("rite:lid", o.scene("rite:lid", Change {}))
+        assert groups[1].direction == (0.0, 1.0, 0.0) && groups[2].direction == (0.0, 0.0, 1.0)
+    }
+}
+
+test "a factor of the rubric replaces a factor of the saved view" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let rows = groups_oracle()?.item_rows("rite:lid")
+        assert groups_row_values(rows[0]) == ("lid", 1.5, 1.0, "rubric")
+    }
+}
+
+test "a factor of the saved view replaces a factor of the incantation" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let rows = groups_oracle()?.item_rows("rite:lid")
+        assert groups_row_values(rows[1]) == ("M2 screw", 3.0, 2.0, "visions")
+    }
+}
+
+test "a hidden item without a stored factor has the factor of the incantation" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let rows = groups_oracle()?.item_rows("rite:lid")
+        assert groups_row_values(rows[2]) == ("washer A", 1.0, 1.0, "incantation")
+    }
+}
+
+test "the rows of a rite have only the items that the rite moves" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert groups_oracle()?.item_rows("rite:lid").len() == 3
+    }
+}
+
+test "a free rite has a row for each item, and each factor is 0" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        let free = groups_oracle()?.item_rows("rite:last")
+        assert free.len() == 5 && free.all({ r => r.factor == 0.0 && r.default == 0.0 && r.r#from == "incantation" })
+    }
+}
+
+test "a rite has the hidden items of the rubric" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert groups_oracle()?.hidden("rite:lid") == ["washer A"]
+    }
+}
+
+test "a rite that is not in the rubric hides nothing" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact } {
+        assert groups_oracle()?.hidden("rite:none").is_empty()
+    }
+}

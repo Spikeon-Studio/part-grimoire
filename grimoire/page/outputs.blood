@@ -1,0 +1,129 @@
+/// The outputs that this version can make.
+namespace grimoire
+
+/// The script that starts Jev. The environment variable `PART_GRIMOIRE_JEV` gives a different script.
+pub const JEV_SCRIPT: str = "~/.claude/skills/jev/scripts/jev.py"
+
+/// An output that this version can not make is an error, because the page would not be complete.
+pub fn check_outputs(r: Rubric, file: str) fails { Error } {
+    if r.scrying.renderer == "gl" { fail Error { message: "$file: there is only the renderer 'soft'; remove renderer from [scrying]" } }
+    // a chapter from a different person must not select a program that runs on this computer
+    let is_other = !r.scrying.jev.is_empty() && r.scrying.jev != JEV_SCRIPT
+    if r.scrying.auto == "jev" && is_other { fail Error { message: "$file: the rubric can not give the Jev script; remove jev from [scrying], and set PART_GRIMOIRE_JEV" } }
+}
+
+/// True if the page needs the picture of the assembled part. A guide without a figure for its cover has this picture there.
+priv fn needs_thumbnail(r: Rubric) -> bool { r.wants("sigil") || r.wants("guide") && r.guide is .Some(g) && g.cover.is_empty() }
+
+priv fn needs_portraits(r: Rubric) -> bool { needs_thumbnail(r) || r.wants("illuminations") }
+
+/// True if the page needs the picture of each rite. The guide has them too.
+priv fn needs_steps(r: Rubric) -> bool { r.wants("rites") || r.wants("guide") }
+
+/// True if the page needs the numbered exploded view.
+priv fn needs_numbers(r: Rubric) -> bool { r.has_numbers() && (r.wants("unveiling") || r.wants("guide")) }
+
+/// True if the page needs a picture of the rites.
+priv fn needs_rites(r: Rubric) -> bool { needs_steps(r) || r.wants("unveiling") || needs_numbers(r) }
+
+/// True if a picture of the page has text.
+priv fn needs_fonts(r: Rubric, b: Bound) -> bool { needs_numbers(r) || r.wants("guide") || needs_steps(r) && !b.wirings.is_empty() }
+
+/// The number of stages of a cast: the talismans, the ritual, and one for each group of outputs.
+priv fn stage_count(r: Rubric) -> u64 {
+    let count: u64 = if r.wants("stl") || r.wants("step") || r.wants("manifestation") { 3 } else { 2 }
+    if needs_portraits(r) { count += 1 }
+    if needs_rites(r) { count += 1 }
+    for o in ["glyphs", "bound", "manifestation", "reagents", "guide", "text", "spell"] { if r.wants(o) { count += 1 } }
+    count
+}
+
+/// The error for the outputs of a rubric with these keys of [scrying], or `ok`.
+priv fn outputs_message(keys: str) -> str fails { Error } { error_message(try check_outputs(test_rubric("[scrying]\n$keys")?, "r.toml")) }
+
+test "a page can not have the renderer `gl`" {
+    let want = "r.toml: there is only the renderer 'soft'; remove renderer from [scrying]"
+    assert outputs_message("renderer = \"gl\"")? == want
+}
+
+test "a page can not start a different script for Jev" {
+    let want = "r.toml: the rubric can not give the Jev script; remove jev from [scrying], and set PART_GRIMOIRE_JEV"
+    assert outputs_message("auto = \"jev\"\njev = \"./x\"")? == want
+}
+
+test "a page can have the renderer `soft`" { assert outputs_message("renderer = \"soft\"")? == "ok" }
+
+test "a page can have a different script for Jev if its camera search is `fit`" {
+    assert outputs_message("renderer = \"soft\"\nauto = \"fit\"\njev = \"./x\"")? == "ok"
+}
+
+test "a page can have the camera search `jev` without a script" { assert outputs_message("renderer = \"soft\"\nauto = \"jev\"")? == "ok" }
+
+test "a page can have the usual script for Jev" { assert outputs_message("renderer = \"soft\"\nauto = \"jev\"\njev = \"$JEV_SCRIPT\"")? == "ok" }
+
+/// The number of stages of a page with these outputs.
+priv fn outputs_stages(outputs: str) -> u64 fails { Error } { stage_count(test_rubric("[page]\noutputs = [$outputs]")?) }
+
+test "a cast with all the outputs has 11 stages" {
+    let all = "'stl', 'step', 'glyphs', 'bound', 'sigil', 'illuminations', 'rites', 'unveiling', 'manifestation', 'reagents', 'text', 'spell'"
+    assert outputs_stages(all)? == 11
+}
+
+test "a cast without outputs has 2 stages" { assert outputs_stages("")? == 2 }
+
+test "the STEP files of a cast are one more stage" { assert outputs_stages("'step'")? == 3 }
+
+test "the STL files and the STEP files of a cast are together one more stage" { assert outputs_stages("'stl', 'step'")? == 3 }
+
+test "the print files of a cast are two more stages, because they need the STL files" { assert outputs_stages("'manifestation'")? == 4 }
+
+test "the text of a cast is one more stage" { assert outputs_stages("'text'")? == 3 }
+
+test "the pictures of the talismans of a cast are one more stage" { assert outputs_stages("'illuminations'")? == 3 }
+
+test "the exploded view of a cast is one more stage" { assert outputs_stages("'unveiling'")? == 3 }
+
+test "the guide of a cast is three more stages, because it needs the pictures" { assert stage_count(test_rubric("[page]\noutputs = ['guide']\n[guide]")?) == 5 }
+
+test "a chapter without the table [guide] has no stage for the guide" { assert outputs_stages("'guide'")? == 2 }
+
+/// What the pages with these keys need: `t` the sigil, `p` portraits, `s` the picture of each step, `n` numbers, and `r` rites.
+priv fn outputs_needs(tables: str) -> str fails { Error } {
+    let r = test_rubric(tables)?
+    let all = [("t", needs_thumbnail(r)), ("p", needs_portraits(r)), ("s", needs_steps(r)), ("n", needs_numbers(r)), ("r", needs_rites(r))]
+    std.text.join([x.0.clone() for x in all if x.1], "")
+}
+
+test "a page with the sigil needs only the picture of the assembled part" { assert outputs_needs("[page]\noutputs = ['sigil']")? == "tp" }
+
+test "a page with the illuminations does not need the picture of the assembled part" { assert outputs_needs("[page]\noutputs = ['illuminations']")? == "p" }
+
+test "a page with the guide needs the sigil, the steps, and the numbers" { assert outputs_needs("[page]\noutputs = ['guide']\n[guide]")? == "tpsnr" }
+
+test "a guide with a figure on its cover does not need the sigil" { assert outputs_needs("[page]\noutputs = ['guide']\n[guide]\ncover = 'a'")? == "snr" }
+
+test "the unveiling does not need the picture of each step" { assert outputs_needs("[page]\noutputs = ['unveiling']")? == "r" }
+
+test "the unveiling needs the numbers if the rubric wants them" { assert outputs_needs("[page]\noutputs = ['unveiling']\nnumbers = true")? == "nr" }
+
+test "the rites do not need the numbers" { assert outputs_needs("[page]\noutputs = ['rites']\nnumbers = true")? == "sr" }
+
+/// True if the pictures of a page with these keys have text. The ritual has wires only if `has_wires`. For the tests.
+priv fn outputs_have_text(tables: str, has_wires: bool) -> bool needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let bound = guide_of("")?.bound.clone()
+    if !has_wires { bound.wirings = [] }
+    needs_fonts(test_rubric(tables)?, bound)
+}
+
+test "a page with the rites has text in its pictures only if a rite has wires" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert outputs_have_text("[page]\noutputs = ['rites']", true)?
+        assert !outputs_have_text("[page]\noutputs = ['rites']", false)?
+    }
+}
+
+test "a page with the guide has text in its pictures" { provide { badbloodcad.Kernel.Exact } { assert outputs_have_text("[page]\noutputs = ['guide']\n[guide]", false)? } }
+
+test "a page with the numbers has text in its pictures" { provide { badbloodcad.Kernel.Exact } { assert outputs_have_text("[page]\noutputs = ['unveiling']\nnumbers = true", false)? } }
+
+test "a page with only the unveiling has no text in its pictures" { provide { badbloodcad.Kernel.Exact } { assert !outputs_have_text("[page]\noutputs = ['unveiling']", true)? } }

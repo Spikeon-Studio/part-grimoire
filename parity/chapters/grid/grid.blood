@@ -1,0 +1,97 @@
+/// Each head with each bit, each end, the sizes in inches, the magnets, and each kind of reagent.
+namespace grid
+
+priv const T: f64 = 20.0
+priv const PITCH: f64 = 20.0
+priv const DOWN: (f64, f64, f64) = (0.0, 0.0, -1.0)
+priv const SIZES: [str; 5] = ["M2.5", "M3", "M4", "M5", "M6"]
+priv const KINDS: [str; 17] = [
+    "bolt", "extrusion", "flat washer", "heat-set insert", "hex nut", "insert", "jack", "machine screw", "magnet", "nut", "pad", "rod", "screw",
+    "square nut", "strap button", "T-nut", "washer",
+]
+
+priv fn screws() -> Vec<grimoire.Fastener> fails { grimoire.Error } {
+    let out: Vec<grimoire.Fastener> = []
+    for i in 0..5 {
+        for k in 0..5 {
+            let n = k.to_f64()
+            out.push(grimoire.install(SIZES[i], at: (PITCH * n, PITCH * i.to_f64(), T), direction: DOWN, length: 16.0, end: .Threaded { grip: 3.0 },
+                recess: 0.5 * n, head: grimoire.HEADS[i], bit: grimoire.BITS[k], tip: if k % 2 == 1 { .SelfTapping } else { .Flat },
+                thread: if k == 2 { .Fine } else { .Coarse }, thread_length: if k == 4 { .Some(10.0) } else { .None })?)
+        }
+    }
+    out
+}
+
+priv struct EndRow {
+    priv size: str
+    priv length: f64
+    priv end: grimoire.End
+    priv head: grimoire.Head
+    priv washer: bool = false
+}
+
+priv fn ends() -> Vec<grimoire.Fastener> fails { grimoire.Error } {
+    let rows: Vec<EndRow> = [
+        EndRow { size: "#2", length: 0.5, end: .Threaded { grip: 3.0 }, head: .Socket, washer: true },
+        EndRow { size: "#4", length: 1.0, end: .Through { grip: T }, head: .Button, washer: true },
+        EndRow { size: "#6", length: 0.5, end: .HeatSetInsert { grip: 4.0 }, head: .Socket },
+        EndRow { size: "#8", length: 0.75, end: .HeatSetInsert { mount: .Back, grip: 10.0 }, head: .ShortSocket },
+        EndRow { size: "#10", length: 0.75, end: .Nut { recess: 1.0 }, head: .Countersunk },
+        EndRow { size: "1/4", length: 0.75, end: .Nut { shape: .Square }, head: .Button, washer: true },
+    ]
+    let out: Vec<grimoire.Fastener> = []
+    for k in 0..rows.len() {
+        let r = rows[k].clone()
+        out.push(grimoire.install(r.size, at: (PITCH * k.to_f64() - 10.0, PITCH * 5.0, T), direction: DOWN, length: r.length, end: r.end, head: r.head,
+            system: .Imperial, washer: r.washer, spin: 15.0 * k.to_f64())?)
+    }
+    out
+}
+
+priv fn side() -> Vec<grimoire.Fastener> fails { grimoire.Error } {
+    let out: Vec<grimoire.Fastener> = []
+    let styles: Vec<grimoire.NutStyle> = [.SlideIn, .DropIn, .RockIn]
+    for k in 0..3 {
+        out.push(grimoire.install(if k == 0 { "M5" } else { "M4" }, at: (-15.0, 20.0 * k.to_f64() + 10.0, 10.0), direction: (1.0, 0.0, 0.0), length: 10.0,
+            end: .RailNut { style: styles[k], grip: 5.0 }, head: .Button, washer: true, spin: if k == 1 { 90.0 } else { 0.0 })?)
+    }
+    for (x, shape) in [(30.0f64, grimoire.NutShape.Hex), (50.0, grimoire.NutShape.Square)] {
+        out.push(grimoire.install("M3", at: (x, -10.0, 10.0), direction: (0.0, 1.0, 0.0), length: 12.0, end: .Nut { shape }, recess: 2.0)?)
+    }
+    out
+}
+
+priv fn magnets() -> Vec<grimoire.Magnet> fails { grimoire.Error } {
+    let y = PITCH * 6.0
+    [
+        grimoire.install_magnet("6x3", at: (0.0, y, T), direction: DOWN)?,
+        grimoire.install_magnet("10x2", at: (20.0, y, T), direction: DOWN, flip: true, recess: 1.0)?,
+        grimoire.install_magnet("1/4x1/8", at: (40.0, y, 0.0), direction: (0.0, 0.0, 1.0), system: .Imperial)?,
+        grimoire.install_magnet("8x4", at: (60.0, y + 10.0, 10.0), direction: (0.0, -1.0, 0.0))?,
+    ]
+}
+
+pub fn talismans() -> grimoire.Talismans needs { badbloodcad.Kernel } fails { badbloodcad.Error, grimoire.Error } {
+    let plate = badbloodcad.cube(110.0, 140.0, T)?.translate(x: -20.0, y: -10.0)?
+    for list in [screws()?, ends()?, side()?] { for f in list { plate = plate.cut(f.cut()?)? } }
+    for m in magnets()? { plate = plate.cut(m.cut()?)? }
+    grimoire.Talismans.of([("plate", plate)])
+}
+
+pub fn ritual(parts: grimoire.Talismans) -> grimoire.Ritual needs { badbloodcad.Kernel } fails { badbloodcad.Error, grimoire.Error } {
+    let r = grimoire.Ritual.new()
+    r.rite("screws")?
+    r.rite("ends")?
+    r.rite("magnets", camera: .Some((-120.0, 35.0)))?
+    r.rite("kinds")?
+    r.talisman("plate", parts.solid("plate")?)?
+    for f in screws()? { r.fastener(f, rite: "screws")? }
+    for list in [ends()?, side()?] { for f in list { r.fastener(f, rite: "ends", explode: 0.8, end_explode: .Some(0.4))? } }
+    for m in magnets()? { r.magnet(m, rite: "magnets", explode: 0.5)? }
+    for k in 0..KINDS.len() {
+        let at = (100.0 + 22.0 * (k % 3).to_f64(), 22.0 * (k / 3).to_f64(), T)
+        r.reagent(KINDS[k], at: at, rite: "kinds", explode: 0.2, spin: 10.0 * k.to_f64())?
+    }
+    r
+}

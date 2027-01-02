@@ -1,0 +1,102 @@
+/// A flat shape from the loops of a drawing.
+namespace grimoire
+
+/// A shape from closed loops. A loop inside another loop is a hole.
+pub fn plan(loops: Vec<Vec<(f64, f64)>>) -> badbloodcad.Shape needs { badbloodcad.Kernel } fails { badbloodcad.Error } { badbloodcad.polygons(loops)? }
+
+/// A corner of the loop with a turn of more than this in degrees stays.
+priv const CORNER: f64 = 20.0
+
+/// The loop with its points `step` mm apart along the edge. Fewer points make the solids faster. The corners stay.
+pub fn resample(loop_points: Vec<(f64, f64)>, step: f64) -> Vec<(f64, f64)> {
+    let p = open_loop(loop_points)
+    let n = p.len()
+    let at: Vec<f64> = [0.0]
+    for i in 0..n { at.push(at[i] + distance(p[i], p[(i + 1) % n])) }
+    let total = at[n]
+    if total <= 0.0 { return p }
+    let places: Vec<f64> = []
+    let k: u64 = 0
+    while k.to_f64() * step < total {
+        places.push(k.to_f64() * step)
+        k += 1
+    }
+    for i in 0..n { if turn(p[(i + n - 1) % n], p[i], p[(i + 1) % n]) > CORNER { places.push(at[i]) } }
+    places.sort_by({ a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    let out: Vec<(f64, f64)> = []
+    let i: u64 = 0
+    let before: f64 = -1.0
+    for t in places {
+        if t == before { continue }
+        before = t
+        while i + 1 < n && at[i + 1] <= t { i += 1 }
+        let q = p[(i + 1) % n]
+        let part = if at[i + 1] > at[i] { (t - at[i]) / (at[i + 1] - at[i]) } else { 0.0 }
+        out.push((p[i].0 + (q.0 - p[i].0) * part, p[i].1 + (q.1 - p[i].1) * part))
+    }
+    out
+}
+
+/// The change of direction at the point `b` in degrees, from 0 to 180.
+priv fn turn(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> f64 {
+    let (u, v) = ((b.0 - a.0, b.1 - a.1), (c.0 - b.0, c.1 - b.1))
+    std.f64.abs(std.f64.atan2(u.0 * v.1 - u.1 * v.0, u.0 * v.0 + u.1 * v.1)) * 180.0 / std.f64.PI
+}
+
+priv fn distance(a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (x, y) = (a.0 - b.0, a.1 - b.1)
+    std.f64.sqrt(x * x + y * y)
+}
+
+test "a loop of 140 mm with a point each 7 mm has 20 points and 2 new corners" {
+    let p = resample([q for q in RECT], 7.0)
+    // the corners at 40 and at 110 are new; 0 and 70 are there
+    assert p.len() == 22
+}
+
+test "a loop with new points keeps its corners" {
+    let p = resample([q for q in RECT], 7.0)
+    for corner in RECT { assert p.any({ q => distance(q, corner) < 1e-9 }) }
+}
+
+test "the second point of a new loop is one step from its first point" {
+    let p = resample([q for q in RECT], 7.0)
+    assert distance(p[1], (7.0, 0.0)) < 1e-12
+}
+
+test "a corner between two steps is a point of the new loop" {
+    let p = resample([q for q in RECT], 7.0)
+    assert distance(p[6], (40.0, 0.0)) < 1e-12
+}
+
+test "the step after a corner continues from the step before it" {
+    let p = resample([q for q in RECT], 7.0)
+    assert distance(p[7], (40.0, 2.0)) < 1e-12
+}
+
+test "a loop with a length of 0 becomes one point" { assert resample([(1.0, 1.0), (1.0, 1.0)], 1.0).len() == 1 }
+
+test "a square turn is 90 degrees" { assert std.f64.abs(turn((0.0, 0.0), (1.0, 0.0), (1.0, 1.0)) - 90.0) < 1e-9 }
+
+test "a point on a straight line has a turn of 0 degrees" { assert turn((0.0, 0.0), (1.0, 0.0), (2.0, 0.0)) == 0.0 }
+
+test "a turn back is 180 degrees" { assert std.f64.abs(turn((0.0, 0.0), (1.0, 0.0), (0.0, 0.0)) - 180.0) < 1e-9 }
+
+test "a turn does not start at the origin" { assert std.f64.abs(turn((2.0, 1.0), (4.0, 1.0), (5.0, 2.0)) - 45.0) < 1e-9 }
+
+test "a turn of 18 degrees is not a corner of a new loop" {
+    let round: Vec<(f64, f64)> = [(10.0 * std.f64.cos(i.to_f64() / 10.0 * std.f64.PI), 10.0 * std.f64.sin(i.to_f64() / 10.0 * std.f64.PI)) for i in 0..20]
+    // only the points at the steps stay
+    assert resample(round, 31.0).len() == 3
+}
+
+test "a loop inside another loop is a hole of a plan" {
+    provide { badbloodcad.Kernel.Exact } {
+        let hole: Vec<(f64, f64)> = [(10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 20.0)]
+        assert std.f64.abs(plan([[p for p in RECT], hole])?.area()? - 1100.0) < 1e-6
+    }
+}
+
+test "the distance of two points is the length of the line between them" { assert distance((0.0, 3.0), (4.0, 0.0)) == 5.0 }
+
+test "the distance of two points does not start at the origin" { assert distance((1.0, 2.0), (4.0, 6.0)) == 5.0 }

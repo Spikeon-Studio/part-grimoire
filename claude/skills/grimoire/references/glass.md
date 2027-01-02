@@ -4,6 +4,18 @@
 
 The scrying glass is a window for all of a chapter. In the glass, you find the cameras and set the exploded views. You also add steps, edit the words and the prices, and cast. It writes the same files that you edit by hand: `visions.toml` and the rubric.
 
+## Install the glass
+
+The archive of part-grimoire does not have the glass. Install it with Rust. First install [Rust](https://rustup.rs/) and the libraries for a window:
+
+```bash
+sudo apt install build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev mesa-vulkan-drivers libfontconfig-dev libfreetype-dev libxcb1-dev
+```
+
+```bash
+cargo install --locked --root ~/.local --git https://github.com/Spikeon-Studio/part-grimoire scrying-glass
+```
+
 ## Open the glass
 
 ```bash
@@ -14,15 +26,8 @@ part-grimoire gaze my-box
 | --- | --- |
 | `chapter` | The chapter folder, or its rubric. The default is the current folder. |
 | `--aspect AXIS=VALUE` | The aspect to show first. The default is the first aspect. |
-| `--renderer {auto,gl,soft}` | The renderer of the pictures. The default is `[scrying] renderer`. |
 
 The first pictures come after some seconds, because the glass first reads the chapter and casts the incantation.
-
-If `part-grimoire gaze` says that `scrying-glass` is not installed, use `./install.sh`. You can also build it with Rust:
-
-```bash
-cargo install --path glass --root ~/.local
-```
 
 ## The window
 
@@ -189,4 +194,4 @@ If the rubric sets the same camera, explode distance, or item factor as `visions
 
 The `scrying-glass` command (in Rust, with the GPUI toolkit) makes the window. It starts `part-grimoire oracle`, which reads the chapter and makes the pictures with the renderer of the cast. Thus each preview is the picture that the cast makes.
 
-`part-grimoire gaze` gives its Python to the glass. If you start `scrying-glass` directly, it uses `part-grimoire` from the PATH, or the Python in `$PART_GRIMOIRE_PYTHON`. `$PART_GRIMOIRE_GLASS` sets the path of the `scrying-glass` command for `gaze`.
+The glass uses `part-grimoire` from the `PATH`. `$PART_GRIMOIRE_GLASS` sets the path of the `scrying-glass` command for `gaze`.

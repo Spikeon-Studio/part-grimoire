@@ -1,0 +1,171 @@
+/// The pauses of the print. At a pause, a person puts the entrapped items into their closed pockets.
+namespace grimoire
+
+pub struct Pause {
+    /// The talisman around the pocket.
+    pub talisman: str
+    /// The height of the pause above the bottom of the talisman.
+    pub z: f64
+    /// The height of the top of the highest pocket.
+    pub top: f64
+    /// The names of the items that go in.
+    pub items: Vec<str>
+    pub parts: Vec<FastenerPart>
+}
+
+/// An item that goes into a closed pocket.
+pub struct Trapped {
+    /// The talisman around the pocket.
+    pub talisman: str
+    /// The height of the top of the pocket above the bottom of the talisman.
+    pub top: f64
+    pub label: str
+    pub parts: Vec<FastenerPart>
+}
+
+pub struct PausePlan {
+    /// The items in the order of the talismans.
+    pub trapped: Vec<Trapped>
+    /// The items with a pocket that is not in a talisman.
+    pub lost: Vec<str>
+}
+
+/// Find the talisman around each pocket.
+pub fn plan_pauses(talismans: Talismans, traps: Vec<Trap>) -> PausePlan needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let out = PausePlan { trapped: [], lost: [] }
+    let homes: Vec<Option<u64>> = []
+    for t in traps {
+        let home = home_of(t, talismans)?
+        if home is .None { out.lost.push(t.label.clone()) }
+        homes.push(home)
+    }
+    for i in 0..talismans.list.len() {
+        for k in 0..traps.len() {
+            if homes[k] != .Some(i) { continue }
+            let top = rounded(traps[k].pocket.bounds()?.z1 - talismans.list[i].solid.bounds()?.z0, 4)
+            out.trapped.push(Trapped { talisman: talismans.list[i].name.clone(), top, label: traps[k].label.clone(), parts: traps[k].parts.clone() })
+        }
+    }
+    out
+}
+
+/// The number of the talisman that has more than half of the skin around the pocket.
+priv fn home_of(t: Trap, talismans: Talismans) -> Option<u64> needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let whole = t.skin.volume()?
+    for i in 0..talismans.list.len() {
+        if t.skin.common(talismans.list[i].solid)?.volume()? > 0.5 * whole { return .Some(i) }
+    }
+    .None
+}
+
+/// The warnings of a build that has entrapped items, but no print file.
+pub fn PausePlan.warnings(p: PausePlan) -> Vec<str> {
+    ["the pocket of the entrapped $x is not inside a printed part, so the print has no pause for it" for x in p.lost]
+}
+
+priv const NO_PRINT_FILE: str = "the entrapped items need a pause in the print, but the build made no print file; turn on [manifestation]"
+
+test "an item with a pocket is in the talisman around the pocket" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (t, traps) = magnet_chapter(ORIGIN)?
+        assert home_of(traps[0], t)? == .Some(0)
+    }
+}
+
+test "an item with a pocket that is far away is in no talisman" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (t, _) = magnet_chapter(ORIGIN)?
+        let far = magnet_chapter((0.0, 0.0, 100.0))?.1
+        assert home_of(far[0], t)? is .None
+    }
+}
+
+test "a pocket between two talismans is in the talisman with more than half of its skin" {
+    provide { badbloodcad.Kernel.Exact } {
+        // the two blocks touch at x = 10, and 6 mm of the skin are in the second block
+        let block = badbloodcad.cube(10.0, 10.0, 10.0)?
+        let skin = badbloodcad.cube(10.0, 2.0, 2.0)?.translate(x: 6.0)?
+        let t = Talismans.of([("a", block), ("b", block.translate(x: 10.0)?)])
+        assert home_of(Trap { label: "x", pocket: skin, skin, parts: [] }, t)? == .Some(1)
+    }
+}
+
+test "the plan of the pauses has the talisman of an entrapped magnet" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (t, traps) = magnet_chapter(ORIGIN)?
+        assert plan_pauses(t, traps)?.trapped[0].talisman == "base"
+    }
+}
+
+test "the plan of the pauses has the label of an entrapped magnet" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (t, traps) = magnet_chapter(ORIGIN)?
+        assert plan_pauses(t, traps)?.trapped[0].label == "6x3 mm magnet"
+    }
+}
+
+test "the plan of the pauses has the two halves of an entrapped magnet" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (t, traps) = magnet_chapter(ORIGIN)?
+        assert plan_pauses(t, traps)?.trapped[0].parts.len() == 2
+    }
+}
+
+test "the plan of the pauses measures the top of a pocket from the bottom of the talisman" {
+    provide { badbloodcad.Kernel.Exact } {
+        let t = Talismans.of([("base", badbloodcad.cube(10.0, 10.0, 10.0)?.translate(z: 5.0)?)])
+        let pocket = badbloodcad.cube(2.0, 2.0, 2.0)?.translate(x: 4.0, y: 4.0, z: 6.5)?
+        assert plan_pauses(t, [Trap { label: "x", pocket, skin: pocket, parts: [] }])?.trapped[0].top == 3.5
+    }
+}
+
+test "a chapter with each pocket in a talisman has no lost items" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (t, traps) = magnet_chapter(ORIGIN)?
+        let plan = plan_pauses(t, traps)?
+        assert plan.lost.is_empty()
+    }
+}
+
+test "a chapter with each pocket in a talisman has no warnings for its pauses" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (t, traps) = magnet_chapter(ORIGIN)?
+        let plan = plan_pauses(t, traps)?
+        assert plan.warnings().is_empty()
+    }
+}
+
+test "a chapter with no pockets has no entrapped items" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (t, _) = magnet_chapter(ORIGIN)?
+        assert plan_pauses(t, [])?.trapped.is_empty()
+    }
+}
+
+test "an item with a pocket that is not in a talisman has no pause" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (t, _) = magnet_chapter(ORIGIN)?
+        let far = magnet_chapter((0.0, 0.0, 100.0))?.1
+        let plan = plan_pauses(t, far)?
+        assert plan.trapped.is_empty()
+    }
+}
+
+test "an item with a pocket that is not in a talisman gives a warning" {
+    provide { badbloodcad.Kernel.Exact } {
+        let (t, _) = magnet_chapter(ORIGIN)?
+        let far = magnet_chapter((0.0, 0.0, 100.0))?.1
+        let plan = plan_pauses(t, far)?
+        assert plan.warnings() == ["the pocket of the entrapped 6x3 mm magnet is not inside a printed part, so the print has no pause for it"]
+    }
+}
+
+test "the warning for a build with no print file names the table of the rubric" { assert NO_PRINT_FILE.contains("[manifestation]") }
+
+/// A base with an entrapped magnet, and a lid. The seat of the magnet is `at` from the bottom of the base. For the tests.
+priv fn magnet_chapter(at: (f64, f64, f64)) -> (Talismans, Vec<Trap>) needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let m = install_magnet("6x3", at: at, direction: UP, mount: .Entrapped, recess: 1.0)?
+    let base = badbloodcad.cube(40.0, 20.0, 16.0, center: true)?.translate(z: 8.0)?
+    let lid = badbloodcad.cube(40.0, 20.0, 4.0, center: true)?.translate(z: 18.0)?
+    (Talismans.of([("base", base.cut(m.cut()?)?), ("lid", lid)]), m.traps()?)
+}

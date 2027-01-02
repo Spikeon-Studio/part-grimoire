@@ -1,0 +1,231 @@
+/// The picture with its marks as pixels.
+namespace grimoire
+
+/// The program draws the marks this number of times larger. Then they become smaller, so that their edges are smooth.
+priv const SCALE: f64 = 2.0
+
+pub fn Drawing.image(d: Drawing, fonts: Fonts) -> Picture fails { Error, badbloodcad.Error } {
+    let (left, top) = (std.f64.floor(d.low.0), std.f64.floor(d.low.1))
+    let (width, height) = ((std.f64.ceil(d.high.0) - left).to_u64(), (std.f64.ceil(d.high.1) - top).to_u64())
+    let paper = Picture { width, height, pixels: Vec.filled(4 * width * height, 255) }
+    lay_over(mut paper, d.picture, (-left).to_i64(), (-top).to_i64())
+    let layer = empty_picture(width * SCALE.to_u64(), height * SCALE.to_u64())
+    for ink in d.inks { paint(mut layer, fonts, ink, (left, top))? }
+    lay_over(mut paper, resize(layer, width, height)?, 0, 0)
+    paper
+}
+
+priv fn paint(mut p: Picture, fonts: Fonts, ink: Ink, corner: (f64, f64)) fails { Error, badbloodcad.Error } {
+    match ink {
+        .Line { from, to, color, width } => draw_line(mut p, on_layer(from, corner), on_layer(to, corner), Pen { width: std.num.max(even(width * SCALE), 1), color: color_bytes(color)? }),
+        .Circle { center, radius, fill, edge, width } => {
+            let (c, r) = (on_layer(center, corner), radius * SCALE)
+            let box = pixel_box((c.0 - r, c.1 - r), (c.0 + r, c.1 + r))
+            draw_oval(mut p, box, color_bytes(fill)?)
+            if even(width * SCALE) > 0 && edge != fill { draw_oval(mut p, box, color_bytes(edge)?, .Some(even(width * SCALE))) }
+        },
+        .Rect { low, high, fill, radius } => draw_round_box(mut p, on_layer(low, corner), on_layer(high, corner), radius * SCALE, color_bytes(fill)?),
+        .Text { at, line, length, style } => paint_text(mut p, fonts, line, length, style, on_layer(at, corner))?,
+    }
+}
+
+/// The place of a point of the picture on the layer with the marks. `corner` is the corner of the paper.
+priv fn on_layer(p: (f64, f64), corner: (f64, f64)) -> (f64, f64) { ((p.0 - corner.0) * SCALE, (p.1 - corner.1) * SCALE) }
+
+priv fn paint_text(mut p: Picture, fonts: Fonts, line: str, length: f64, style: TextStyle, at: (f64, f64)) fails { Error, badbloodcad.Error } {
+    let (size, before) = (style.size * SCALE, style.before * length * SCALE)
+    let passes: Vec<(f64, (u8, u8, u8))> = []
+    if style.has_halo { passes.push((std.f64.round_ties_even(0.16 * size), color_bytes(PAPER_COLOR)?)) }
+    passes.push((0.0, color_bytes(style.color)?))
+    // the text has a picture of its own, with a space of the size of the letters around it
+    let (width, height) = (even(length * SCALE + size), even(2.0 * size))
+    if !style.is_turned {
+        let (left, top) = (std.f64.floor(at.0 - before - size / 2.0), std.f64.floor(at.1 - size))
+        for (edge, color) in passes {
+            let c = cover_of(fonts, line, font_pixels(size), style.is_bold, (at.0 - before - left, at.1 - top), edge, (width.to_u64() + 1, height.to_u64() + 1))?
+            tint(mut p, c, color, (left.to_i64(), top.to_i64()))
+        }
+        return
+    }
+    let tile = empty_picture(height.to_u64(), width.to_u64())
+    for (edge, color) in passes {
+        let c = cover_of(fonts, line, font_pixels(size), style.is_bold, (size / 2.0, height.to_f64() / 2.0), edge, (width.to_u64(), height.to_u64()))?
+        tint(mut tile, turned_cover(c), color, (0, 0))
+    }
+    lay_over(mut p, tile, even(at.0 - height.to_f64() / 2.0), even(at.1 + before + size / 2.0 - width.to_f64()))
+}
+
+/// Draw the covered pixels with a color. `corner` is the place of the cover in the picture.
+priv fn tint(mut p: Picture, c: Coverage, color: (u8, u8, u8), corner: (i64, i64)) {
+    let ink: [u8; 4] = [color.0, color.1, color.2, 255]
+    for y in 0..c.height {
+        for x in 0..c.width {
+            let v = c.values[y * c.width + x]
+            let .Some(at) = pixel_at(p, corner.0 + x.to_i64(), corner.1 + y.to_i64()) else { continue }
+            if v == 0 { continue }
+            let is_empty = p.pixels[at + 3] == 0
+            for k in 0..4u64 { p.pixels[at + k] = if is_empty && k < 3 { ink[k] } else { mixed(p.pixels[at + k], ink[k], v) } }
+        }
+    }
+}
+
+/// The first value of a pixel, or `.None` outside the picture.
+priv fn pixel_at(p: Picture, x: i64, y: i64) -> Option<u64> {
+    if x < 0 || y < 0 || x >= p.width.to_i64() || y >= p.height.to_i64() { return .None }
+    .Some(4 * (y.to_u64() * p.width + x.to_u64()))
+}
+
+priv fn mixed(below: u8, above: u8, part: u8) -> u8 { by_255(below.to_u64() * (255 - part.to_u64()) + above.to_u64() * part.to_u64()).to_u8() }
+
+/// The number divided by 255, as a whole number.
+priv fn by_255(n: u64) -> u64 { (((n + 128) >> 8) + n + 128) >> 8 }
+
+/// Put a picture on an opaque or a transparent picture. (`x`, `y`) is the place of its corner.
+priv fn lay_over(mut below: Picture, above: Picture, x: i64, y: i64) {
+    for row in 0..above.height {
+        for column in 0..above.width {
+            let from = 4 * (row * above.width + column)
+            let alpha = above.pixels[from + 3].to_u64()
+            let .Some(to) = pixel_at(below, x + column.to_i64(), y + row.to_i64()) else { continue }
+            if alpha == 0 { continue }
+            let all = alpha * 255 + below.pixels[to + 3].to_u64() * (255 - alpha)
+            let part = alpha * 255 * 255 * 128 / all
+            for k in 0..3u64 {
+                let n = above.pixels[from + k].to_u64() * part + below.pixels[to + k].to_u64() * (255 * 128 - part) + (128 << 7)
+                below.pixels[to + k] = ((((n >> 8) + n) >> 8) >> 7).to_u8()
+            }
+            below.pixels[to + 3] = by_255(all).to_u8()
+        }
+    }
+}
+
+/// The red, green, and blue values of a pixel in the picture of a drawing. For the tests.
+priv fn paint_pixel(d: Drawing, x: u64, y: u64) -> [u8; 3] fails { Error, badbloodcad.Error } {
+    let p = d.image(font_for_tests()?)?
+    let at = 4 * (y * p.width + x)
+    [p.pixels[at], p.pixels[at + 1], p.pixels[at + 2]]
+}
+
+/// True if a pixel in the picture of a drawing has almost this color. The smaller picture has soft edges. For the tests.
+priv fn paint_is(d: Drawing, x: u64, y: u64, color: [u8; 3]) -> bool fails { Error, badbloodcad.Error } {
+    let p = paint_pixel(d, x, y)?
+    let out = true
+    for k in 0..3u64 { out = out && p[k].to_i64() - color[k].to_i64() <= 40 && color[k].to_i64() - p[k].to_i64() <= 40 }
+    out
+}
+
+test "a picture without marks stays the same" {
+    let p = png_test_picture()
+    for i in 0..30u64 { p.pixels[4 * i + 3] = 255 }
+    assert drawing_of(p.clone()).image(font_for_tests()?)?.pixels == p.pixels
+}
+
+test "the paper behind a transparent picture is white" { assert paint_is(drawing_of(empty_picture(4, 4)), 1, 1, [255, 255, 255])? }
+
+test "the picture gets larger for a mark on its left" {
+    let d = drawing_blank()
+    d.circle((-30.0, 100.0), 10.0, "#ff0000")
+    let p = d.image(font_for_tests()?)?
+    assert p.width == 440 && p.height == 200
+}
+
+test "the picture moves for a mark on its left" {
+    let d = drawing_blank()
+    d.circle((-30.0, 100.0), 10.0, "#ff0000")
+    assert paint_is(d, 10, 100, [255, 0, 0])? && paint_is(d, 60, 100, [255, 255, 255])?
+}
+
+test "a circle can have an edge of a different color" {
+    let d = drawing_blank()
+    d.circle((50.0, 50.0), 10.0, "#ff0000", 4.0, "#0000ff")
+    assert paint_is(d, 50, 50, [255, 0, 0])? && paint_is(d, 42, 50, [0, 0, 255])?
+}
+
+test "a rectangle has the color of the caller" {
+    let d = drawing_blank()
+    d.rect((10.0, 10.0), (30.0, 20.0), "#00ff00")
+    assert paint_is(d, 20, 15, [0, 255, 0])? && paint_is(d, 11, 11, [0, 255, 0])?
+}
+
+test "a rectangle with round corners has no pixel at its corner" {
+    let d = drawing_blank()
+    d.rect((10.0, 10.0), (30.0, 30.0), "#00ff00", 8.0)
+    assert paint_is(d, 20, 11, [0, 255, 0])? && paint_is(d, 11, 11, [255, 255, 255])?
+}
+
+test "a line has its width" {
+    let d = drawing_blank()
+    d.line((10.0, 50.0), (90.0, 50.0), "#0000ff", 6.0)
+    assert paint_is(d, 50, 48, [0, 0, 255])? && paint_is(d, 50, 55, [255, 255, 255])?
+}
+
+test "a text has the color of its style" {
+    let d = drawing_blank()
+    d.text(font_for_tests()?, (20.0, 50.0), "n", size: 20.0, color: "#ff0000")
+    assert paint_is(d, 26, 50, [255, 0, 0])? && paint_is(d, 34, 50, [255, 255, 255])?
+}
+
+test "a text with its end at the point is on the left of the point" {
+    let d = drawing_blank()
+    d.text(font_for_tests()?, (60.0, 50.0), "n", size: 20.0, before: 1.0, color: "#ff0000")
+    assert paint_is(d, 54, 50, [255, 0, 0])? && paint_is(d, 64, 50, [255, 255, 255])?
+}
+
+test "a halo is white around the letters" {
+    let d = drawing_blank()
+    d.rect((0.0, 0.0), (100.0, 100.0), "#000000")
+    d.text(font_for_tests()?, (20.0, 50.0), "n", size: 20.0, has_halo: true, color: "#ff0000")
+    // the letter starts at 22, and the halo has a width of 3 pixels
+    assert paint_is(d, 26, 50, [255, 0, 0])? && paint_is(d, 20, 50, [255, 255, 255])? && paint_is(d, 16, 50, [0, 0, 0])?
+}
+
+test "a text usually has no halo" {
+    let d = drawing_blank()
+    d.rect((0.0, 0.0), (100.0, 100.0), "#000000")
+    d.text(font_for_tests()?, (20.0, 50.0), "n", size: 20.0, color: "#ff0000")
+    assert paint_is(d, 20, 50, [0, 0, 0])?
+}
+
+test "a bold text has the wider letters" {
+    let d = drawing_blank()
+    d.text(font_for_tests()?, (20.0, 50.0), "nnnn", size: 20.0, is_bold: true, color: "#ff0000")
+    // the last letter ends at 72, and it ends at 66 if the text is not bold
+    assert paint_is(d, 69, 50, [255, 0, 0])?
+}
+
+test "a turned text goes up from its point" {
+    let d = drawing_blank()
+    d.text(font_for_tests()?, (200.0, 150.0), "nnnn", size: 20.0, color: "#ff0000", is_turned: true)
+    // the first letter starts 2 pixels above the point, and the last letter ends 46 pixels above it
+    assert paint_is(d, 200, 144, [255, 0, 0])? && paint_is(d, 200, 108, [255, 0, 0])? && paint_is(d, 200, 156, [255, 255, 255])?
+}
+
+test "a turned text with its end at the point goes down from its point" {
+    let d = drawing_blank()
+    d.text(font_for_tests()?, (200.0, 50.0), "nnnn", size: 20.0, before: 1.0, color: "#ff0000", is_turned: true)
+    assert paint_is(d, 200, 56, [255, 0, 0])? && paint_is(d, 200, 44, [255, 255, 255])?
+}
+
+test "a later mark is on top of an earlier mark" {
+    let d = drawing_blank()
+    d.rect((10.0, 10.0), (30.0, 30.0), "#00ff00")
+    d.rect((10.0, 10.0), (30.0, 30.0), "#0000ff")
+    assert paint_is(d, 20, 20, [0, 0, 255])?
+}
+
+/// One pixel over a different pixel, as Pillow makes it. For the tests.
+priv fn paint_over(below: Vec<u8>, above: Vec<u8>) -> Vec<u8> {
+    let p = Picture { width: 1, height: 1, pixels: below.clone() }
+    lay_over(mut p, Picture { width: 1, height: 1, pixels: above.clone() }, 0, 0)
+    p.pixels
+}
+
+test "a transparent pixel does not change the pixel below it" { assert paint_over([10, 20, 30, 40], [200, 100, 50, 0]) == [10, 20, 30, 40] }
+
+test "an opaque pixel replaces the pixel below it" { assert paint_over([10, 20, 30, 40], [200, 100, 50, 255]) == [200, 100, 50, 255] }
+
+test "a pixel that is half transparent mixes the two colors" { assert paint_over([10, 20, 30, 255], [200, 100, 50, 128]) == [105, 60, 40, 255] }
+
+test "two pixels that are half transparent give a pixel that is less transparent" { assert paint_over([10, 20, 30, 100], [200, 100, 50, 77]) == [110, 62, 40, 147] }
+
+test "a pixel below a thin part of a letter keeps the rest of its color" { assert mixed(200, 100, 51) == 180 }

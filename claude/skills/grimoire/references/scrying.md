@@ -123,7 +123,7 @@ Jev is a decision model that reads images. With `--jev` or `auto = "jev"`, part-
 
 Jev scores each picture, and part-grimoire uses the camera with the best score. The sigil and the illuminations use the fit only, because the questions are about assembly steps.
 
-part-grimoire finds the Jev script at `[scrying] jev` (default `~/.claude/skills/jev/scripts/jev.py`). The environment variable `PART_GRIMOIRE_JEV` overrides it. If the script is not there or does not answer, the best fit camera stays, and the log says so. Jev is not necessary: the fit works alone.
+part-grimoire finds the Jev script at `~/.claude/skills/jev/scripts/jev.py`, or at the path in the environment variable `PART_GRIMOIRE_JEV`. If the script is not there or does not answer, the best fit camera stays, and the log says so. Jev is not necessary: the fit works alone.
 
 ### `[scrying] auto`
 
@@ -223,18 +223,6 @@ The `[scrying]` table also sets the picture dimensions, the margin, the supersam
 
 *dash sets the pattern of the lines in pixels: a dash, a space, a dot, and a space.*
 
+## The renderer
 
-## Renderers
-
-| Renderer | Effect |
-| --- | --- |
-| `gl` | Headless OpenGL (EGL). Fast. Needs a GPU driver or Mesa. |
-| `soft` | Only the CPU. Slow for large meshes, but works on all computers. |
-| `auto` | `gl` if it can, else `soft`. |
-
-Set the renderer with `[scrying] renderer` or the `--renderer` option. `part-grimoire augur` shows if headless OpenGL works.
-
-![The two renderers make the same picture. The times are from one computer.](https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/docs/assets/figures/renderer.png)
-
-*The two renderers make the same picture. The times are from one computer.*
-
+part-grimoire makes all the pictures with the CPU. Thus a cast makes the same pictures on each computer, also on a server without a display. `[scrying] renderer` and the option `--renderer` can have the values `"auto"` and `"soft"`, and the two values are the same.

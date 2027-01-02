@@ -1,0 +1,27 @@
+/// The options for the shape of an interface and for its position in a part.
+namespace grimoire
+
+/// The slots of a shape.
+@derive(Copy)
+pub struct SlotOptions {
+    /// 0 gives the file as it is.
+    pub slots: u64 = 0
+    /// Only for `Grow.Trim`: the length (mm) to keep after the last slot, for example to let a channel go out at the edge of
+    /// the part.
+    pub run: f64 = 0.0
+}
+
+/// The position of a shape in a part. Give `face` and `up` together. Without them, the shape keeps the frame of the file.
+@derive(Copy)
+pub struct SeatOptions {
+    /// The point of slot 0 on the mating face.
+    pub at: (f64, f64, f64) = ORIGIN
+    /// The direction out of the part that has the shape.
+    pub face: (f64, f64, f64) = ORIGIN
+    /// The direction in which the mate slides out.
+    pub up: (f64, f64, f64) = ORIGIN
+    /// As in `SlotOptions`.
+    pub slots: u64 = 0
+    /// As in `SlotOptions`.
+    pub run: f64 = 0.0
+}

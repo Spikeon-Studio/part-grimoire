@@ -1,0 +1,31 @@
+/// A box with a lid, in two sizes, with a round lid or a flat lid. The Python file has the same parts.
+namespace sizes
+
+pub struct Aspect {
+    pub size: f64
+    pub end: str
+}
+
+pub fn talismans(aspect: Aspect) -> grimoire.Talismans needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let s = aspect.size
+    let box = badbloodcad.cube(s, s, 10.0)?.cut(badbloodcad.cube(s - 4.0, s - 4.0, 10.0)?.translate(x: 2.0, y: 2.0, z: 2.0)?)?
+    let flat = badbloodcad.cube(s, s, 2.0, center: true)?.translate(z: 1.0)?
+    let lid = if aspect.end == "round" { badbloodcad.cylinder(h: 2.0, d: s)? } else { flat }
+    grimoire.Talismans.of([
+        ("box", box.add(badbloodcad.cube(6.0, 6.0, 10.0)?.translate(x: 2.0, y: 2.0)?)?),
+        ("Big Lid", lid.translate(x: s / 2.0, y: s / 2.0, z: 10.0)?),
+    ])
+}
+
+pub fn ritual(parts: grimoire.Talismans, aspect: Aspect) -> grimoire.Ritual needs { badbloodcad.Kernel } fails { badbloodcad.Error, grimoire.Error } {
+    let r = grimoire.Ritual.new()
+    r.rite("place", title: "Place the box", text: "Put the box on the table.")?
+    r.rite("close", title: "Close the box")?
+    r.talisman("box", parts.solid("box")?, rite: "place")?
+    r.talisman("table", badbloodcad.cube(100.0, 100.0, 5.0, center: true)?.translate(z: -2.5)?, rite: "place", phantom: true)?
+    r.talisman("Big Lid", parts.solid("Big Lid")?, rite: "close", color: "#abcdef")?
+    for x in [5.0f64, aspect.size - 5.0] { r.reagent("M4x12 screw", at: (x, 5.0, 12.0), rite: "close", spin: 30.0)? }
+    r.reagent("M4x12 screw", at: (aspect.size, 5.0, 5.0), axis: (1.0, 0.0, 0.0), rite: "close")?
+    r.reagent("Glue", at: (0.0, 0.0, 0.0), solid: .Some(badbloodcad.cube(1.0, 2.0, 3.0)?), rite: "close")?
+    r
+}

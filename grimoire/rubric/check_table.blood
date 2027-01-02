@@ -1,0 +1,43 @@
+/// The check of one table of the rubric: each key is known, and each value has the correct kind.
+namespace grimoire
+
+priv struct Key {
+    priv name: str
+    priv kind: Kind
+    /// The permitted texts of a choice.
+    priv choices: Vec<str> = []
+    priv needed: bool = false
+}
+
+priv fn check_table(entries: Vec<toml.Entry>, keys: Vec<Key>, at: Place) fails { Error } {
+    for e in entries {
+        if !keys.any({ k => k.name == e.key }) {
+            fail at.error("has an unknown key \"${e.key}\"${hint(e.key, [k.name.clone() for k in keys])}")
+        }
+    }
+    for k in keys {
+        if find_value(entries, k.name) is .Some(value) {
+            check_value(k.kind, value, k.choices, at.key(k.name))?
+        } else if k.needed { fail at.error("needs \"${k.name}\"") }
+    }
+}
+
+/// The message for a table that needs the whole number `size` and can have the text `title`, or `ok`.
+priv fn check_table_message(text: str) -> str fails { toml.Error } {
+    let keys: Vec<Key> = [Key { name: "title", kind: .Text }, Key { name: "size", kind: .Whole, needed: true }]
+    message_of(try check_table(entries_of(text)?, keys, Place { file: "r.toml", table: "[t]" }))
+}
+
+test "the check of a table accepts a table with only its needed key" { assert check_table_message("size = 3")? == "ok" }
+
+test "the check of a table refuses an unknown key" {
+    assert check_table_message("titel = 'a'\nsize = 3")? == "r.toml: [t] has an unknown key \"titel\" (did you mean \"title\"?)"
+}
+
+test "the check of a table refuses a table without its needed key" { assert check_table_message("title = 'a'")? == "r.toml: [t] needs \"size\"" }
+
+test "the check of a table refuses a number for a text" { assert check_table_message("title = 1")? == "r.toml: [t] title must be a string, not 1" }
+
+test "the check of a table refuses a text for a whole number" {
+    assert check_table_message("size = 'x'")? == "r.toml: [t] size must be a whole number, not 'x'"
+}

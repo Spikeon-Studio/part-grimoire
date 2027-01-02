@@ -1,0 +1,175 @@
+/// A walk along the edge of a flat shape.
+namespace grimoire
+
+/// One closed loop of the edge, and the distance of each point from the first point.
+priv struct Walk {
+    priv points: Vec<(f64, f64)>
+    priv at: Vec<f64>
+    /// The inside is at the left of the direction of the walk.
+    priv is_left: bool
+}
+
+/// The loop of the shape that has the nearest point to `near`.
+priv fn walk_near(shape: badbloodcad.Shape, near: (f64, f64)) -> Walk needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let best = std.f64.INFINITY
+    let points: Vec<(f64, f64)> = []
+    for l in shape.to_polygons()? {
+        for p in l {
+            if distance(p, near) < best {
+                best = distance(p, near)
+                points = open_loop(l)
+            }
+        }
+    }
+    if points.len() < 3 { fail Error { message: "the shape has no edge near (${general(near.0)}, ${general(near.1)})" } }
+    let at: Vec<f64> = [0.0]
+    for i in 0..points.len() { at.push(at[i] + distance(points[i], points[(i + 1) % points.len()])) }
+    let is_left = badbloodcad.signed_area(points) > 0.0
+    Walk { points, at, is_left }
+}
+
+/// The point at this distance from the first point, and the direction into the shape.
+priv fn walk_at(w: Walk, distance_along: f64) -> EdgePoint {
+    let (n, total) = (w.points.len(), w.at[w.points.len()])
+    let t = distance_along - std.f64.floor(distance_along / total) * total
+    let i = n - 1
+    while i > 0 && w.at[i] > t { i -= 1 }
+    let (a, b) = (w.points[i], w.points[(i + 1) % n])
+    let long = std.f64.max(distance(a, b), 1e-12)
+    let (dx, dy) = ((b.0 - a.0) / long, (b.1 - a.1) / long)
+    EdgePoint { at: (a.0 + dx * (t - w.at[i]), a.1 + dy * (t - w.at[i])), normal: if w.is_left { (-dy, dx) } else { (dy, -dx) } }
+}
+
+/// The distance of the point on the edge that is the nearest to `near`.
+priv fn walk_start(w: Walk, near: (f64, f64)) -> f64 {
+    let (best, start): (f64, f64) = (std.f64.INFINITY, 0.0)
+    for i in 0..w.points.len() {
+        let (a, b) = (w.points[i], w.points[(i + 1) % w.points.len()])
+        let .Some(q) = crossing(a, b, near, .Any) else { continue }
+        if distance(q, near) < best {
+            best = distance(q, near)
+            start = w.at[i] + distance(a, q)
+        }
+    }
+    start
+}
+
+/// The points at these distances along the edge from the point that is the nearest to `near`. The direction of the walk is
+/// 90 degrees counterclockwise from the direction into the shape. The normals point into the shape. At the
+/// edge of a hole, they point into the hole.
+priv fn along_edge(shape: badbloodcad.Shape, near: (f64, f64), distances: Vec<f64>) -> Vec<EdgePoint> needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let w = walk_near(shape, near)?
+    let start = walk_start(w, near)
+    // the inside is at the left of a walk with this direction, so it goes backward
+    let sign = if w.is_left { -1.0 } else { 1.0 }
+    [walk_at(w, start + sign * d) for d in distances]
+}
+
+/// `walk_near` with one type of error. For the tests.
+priv fn walk_near_ok(shape: badbloodcad.Shape) -> bool needs { badbloodcad.Kernel } fails { Error } {
+    try {
+        walk_near(shape, (0.0, 0.0))?
+        true
+    } catch {
+        Error { message } => fail Error { message }
+        badbloodcad.Error { .. } => false
+    }
+}
+
+test "a walk of 10 mm along the lower side agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        let a = along_edge(edge_test_plate()?, (0.0, -35.0), [10.0, 0.0])?
+        assert distance(a[0].at, (-10.0, -35.0)) < 1e-6
+    }
+}
+
+test "the normal of a walk along the lower side points up into the shape" {
+    provide { badbloodcad.Kernel.Exact } {
+        let a = along_edge(edge_test_plate()?, (0.0, -35.0), [10.0, 0.0])?
+        assert distance(a[0].normal, (0.0, 1.0)) < 1e-9
+    }
+}
+
+test "a walk of 0 mm stays at its start" {
+    provide { badbloodcad.Kernel.Exact } {
+        let a = along_edge(edge_test_plate()?, (0.0, -35.0), [10.0, 0.0])?
+        assert distance(a[1].at, (0.0, -35.0)) < 1e-6
+    }
+}
+
+test "a walk around a round corner agrees with the Python version" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = along_edge(edge_test_plate()?, (50.0, 35.0), [12.0])?
+        assert distance(b[0].at, (55.0, 25.85148973)) < 1e-6
+    }
+}
+
+test "the normal after a round corner points into the shape" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = along_edge(edge_test_plate()?, (50.0, 35.0), [12.0])?
+        assert distance(b[0].normal, (-1.0, 0.0)) < 1e-9
+    }
+}
+
+test "an empty shape has no walk along its edge" {
+    provide { badbloodcad.Kernel.Exact } { assert error_message(try walk_near_ok(badbloodcad.empty_shape()?)) == "the shape has no edge near (0, 0)" }
+}
+
+test "the walk near a hole goes along the edge of the hole" {
+    provide { badbloodcad.Kernel.Exact } {
+        let w = walk_near(plan(edge_test_loops())?, (12.0, 12.0))?
+        assert w.at[w.points.len()] == 40.0
+    }
+}
+
+test "the walk near the lower left corner of a shape with a hole goes along the outer edge" {
+    provide { badbloodcad.Kernel.Exact } {
+        let w = walk_near(plan(edge_test_loops())?, (4.0, 1.0))?
+        assert w.at[w.points.len()] == 140.0
+    }
+}
+
+test "the walk near the right side of a shape with a hole goes along the outer edge" {
+    provide { badbloodcad.Kernel.Exact } {
+        let w = walk_near(plan(edge_test_loops())?, (39.0, 15.0))?
+        assert w.at[w.points.len()] == 140.0
+    }
+}
+
+/// A walk around `RECT` with the inside at the left. For the tests.
+priv fn rect_walk() -> Walk { Walk { points: [p for p in RECT], at: [0.0, 40.0, 70.0, 110.0, 140.0], is_left: true } }
+
+test "a walk of 45 mm around a rectangle is 5 mm after its second corner" {
+    let w = rect_walk()
+    assert walk_at(w, 45.0).at == (40.0, 5.0)
+}
+
+test "the normal of a walk with the inside at the left points to the left" {
+    let w = rect_walk()
+    assert walk_at(w, 45.0).normal == (-1.0, 0.0)
+}
+
+test "the normal of a walk with the inside at the right points to the right" {
+    let w = rect_walk()
+    assert walk_at(Walk { is_left: false, ..w }, 45.0).normal == (1.0, 0.0)
+}
+
+test "a walk can go backward past its first point" {
+    let w = rect_walk()
+    assert walk_at(w, -10.0).at == (0.0, 10.0)
+}
+
+test "a walk can go more than one time around the loop" {
+    let w = rect_walk()
+    assert walk_at(w, 150.0).at == (10.0, 0.0)
+}
+
+test "a walk starts at the point of the edge that is the nearest" {
+    let w = rect_walk()
+    assert walk_start(w, (50.0, 5.0)) == 45.0
+}
+
+test "a walk can start on the last side of the loop" {
+    let w = rect_walk()
+    assert walk_start(w, (-5.0, 10.0)) == 130.0
+}

@@ -1,0 +1,151 @@
+/// The remix library: the folder with the STEP files of the interfaces that a person downloaded.
+namespace grimoire
+
+/// A chapter can not read files, so it asks this service for an interface and for its shapes.
+pub service Remixes {
+    /// The interface with this name.
+    fn find(name: str) -> Interface fails { Error };
+    /// The solid of a STEP file.
+    fn read(i: Interface, role: RemixRole) -> badbloodcad.Solid fails { Error, badbloodcad.Error };
+}
+
+/// The interface with this name: an interface of part-grimoire, or an interface of the remix library.
+pub fn Interface.find(name: str) -> Interface needs { Remixes } fails { Error } { Remixes.find(name)? }
+
+/// The library in a folder. It reads each file one time.
+pub layer Remixes.In(move library: str): Remixes needs { std.sys.Fs, badbloodcad.Kernel } {
+    let seen: std.sync.Shared<std.sync.Mutex<Vec<(str, badbloodcad.Solid)>>> = std.sync.Shared.new_mutex([])
+    fn find(name: str) -> Interface fails { Error } { find_interface(all_interfaces(library)?, name)? }
+    fn read(i: Interface, role: RemixRole) -> badbloodcad.Solid fails { Error, badbloodcad.Error } {
+        let path = remix_path(i, role, library)?
+        let known: Option<badbloodcad.Solid> = seen.with_mutex({ mut list => solid_of(list, path) })
+        if known is .Some(s) { return s }
+        let solid = badbloodcad.read_step(read_remix_file(i, role, path)?)?
+        seen.with_mutex({ mut list => list.push((path.clone(), solid)) })
+        solid
+    }
+}
+
+priv fn solid_of(list: Vec<(str, badbloodcad.Solid)>, path: str) -> Option<badbloodcad.Solid> {
+    for (p, s) in list { if p == path { return .Some(s) } }
+    .None
+}
+
+/// All the interfaces by name. A file `interfaces.toml` in the library can replace an interface of part-grimoire.
+pub fn all_interfaces(library: str) -> Vec<Interface> needs { std.sys.Fs } fails { Error } {
+    let out = multiboard()
+    let folders: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(library)
+    let names = [f.name.clone() for f in folders ?? []]
+    names.sort()
+    for name in names {
+        let file = "$library/$name/$INTERFACES"
+        if !is_file(file) { continue }
+        for i in read_interfaces(read_text(file)?, file)? {
+            out.retain({ x => x.name != i.name })
+            out.push(i.clone())
+        }
+    }
+    out.sort_by({ a, b => if a.name < b.name { .Less } else { .Greater } })
+    out
+}
+
+priv fn find_interface(list: Vec<Interface>, name: str) -> Interface fails { Error } {
+    for i in list { if i.name == name { return i.clone() } }
+    fail Error { message: "no interface ${quoted(name)}: use one of ${std.text.join([i.name.clone() for i in list], ", ")}" }
+}
+
+/// A library with one folder. For the tests.
+priv fn write_library() needs { std.sys.Fs, badbloodcad.Kernel } fails { badbloodcad.Error, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/lib/test")?
+    std.sys.Fs.write("/lib/test/interfaces.toml", std.bytes.of_str(LATCH))?
+    std.sys.Fs.write("/lib/test/Tab.step", badbloodcad.cube(10.0, 10.0, 2.0)?.translate(x: -5.0, y: -5.0)?.step()?)?
+}
+
+/// Write an `interfaces.toml` file for Multiboard with this text. For the tests.
+priv fn write_multiboard(text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/lib/multiboard")?
+    std.sys.Fs.write("/lib/multiboard/interfaces.toml", std.bytes.of_str(text))?
+}
+
+test "a library with no files has the interfaces of Multiboard" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        assert [i.name.clone() for i in all_interfaces("/lib")?] == ["multiboard.lite_rail", "multiboard.rail"]
+    }
+}
+
+test "a library has its own interfaces and the interfaces of Multiboard in the order of their names" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, badbloodcad.Kernel.Exact } {
+        write_library()?
+        write_multiboard("[rail]\npositive = 'Mine.step'\n")?
+        assert [i.name.clone() for i in all_interfaces("/lib")?] == ["multiboard.lite_rail", "multiboard.rail", "test.latch"]
+    }
+}
+
+test "all_interfaces reads only the library that the caller gives" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, badbloodcad.Kernel.Exact } {
+        write_library()?
+        assert [i.name.clone() for i in all_interfaces("/other")?] == ["multiboard.lite_rail", "multiboard.rail"]
+    }
+}
+
+test "an interface of the library replaces the interface of Multiboard with the same name" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_multiboard("[rail]\npositive = 'Mine.step'\n")?
+        assert find_interface(all_interfaces("/lib")?, "multiboard.rail")?.file(.Positive)?.file == "Mine.step"
+    }
+}
+
+test "a wrong file of interfaces in the library is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs } {
+        write_multiboard("[")?
+        assert error_message(try all_interfaces("/lib")) == "/lib/multiboard/interfaces.toml: expected a key (at line 1, column 2)"
+    }
+}
+
+/// The message of the error of a file.
+priv fn read_error(i: Interface, role: RemixRole) -> str needs { Remixes } {
+    try { Remixes.read(i, role)?; "" } catch {
+        Error { message } => message
+        badbloodcad.Error { op, message } => "$op: $message"
+    }
+}
+
+test "a library reads the solid of a STEP file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, badbloodcad.Kernel.Exact, Remixes.In("/lib") } {
+        write_library()?
+        assert bounds_text(Remixes.read(Interface.find("test.latch")?, .Positive)?)? == "-5 -5 0 5 5 2"
+    }
+}
+
+test "an interface of a library makes a shape with two slots" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, badbloodcad.Kernel.Exact, Remixes.In("/lib") } {
+        write_library()?
+        assert bounds_text(Interface.find("test.latch")?.shape(.Positive, slots: 2)?)? == "-5 -25 0 5 5 2"
+    }
+}
+
+test "a library reads each STEP file one time" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, badbloodcad.Kernel.Exact, Remixes.In("/lib") } {
+        write_library()?
+        let latch = Interface.find("test.latch")?
+        let one = Remixes.read(latch, .Positive)?
+        std.sys.Fs.write("/lib/test/Tab.step", std.bytes.of_str("x"))?
+        assert Remixes.read(latch, .Positive)?.id == one.id
+    }
+}
+
+test "the error for an unknown interface gives the names of the interfaces" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, badbloodcad.Kernel.Exact, Remixes.In("/lib") } {
+        write_library()?
+        let .Err(e) = try Interface.find("nope") else { assert false }
+        assert e.message == "no interface 'nope': use one of multiboard.lite_rail, multiboard.rail, test.latch"
+    }
+}
+
+test "a file that is not a STEP file is an error of read_step" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, badbloodcad.Kernel.Exact, Remixes.In("/lib") } {
+        write_library()?
+        std.sys.Fs.write("/lib/test/Tab.step", std.bytes.of_str("x"))?
+        assert read_error(Interface.find("test.latch")?, .Positive).starts_with("read_step: ")
+    }
+}

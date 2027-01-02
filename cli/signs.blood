@@ -1,0 +1,62 @@
+/// The signs of the command `augur`: their text, and the exit code.
+namespace grimoire_cli
+
+/// One check. A row that is not good and that is required stops a cast.
+@derive(std.Json)
+pub struct Sign {
+    pub ok: bool
+    pub what: str
+    pub detail: str
+    pub required: bool
+}
+
+@derive(std.Json)
+pub struct Signs {
+    pub version: str
+    pub rows: Vec<Sign>
+    pub failed: u64
+}
+
+/// Show the rows, and give the exit code.
+priv fn show_signs(s: Signs) -> u8 needs { std.sys.Stdio } {
+    grimoire.say("part-grimoire ${s.version}\n")
+    for r in s.rows {
+        let mark = if r.ok { "ok  " } else if r.required { "FAIL" } else { "warn" }
+        grimoire.say("  [$mark] ${r.what}${if r.detail.is_empty() { "" } else { ": ${r.detail}" }}\n")
+    }
+    grimoire.say(if s.failed == 0 { "the signs are good: all required dependencies are installed\n" } else { "${s.failed} required dependencies are missing\n" })
+    if s.failed == 0 { 0 } else { 1 }
+}
+
+/// The text and the exit code of these signs. For the tests.
+priv fn signs_shown(rows: Vec<Sign>, failed: u64) -> (str, u8) fails { std.Malformed } {
+    provide { std.sys.Stdio.Capture } {
+        let code = show_signs(Signs { version: "9", rows: rows.clone(), failed })
+        (std.sys.Stdio.CaptureControl.stdout_text()?, code)
+    }
+}
+
+/// A good sign, an optional sign that is not good, and a required sign that is not good.
+priv fn signs_of_each_mark() -> Vec<Sign> {
+    [Sign { ok: true, what: "a", detail: "", required: true }, Sign { ok: false, what: "b", detail: "x", required: false }, Sign { ok: false, what: "c", detail: "y", required: true }]
+}
+
+test "the text of the signs has a mark for each row" {
+    let (text, _) = signs_shown(signs_of_each_mark(), 1)?
+    assert text == "part-grimoire 9\n  [ok  ] a\n  [warn] b: x\n  [FAIL] c: y\n1 required dependencies are missing\n"
+}
+
+test "the text of the signs says that all required dependencies are there" {
+    let (text, _) = signs_shown([], 0)?
+    assert text == "part-grimoire 9\nthe signs are good: all required dependencies are installed\n"
+}
+
+test "a missing required dependency gives the exit code 1" {
+    let (_, code) = signs_shown(signs_of_each_mark(), 1)?
+    assert code == 1
+}
+
+test "signs without a missing required dependency give the exit code 0" {
+    let (_, code) = signs_shown([], 0)?
+    assert code == 0
+}

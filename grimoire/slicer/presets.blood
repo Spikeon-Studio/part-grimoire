@@ -1,0 +1,125 @@
+/// The profiles of a slicer: the printers, the processes, and the filaments.
+namespace grimoire
+
+/// The three kinds of profile. Each kind has a folder with this name.
+pub const PRESET_KINDS: [str; 3] = ["machine", "process", "filament"]
+
+pub struct Presets {
+    /// The name of the slicer in the messages.
+    pub label: str
+    /// The option of the command `lore` for this slicer.
+    pub option: str = ""
+    priv index: std.Map<str, Fields>
+}
+
+pub fn Presets.new(label: str, option: str) -> Presets { Presets { label: label.clone(), option: option.clone(), index: std.Map.new() } }
+
+priv fn preset_key(kind: str, name: str) -> str { "$kind/$name" }
+
+/// Add the file of a profile. `stem` is its name if the file has none. A file that is not a JSON object is not a profile.
+pub fn Presets.add(mut p: Presets, kind: str, stem: str, bytes: [u8]) {
+    if (try Fields.parse(bytes, stem)) is .Ok(f) { let _ = p.index.put(preset_key(kind, f.text_of("name") ?? stem), f.clone()) }
+}
+
+pub fn Presets.is_empty(p: Presets) -> bool { p.index.is_empty() }
+
+/// The names of the profiles of one kind that a person can use, in alphabetical order.
+pub fn Presets.names(p: Presets, kind: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let head = preset_key(kind, "")
+    for key in p.index.keys() {
+        if !key.starts_with(head) { continue }
+        if p.index.get_view_str(key) is .Some(f) { if f.text_of("instantiation") == .Some("false") { continue } }
+        out.push(key[head.len()..].clone())
+    }
+    out.sort()
+    out
+}
+
+/// A profile with all the values that it inherits.
+pub fn Presets.flat(p: Presets, kind: str, name: str) -> Fields fails { Error } {
+    let chain: Vec<Fields> = []
+    let next = name.clone()
+    while !next.is_empty() {
+        let .Some(f) = p.index.get_cloned_str(preset_key(kind, next)) else {
+            fail Error { message: "${p.label} has no $kind profile ${quoted(next)}; `part-grimoire lore $kind${p.option}` lists them" }
+        }
+        next = f.text_of("inherits") ?? ""
+        chain.push(f)
+        if chain.len() > 50 { fail Error { message: "the $kind profile ${quoted(name)} of ${p.label} inherits from itself" } }
+    }
+    let out = Fields.new()
+    for i in 0..chain.len() { out.update(chain[chain.len() - 1 - i]) }
+    out.remove("inherits")
+    out
+}
+
+/// Synthetic profiles. For the tests.
+priv fn test_presets(process: str) -> Presets {
+    let p = Presets.new("Fake Slicer", "")
+    for (kind, stem, text) in [
+        ("machine", "base", "{\"name\": \"fdm_machine_common\", \"instantiation\": \"false\", \"nozzle\": \"0.4\", \"bed\": \"x\"}"),
+        ("machine", "p1s", "{\"name\": \"Printer A\", \"inherits\": \"fdm_machine_common\", \"bed\": \"256\"}"),
+        ("process", "q", "{\"name\": \"0.20mm Standard @A\", \"layer_height\": \"0.2\", \"compatible_printers\": [\"Printer A\"]$process}"),
+        ("process", "q2", "{\"name\": \"0.20mm Standard @B\", \"layer_height\": \"0.2\", \"compatible_printers\": [\"Printer B\"]}"),
+        ("filament", "base", "{\"name\": \"PLA base\", \"instantiation\": \"false\", \"filament_type\": [\"PLA\"]}"),
+        ("filament", "pla", "{\"name\": \"Brand PLA @B\", \"inherits\": \"PLA base\", \"compatible_printers\": [\"Printer B\"]}"),
+        ("filament", "pla_a", "{\"name\": \"Brand PLA @A\", \"inherits\": \"PLA base\", \"compatible_printers\": [\"Printer A\"]}"),
+        ("machine", "bad", "not JSON"),
+    ] { p.add(kind, stem, std.bytes.of_str(text)[..]) }
+    p
+}
+
+test "a profile gets the values that it inherits" {
+    let p = test_presets("")
+    assert p.flat("machine", "Printer A")?.text() == "{\"name\":\"Printer A\",\"instantiation\":\"false\",\"nozzle\":\"0.4\",\"bed\":\"256\"}"
+}
+
+test "the names of the profiles are in alphabetical order, without the profiles that a person can not use" {
+    let p = test_presets("")
+    assert p.names("filament") == ["Brand PLA @A", "Brand PLA @B"]
+}
+
+test "the names of the process profiles do not include the filaments" {
+    let p = test_presets("")
+    assert p.names("process").len() == 2
+}
+
+test "a file that is not a JSON object is not a profile" {
+    let p = test_presets("")
+    assert p.names("machine") == ["Printer A"]
+}
+
+test "a slicer with profiles is not empty" {
+    let p = test_presets("")
+    assert !p.is_empty()
+}
+
+test "a new slicer has no profiles" { assert Presets.new("", "").is_empty() }
+
+test "the printers are the first kind of profile" { assert PRESET_KINDS[0] == "machine" }
+
+/// Two profiles without names that inherit from each other. For the tests.
+priv fn presets_circle() -> Presets {
+    let p = Presets.new("L", " --familiar x")
+    p.add("machine", "stem", std.bytes.of_str("{\"inherits\": \"b\"}")[..])
+    p.add("machine", "b", std.bytes.of_str("{\"inherits\": \"stem\"}")[..])
+    p
+}
+
+test "a profile without a name has the name of its file" {
+    let p = presets_circle()
+    assert p.names("machine") == ["b", "stem"]
+}
+
+test "a profile that inherits from itself is an error" {
+    let p = presets_circle()
+    let .Err(e) = try p.flat("machine", "stem") else { assert false }
+    assert e.message == "the machine profile 'stem' of L inherits from itself"
+}
+
+test "the error for a profile that is not there has the option of the slicer" {
+    let p = presets_circle()
+    let .Err(no) = try p.flat("process", "a") else { assert false }
+    assert no.message == "L has no process profile 'a'; `part-grimoire lore process --familiar x` lists them"
+}

@@ -1,0 +1,184 @@
+/// The command `mcp`: an MCP server on the standard input and output. The package `mcp` reads the messages and knows the
+/// protocol. This file does the work of the tools, one at a time.
+namespace grimoire_cli
+
+/// Answer the messages until the input closes. `temporary` is the folder for the workspaces.
+pub fn serve_tools(temporary: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+    remove_old_work(temporary)
+    try {
+        let session = new_session()?
+        let runner = mcp.stdio.Runner.new()
+        while runner.next(mut session)? is .Some(event) { answer_event(mut session, event, temporary)? }
+        0
+    } catch {
+        mcp.Error { message, .. } => stop_with(message)
+        mcp.stdio.Error { message, .. } => stop_with(message)
+    }
+}
+
+/// Show why the server stopped. The result is the exit code.
+priv fn stop_with(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("ERROR: the MCP server stopped: $message")
+    1
+}
+
+priv fn new_session() -> mcp.Session fails { mcp.Error } {
+    let config = mcp.Session.Config { instructions: .Some(INSTRUCTIONS.clone()), ..mcp.Session.Config.new("part-grimoire", grimoire.VERSION.clone()) }
+    // the list of the resources is dynamic, because the type `mcp.Resource` has no `_meta`
+    let catalog = mcp.Catalog.new(tools: [definition_of(t)? for t in tools()], resources: .Dynamic, prompts: .Static { items: [] })?
+    mcp.Session.new(move config, move catalog)?
+}
+
+/// The data of the error for an unknown resource.
+@derive(std.Json)
+priv struct ResourceName {
+    priv uri: str
+}
+
+/// Do what a client asks, and put the answer in the session. The session itself answers the other messages.
+priv fn answer_event(mut session: mcp.Session, event: mcp.Event, temporary: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock } fails { mcp.Error } {
+    match event {
+        .CallTool { call } => {
+            // the standard output has only the answers
+            let result = provide { ToErrors } { call_tool(call.name, call.arguments_raw, temporary)? }
+            let _ = session.reply_tool(call.id, move result)
+        }
+        .ListResources { request } => {
+            let _ = session.reply_raw(request.id, mcp.JsonObject.parse(resource_list())?)
+        }
+        .ReadResource { request } => {
+            if request.uri != VIEWER_URI {
+                let _ = session.reply_error(request.id, jsonrpc.RpcError.with_data(-32602, "Unknown resource: ${request.uri}", ResourceName { uri: request.uri.clone() }))
+                return
+            }
+            try {
+                let _ = session.reply_resource_contents(request.id, [read_viewer()?])?
+            } catch {
+                grimoire.Error { message } => {
+                    let _ = session.reply_error(request.id, jsonrpc.RpcError.internal_error(message))
+                }
+                _ => ?
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The answers to one message of a client that did the first steps of the protocol.
+priv fn test_answers(message: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock } fails { mcp.Error } {
+    let session = new_session()?
+    let start = "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}"
+    for text in [start, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"] {
+        if session.feed(std.bytes.of_str(text)[..]) is .Some(event) { answer_event(mut session, event, "/t")? }
+    }
+    let _ = session.take_outbound()
+    if session.feed(std.bytes.of_str(message)[..]) is .Some(event) { answer_event(mut session, event, "/t")? }
+    [std.text.from_utf8_lossy(o.bytes.view_of()) for o in session.take_outbound()]
+}
+
+/// The answers to one message. `viewer` is the text of the file `/g/viewer.html`, and an empty text gives no file.
+priv fn server_answers(message: str, viewer: str) -> Vec<str> fails { mcp.Error, std.sys.IoError } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sim.SimClockStore(), std.sim.SimClock, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.TestControl.set("GRIMOIRE_HOME", "/g")
+        if !viewer.is_empty() { write_test_file("/g/viewer.html", viewer)? }
+        test_answers(message)?
+    }
+}
+
+test "the server answers a ping" {
+    assert server_answers("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}", "")? == ["{\"jsonrpc\":\"2.0\",\"result\":{},\"id\":1}"]
+}
+
+test "the server has an empty list of prompts, and its answer has the id of the message" {
+    assert server_answers("{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":\"prompts/list\"}", "")? == ["{\"jsonrpc\":\"2.0\",\"result\":{\"prompts\":[]},\"id\":\"a\"}"]
+}
+
+test "the server has an empty list of resource templates" {
+    assert server_answers("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/templates/list\"}", "")? == ["{\"jsonrpc\":\"2.0\",\"result\":{\"resourceTemplates\":[]},\"id\":1}"]
+}
+
+test "a message that is not JSON gets the code -32700" { assert server_answers("{", "")?[0].contains("\"code\":-32700") }
+
+test "a message that is a list gets the code -32600" { assert server_answers("[1]", "")?[0].contains("\"code\":-32600") }
+
+test "a message with an unknown method gets the code -32601" {
+    assert server_answers("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"x\"}", "")?[0].contains("\"code\":-32601")
+}
+
+test "a call without the name of a tool gets the code -32602" {
+    assert server_answers("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\"}", "")?[0].contains("\"code\":-32602")
+}
+
+test "a call of an unknown tool gets the code -32602" {
+    assert server_answers("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"x\"}}", "")?[0].contains("\"code\":-32602")
+}
+
+test "the server gives the list of the tools" {
+    assert server_answers("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", "")?[0].contains("\"tools\":[{\"name\":\"show_page\"")
+}
+
+test "the server gives the list of the resources with the data of the viewer" {
+    assert server_answers("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/list\"}", "")?[0].contains(VIEWER_META)
+}
+
+/// The message that reads a resource.
+priv fn server_question(uri: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/read\",\"params\":{\"uri\":\"$uri\"}}" }
+
+test "the server gives the HTML page of the viewer" { assert server_answers(server_question(VIEWER_URI), "<p>")?[0].contains("\"text\":\"<p>\"") }
+
+test "a viewer without its file gets the code -32603" { assert server_answers(server_question(VIEWER_URI), "")?[0].contains("\"code\":-32603") }
+
+test "an unknown resource is an error with its address" {
+    assert server_answers(server_question("ui://x"), "")?[0].contains("Unknown resource: ui://x")
+}
+
+test "Claude gets the error of a tool as a result" {
+    assert server_answers("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"view\"}}", "")?[0].contains("\"isError\":true")
+}
+
+test "a message with the call of a tool uses the temporary folder of the server" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sim.SimClockStore(), std.sim.SimClock, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        write_small_chapter("/c", "namespace x\n\npub fn talismans() {}\n")?
+        // this home folder has no packages
+        std.sys.Env.TestControl.set("GRIMOIRE_HOME", "/g")
+        write_test_file("/g/package.lock", "")?
+        assert test_answers("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"cast\",\"arguments\":{\"chapter\":\"/c\"}}}")?[0].contains("Error executing tool cast: can not make the workspace /t/grimoire-1-")
+    }
+}
+
+test "the server makes the workspaces in its temporary folder" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sim.SimClockStore(), std.sim.SimClock, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        write_small_chapter("/c", "namespace x\n\npub fn talismans() {}\n")?
+        std.sys.Env.TestControl.set("GRIMOIRE_HOME", "/g")
+        write_test_file("/g/package.lock", "")?
+        std.sys.Stdio.CaptureControl.feed_text("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"cast\",\"arguments\":{\"chapter\":\"/c\"}}}")
+        assert serve_tools("/s") == 0
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.contains("can not make the workspace /s/grimoire-1-")
+    }
+}
+
+test "a server that stops with an error shows the cause and gives the exit code 1" {
+    provide { std.sys.Stdio.Capture } {
+        assert stop_with("bad") == 1
+        assert std.sys.Stdio.CaptureControl.stderr_text()? == "ERROR: the MCP server stopped: bad\n"
+    }
+}
+
+test "the server does the call of a tool with the real compiler, stops when its input closes, and leaves no workspace" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        std.sys.Fs.make_dir_all("$folder/work")?
+        let _ = oracle_chapter("$folder/x")?
+        std.sys.Stdio.CaptureControl.feed_text("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}\n\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"scry\",\"arguments\":{\"chapter\":\"$folder/x\"}}}")
+        assert serve_tools("$folder/work") == 0
+        let lines = [l.clone() for l in std.sys.Stdio.CaptureControl.stdout_text()?.split("\n")]
+        assert lines.len() == 3
+        assert lines[0].contains("\"version\":\"${grimoire.VERSION}\"")
+        assert lines[0].contains("part-grimoire casts a chapter")
+        assert lines[1].contains("--n-2")
+        assert !lines[1].contains("\"isError\":true")
+        assert std.sys.Stdio.CaptureControl.stderr_text()?.starts_with("compile the incantation — done\n")
+        assert std.sys.Fs.list("$folder/work")?.is_empty()
+        remove_folder(folder)?
+    }
+}

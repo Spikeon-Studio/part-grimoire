@@ -1,0 +1,111 @@
+/// The command `gaze`: start the scrying glass. The glass is a different program, and it starts `part-grimoire oracle`.
+namespace grimoire_cli
+
+priv const GLASS: str = "scrying-glass"
+
+/// The command that builds the glass and puts it in `~/.local/bin`.
+pub const BUILD_GLASS: str = "cargo install --locked --root ~/.local --git https://github.com/Spikeon-Studio/part-grimoire scrying-glass"
+
+/// The program of the glass: `PART_GRIMOIRE_GLASS`, or the program in the PATH.
+pub fn glass_path() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var_non_empty("PART_GRIMOIRE_GLASS") is .Some(path) { return .Some(path) }
+    std.sys.which(GLASS, .AllowScripts)
+}
+
+/// Open the glass, and wait until the user closes it. The result is the exit code.
+priv fn run_gaze(g: Gaze) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } {
+    match try open_glass(g) {
+        .Ok(code) => code,
+        .Err(e) => {
+            std.sys.Stdio.eprintln("\nERROR: ${e.message}")
+            1
+        }
+    }
+}
+
+priv fn open_glass(g: Gaze) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { grimoire.Error } {
+    let path = glass_path() ?? ""
+    if !grimoire.is_file(path) {
+        fail grimoire.Error { message: "$GLASS is not installed. Build it with: $BUILD_GLASS" }
+    }
+    let chapter = grimoire.folder_of(grimoire.find_rubric(g.chapter)?)
+    let c = std.sys.command(path)
+    c.args = glass_words(chapter, g)
+    match try std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }) {
+        .Ok(child) => {
+            let end: Option<std.sys.Exit> = try (move child).wait()
+            if end is .Some(.Code { code }) { code } else { 1 }
+        }
+        .Err(e) => fail grimoire.Error { message: "can not start $path: $e" },
+    }
+}
+
+/// The words after the name of the glass.
+priv fn glass_words(chapter: str, g: Gaze) -> Vec<str> {
+    let words: Vec<str> = [chapter.clone()]
+    for a in g.aspect { for w in ["--aspect", a.clone()] { words.push(w.clone()) } }
+    if !g.renderer.is_empty() { for w in ["--renderer", g.renderer.clone()] { words.push(w.clone()) } }
+    words
+}
+
+/// The result of the command `gaze` in one trial.
+priv struct GazeTrial {
+    priv folder: str
+    priv code: u8
+    priv errors: str
+    /// The words that the glass gets.
+    priv words: str
+}
+
+/// Run `gaze` for a chapter in the folder of the trial. The false glass writes its words, and gives the exit code 3.
+priv fn gaze_trial(chapter: str, has_glass: bool) -> GazeTrial needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { grimoire.Error, std.sys.IoError, std.Malformed } {
+    provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        let folder = work_folder("/tmp")
+        write_test_file("$folder/c/rubric.toml", "")?
+        write_script("$folder/glass", "printf '%s\\n' \"$$@\" > $folder/words; exit 3")?
+        if has_glass { std.sys.Env.TestControl.set("PART_GRIMOIRE_GLASS", "$folder/glass") }
+        let code = run_gaze(Gaze { chapter: "$folder/$chapter", aspect: ["a=1"], renderer: "soft" })
+        let words: Option<str> = try grimoire.read_text("$folder/words")
+        remove_folder(folder)?
+        GazeTrial { folder, code, errors: std.sys.Stdio.CaptureControl.stderr_text()?, words: words ?? "" }
+    }
+}
+
+test "gaze without the scrying glass tells how to build it" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let t = gaze_trial("c/rubric.toml", false)?
+        assert t.code == 1
+        assert t.errors.contains("scrying-glass is not installed. Build it with: cargo install")
+    }
+}
+
+test "gaze gives the exit code of the scrying glass" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        assert gaze_trial("c/rubric.toml", true)?.code == 3
+    }
+}
+
+test "the scrying glass gets the folder of the chapter and the options" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let t = gaze_trial("c/rubric.toml", true)?
+        assert t.words == "${t.folder}/c\n--aspect\na=1\n--renderer\nsoft\n"
+    }
+}
+
+test "gaze for a chapter that does not exist gives the exit code 1" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let t = gaze_trial("none", true)?
+        assert t.code == 1
+        assert t.words.is_empty()
+    }
+}
+
+test "the scrying glass gets no options if the command has none" {
+    let g = Gaze { chapter: "c", aspect: [], renderer: "" }
+    assert glass_words("/c", g) == ["/c"]
+}
+
+test "the scrying glass gets each aspect with its own option" {
+    let g = Gaze { chapter: "c", aspect: ["a=1", "b=2"], renderer: "" }
+    assert glass_words("/c", g)[1..] == ["--aspect", "a=1", "--aspect", "b=2"]
+}

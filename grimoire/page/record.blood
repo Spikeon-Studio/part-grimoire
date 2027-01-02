@@ -1,0 +1,142 @@
+/// The build record of a page, `build.json`.
+namespace grimoire
+
+/// What the record and the page text say about the build.
+pub struct Build {
+    pub rubric: Rubric
+    pub aspect: Aspect
+    /// The build hash.
+    pub seal: str
+    pub warnings: Vec<str>
+    /// The view of each picture, in the order of the pictures.
+    pub cameras: Vec<(str, ViewSpec)> = []
+    /// What the slicer made.
+    pub print: Option<PrintReport> = .None
+}
+
+/// The text of `build.json`.
+pub fn record_text(b: Build, files: Vec<PageFile>) -> str fails { std.json.Bad } {
+    let c = b.rubric.chapter
+    let sums = [(f.path.clone(), std.json.encode(md5_text(f.bytes))) for f in files]
+    let cameras = [(c.0.clone(), camera_text(c.1)) for c in b.cameras]
+    let variant = [(e.key.clone(), json_value(e.value)) for e in b.aspect.values]
+    pretty_json(json_object([
+        ("name", std.json.encode(c.name)), ("version", std.json.encode(c.version)), ("variant", json_object(variant)),
+        ("build_hash", std.json.encode(b.seal)), ("author", std.json.encode(c.author)), ("license", std.json.encode(c.license)),
+        ("part-grimoire", std.json.encode(VERSION)), ("auto", std.json.encode(b.rubric.scrying.auto)), ("cameras", json_object(cameras)),
+        ("warnings", std.json.encode(b.warnings)), ("slice", if b.print is .Some(p) { p.record() } else { "null" }), ("files", json_object(sums)),
+    ]))?
+}
+
+/// The camera of a picture as JSON text. All its numbers have a point, as in the Python version.
+priv fn camera_text(v: ViewSpec) -> str {
+    let camera = v.camera ?? DEFAULT_CAMERA
+    let out: Vec<(str, str)> = [("camera", json_numbers([camera.0, camera.1])), ("zoom", std.json.encode(v.zoom ?? 1.0))]
+    if v.center is .Some(c) { out.push(("center", json_numbers([c.0, c.1, c.2]))) }
+    json_object(out)
+}
+
+/// A JSON list of numbers.
+priv fn json_numbers(list: Vec<f64>) -> str { "[${std.text.join([std.json.encode(x) for x in list], ",")}]" }
+
+/// A JSON object. Each value is JSON text.
+pub fn json_object(members: Vec<(str, str)>) -> str {
+    "{${std.text.join(["${std.json.encode(m.0)}:${m.1}" for m in members], ",")}}"
+}
+
+/// The value of an axis as JSON text.
+priv fn json_value(value: toml.Value) -> str {
+    match value {
+        .Str(v) => std.json.encode(v),
+        .Int(v) => std.json.encode(v),
+        .Float(v) => std.json.encode(v),
+        .Bool(v) => std.json.encode(v),
+        _ => "null",
+    }
+}
+
+/// A build with one axis, one warning, and one camera.
+priv fn record_build() -> Build fails { Error, toml.Error } {
+    let rubric = test_rubric("author = \"é\"\nlicense = \"L\"")?
+    Build { rubric, aspect: Aspect { values: entries_of("size = 10")? }, seal: "abc", warnings: ["w"], cameras: [("sigil", ViewSpec { camera: .Some((1.0, 2.0)) })] }
+}
+
+test "the build record has all the facts of a build, and the checksums of its files" {
+    let text = record_text(record_build()?, [PageFile { path: "a.txt", bytes: std.bytes.of_str("abc"), note: "" }])?
+    assert text == """
+        {
+          "name": "x",
+          "version": "1",
+          "variant": {
+            "size": 10
+          },
+          "build_hash": "abc",
+          "author": "\\u00e9",
+          "license": "L",
+          "part-grimoire": "$VERSION",
+          "auto": "off",
+          "cameras": {
+            "sigil": {
+              "camera": [
+                1.0,
+                2.0
+              ],
+              "zoom": 1.0
+            }
+          },
+          "warnings": [
+            "w"
+          ],
+          "slice": null,
+          "files": {
+            "a.txt": "900150983cd24fb0d6963f7d28e17f72"
+          }
+        }
+
+        """
+}
+
+test "the build record has the times of the slicer" {
+    let times = SliceTimes { seconds: 60.0, grams: 1.5, plates: 1, each: [PlateTimes { files: ["a.stl"], seconds: 60.0, grams: 1.5 }] }
+    let b = Build { print: .Some(PrintReport { backend: "fake", times: .Some(times), layers: Layers { first: 0.2, height: 0.2 } }), ..record_build()? }
+    assert record_text(b, [])?.contains("\"slice\": {\n    \"seconds\": 60.0,\n    \"time\": \"0 h 1 min\",\n    \"grams\": 1.5,\n    \"plates\": 1,\n    \"each\": [\n      {\n        \"files\": [\n          \"a.stl\"\n        ],\n        \"seconds\": 60.0,\n        \"time\": \"0 h 1 min\",\n        \"grams\": 1.5\n      }\n    ]\n  },")
+}
+
+test "the build record has the camera search of the rubric" {
+    let b = Build { rubric: test_rubric("[scrying]\nauto = 'fit'")?, ..record_build()? }
+    assert record_text(b, [])?.contains("\"auto\": \"fit\",")
+}
+
+test "the build record has the usual camera for a view without a camera" {
+    assert camera_text(ViewSpec { zoom: .Some(2.0) }) == "{\"camera\":[-50.0,30.0],\"zoom\":2.0}"
+}
+
+test "the build record has the zoom 1 for a view without a zoom" {
+    assert camera_text(ViewSpec { camera: .Some((-50.0, 30.0)) }) == "{\"camera\":[-50.0,30.0],\"zoom\":1.0}"
+}
+
+test "the build record has the center of a view" {
+    let v = ViewSpec { camera: .Some((1.5, 0.0)), zoom: .Some(1.05), center: .Some((0.0, -2.0, 3.25)) }
+    assert camera_text(v) == "{\"camera\":[1.5,0.0],\"zoom\":1.05,\"center\":[0.0,-2.0,3.25]}"
+}
+
+test "a JSON list of numbers has a point in each number" { assert json_numbers([1.0, -2.5]) == "[1.0,-2.5]" }
+
+test "a JSON list of no numbers is empty" { assert json_numbers([]) == "[]" }
+
+test "a JSON object has its keys and values in their order" {
+    let t = entries_of("s = 'a\"b'\ni = 3\nf = 2.0\nb = true\nl = [1]")?
+    assert json_object([(e.key.clone(), json_value(e.value)) for e in t]) == r#"{"s":"a\"b","i":3,"f":2.0,"b":true,"l":null}"#
+}
+
+test "a JSON object without values is empty" { assert json_object([]) == "{}" }
+
+test "a text of an axis is a JSON text" { assert json_value(.Str("a\"b")) == r#""a\"b""# }
+
+test "a whole number of an axis is a JSON number without a point" { assert json_value(.Int(3)) == "3" }
+
+test "a decimal number of an axis is a JSON number with a point" { assert json_value(.Float(2.0)) == "2.0" }
+
+test "`true` and `false` of an axis are the same words in JSON" { assert json_value(.Bool(true)) == "true" && json_value(.Bool(false)) == "false" }
+
+test "a list is not a value of an axis, so it is `null` in JSON" { assert json_value(.Array([.Int(1)])) == "null" }

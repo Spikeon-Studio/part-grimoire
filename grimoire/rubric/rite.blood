@@ -1,0 +1,102 @@
+/// The rites of the rubric.
+namespace grimoire
+
+pub struct RiteText {
+    pub key: str
+    pub title: str
+    pub text: str
+    /// The rite before this one, if the incantation does not define this rite.
+    pub after: Option<str> = .None
+    /// The items that the picture of this rite does not show.
+    pub hide: Vec<str> = []
+    /// The dangers for the reader or for the parts, and the errors that are easy to make.
+    pub warnings: Vec<str> = []
+    pub cautions: Vec<str> = []
+}
+
+priv fn read_rites(raw: Vec<toml.Entry>, file: str) -> Vec<RiteText> fails { Error } {
+    let out: Vec<RiteText> = []
+    for e in table(raw, "rites", file)? {
+        let at = Place { file: file.clone(), table: "[rites.${e.key}]" }
+        let row = rows(.Some(e.value.clone()), at)?
+        check_table(row, rite_keys(), at)?
+        let after = find_value(row, "after").map({ move v => plain(v) })
+        out.push(RiteText {
+            key: e.key.clone(), title: text_or(row, "title", ""), text: text_or(row, "text", ""), after, hide: texts(row, "hide") ?? [],
+            warnings: texts(row, "warnings") ?? [], cautions: texts(row, "cautions") ?? [],
+        })
+    }
+    out
+}
+
+/// The rite `a` with a title, a text, a camera, and hidden items, and the rite `b` after the start.
+priv fn rite_texts() -> Vec<RiteText> fails { Error, toml.Error } {
+    read_rites(entries_of("[rites.a]\ntitle = 'A'\ntext = 'Do it.'\ncamera = [1, 2]\nhide = ['x', 'y']\nwarnings = ['w']\ncautions = ['c', 'd']\n[rites.b]\nafter = 'start'")?, "r.toml")?
+}
+
+test "the rites of the rubric keep their order" {
+    let list = rite_texts()?
+    assert [r.key.clone() for r in list] == ["a", "b"]
+}
+
+test "a rite of the rubric has its title" {
+    let list = rite_texts()?
+    assert list[0].title == "A"
+}
+
+test "a rite of the rubric has its text" {
+    let list = rite_texts()?
+    assert list[0].text == "Do it."
+}
+
+test "a rite of the rubric has its hidden items" {
+    let list = rite_texts()?
+    assert list[0].hide == ["x", "y"]
+}
+
+test "a rite of the rubric has its warnings" { assert rite_texts()?[0].warnings == ["w"] }
+
+test "a rite of the rubric has its cautions" { assert rite_texts()?[0].cautions == ["c", "d"] }
+
+test "a rite of the rubric without the keys `warnings` and `cautions` has none" {
+    let b = rite_texts()?[1].clone()
+    assert b.warnings.is_empty() && b.cautions.is_empty()
+}
+
+test "a rite of the rubric has the key of the rite before it" {
+    let list = rite_texts()?
+    assert list[1].after == .Some("start")
+}
+
+test "a rite of the rubric without a title has an empty title" {
+    let list = rite_texts()?
+    assert list[1].title == ""
+}
+
+test "a rite of the rubric without a text has an empty text" {
+    let list = rite_texts()?
+    assert list[1].text == ""
+}
+
+test "a rite of the rubric without the key `after` has no rite before it" {
+    let list = rite_texts()?
+    assert list[0].after is .None
+}
+
+test "a rite of the rubric without the key `hide` hides no items" {
+    let list = rite_texts()?
+    assert list[1].hide.is_empty()
+}
+
+/// The error for these rites.
+priv fn rite_error(text: str) -> str fails { toml.Error } { error_message(try read_rites(entries_of(text)?, "r.toml")) }
+
+test "a rite of the rubric that is not a table is an error" { assert rite_error("[rites]\na = 1")? == "r.toml: [rites.a] must be a table" }
+
+test "a rite of the rubric with a text for its camera is an error" {
+    assert rite_error("[rites.a]\ncamera = 'front'")? == "r.toml: [rites.a] camera must be [azimuth, elevation], not 'front'"
+}
+
+test "a rite of the rubric with a negative explode factor is an error" {
+    assert rite_error("[rites.a]\nitems = { x = -1 }")? == "r.toml: [rites.a] items: an explode factor must be 0 or more"
+}

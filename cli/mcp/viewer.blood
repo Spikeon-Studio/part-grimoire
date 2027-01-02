@@ -1,0 +1,188 @@
+/// The tools of the page viewer: an MCP App that shows a page in the chat of Claude Desktop and claude.ai.
+/// Claude calls `show_page`. The viewer calls `page_picture` and `page_mesh`, so the large data does not go to Claude.
+namespace grimoire_cli
+
+/// The heading of a picture in the viewer.
+priv fn label_of(key: str) -> str {
+    if key == "sigil" { return "Sigil" }
+    if key == "unveiling" { return "Unveiling" }
+    if key == "numbered" { return "Unveiling with numbers" }
+    for (kind, title) in [("rite:", "Rite"), ("wiring:", "Wiring"), ("figure:", "Figure")] { if key.starts_with(kind) { return "$title: ${key[kind.len()..]}" } }
+    "Talisman: ${key["talisman:".len()..]}"
+}
+
+/// The 3MF file of the bound form. An empty text: the page does not have one.
+priv fn bound_form(page: str) -> str needs { std.sys.Fs } {
+    let list: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list("$page/assembly")
+    let names = [e.name.clone() for e in list ?? [] if e.name.ends_with(".3mf")]
+    names.sort_by({ a, b => if a < b { .Less } else { .Greater } })
+    if names.is_empty() { "" } else { "$page/assembly/${names[0]}" }
+}
+
+priv fn show_page(path: str) -> ToolReply needs { std.sys.Env, std.sys.Fs } fails { grimoire.Error } {
+    let entries: Vec<str> = []
+    let text = ""
+    for page in pages_of(path)? {
+        let keys = [p.0.clone() for p in pictures_of(page)]
+        let entry = summary_of(page, grimoire.json_list([grimoire.json_object([("key", std.json.encode(k)), ("label", std.json.encode(label_of(k)))]) for k in keys]))?
+        entry.push(("name", std.json.encode(name_of(page))))
+        entry.push(("reagents", reagent_lines(page)?))
+        entry.push(("mesh", std.json.encode(!bound_form(page).is_empty())))
+        text.push(page_text(page, keys, entry))
+        entries.push(grimoire.json_object(entry))
+    }
+    text.push("A client with MCP Apps shows these pages to the user in a viewer. In other clients, use the view tool to get a picture.")
+    ToolReply { content: [text_item(text)], data: grimoire.json_object([("pages", grimoire.json_list(entries))]) }
+}
+
+/// The text of one page for Claude, and for a client that has no viewer.
+priv fn page_text(page: str, keys: Vec<str>, entry: Vec<(str, str)>) -> str {
+    let out = "page $page\n  pictures: ${if keys.is_empty() { "none" } else { std.text.join(keys, ", ") }}\n"
+    let warnings = ""
+    for (name, value) in entry {
+        let .Ok(v) = try std.json.Value.parse(value) else { continue }
+        if name == "reagent_total" && v.as_f64() is .Some(total) { out.push("  reagent total: ${grimoire.dollars(total)}\n") }
+        if name == "warnings" && v is .List { items } { for i in 0..items.len() { warnings.push("  warning: ${items[i].as_str() ?? items[i].encode()}\n") } }
+    }
+    out.push(warnings)
+    out
+}
+
+/// The only page at a path.
+priv fn one_page(path: str) -> str needs { std.sys.Env, std.sys.Fs } fails { grimoire.Error } {
+    let pages = pages_of(path)?
+    if pages.len() > 1 { fail grimoire.Error { message: "$path has ${pages.len()} pages. Give one: ${std.text.join(pages, ", ")}" } }
+    pages[0].clone()
+}
+
+priv fn page_picture(path: str, key: str, size: u64) -> ToolReply needs { std.sys.Env, std.sys.Fs } fails { grimoire.Error } {
+    let file = picture_path(one_page(path)?, key)?
+    let png = small_copy(file, size)?
+    let data = [("png", std.json.encode(std.enc.base64_str(png[..], .Standard))), ("width", std.json.encode(std.bytes.load_u32_be(png[..], 16))), ("height", std.json.encode(std.bytes.load_u32_be(png[..], 20))), ("path", std.json.encode(file))]
+    ToolReply { content: [text_item(file)], data: grimoire.json_object([(d.0.clone(), d.1.clone()) for d in data]) }
+}
+
+/// The largest 3MF file for the viewer in bytes.
+priv const MESH_LIMIT: u64 = 40_000_000
+
+priv fn page_mesh(path: str) -> ToolReply needs { std.sys.Env, std.sys.Fs } fails { grimoire.Error } {
+    let page = one_page(path)?
+    let file = bound_form(page)
+    if file.is_empty() { fail grimoire.Error { message: "$page has no bound form (assembly/*.3mf)" } }
+    let .Ok(bytes) = try std.sys.Fs.read(file) else { fail grimoire.Error { message: "can not read $file" } }
+    if bytes.len() > MESH_LIMIT { fail grimoire.Error { message: "$file is too large for the viewer (${bytes.len() / 1_000_000} MB)" } }
+    let objects = grimoire.seen_meshes(bytes[..], file)?
+    ToolReply { content: [text_item("${objects.len()} objects from $file")], data: grimoire.json_object([("objects", std.json.encode(objects)), ("path", std.json.encode(file))]) }
+}
+
+/// The reply of `show_page` for the two pages of `write_test_pages`. Only the first page has a bound form. For the tests.
+priv fn viewer_pages() -> ToolReply fails { grimoire.Error, std.sys.IoError, std.Malformed } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        write_test_pages()?
+        write_test_file("/c/pages/x/assembly/x.3mf", "z")?
+        show_page("/c")?
+    }
+}
+
+/// The JSON text of a member of a page in the data for the viewer.
+priv fn viewer_member(page: u64, key: str) -> str fails { grimoire.Error, std.sys.IoError, std.Malformed, std.json.Bad, NotFound } {
+    std.json.Value.parse(viewer_pages()?.data)?.get("pages")?.at(page)?.get(key)?.encode()
+}
+
+test "Claude gets a text with the pictures, the warnings, and the cost of each page" {
+    assert viewer_pages()?.content == [text_item("page /c/pages/x\n  pictures: sigil, talisman:lid, rite:lid, rite:a-b\n  reagent total: $$1.50\n  warning: be careful\npage /c/pages/x--n-2\n  pictures: sigil, talisman:lid, rite:lid, rite:a-b\n  warning: be careful\nA client with MCP Apps shows these pages to the user in a viewer. In other clients, use the view tool to get a picture.")]
+}
+
+test "the viewer gets the name of a page" { assert viewer_member(0, "name")? == "\"x\"" }
+
+test "the viewer knows if a page has a bound form" {
+    assert viewer_member(0, "mesh")? == "true"
+    assert viewer_member(1, "mesh")? == "false"
+}
+
+test "the viewer gets the key and the heading of each picture" {
+    let first = "{\"key\":\"sigil\",\"label\":\"Sigil\"},{\"key\":\"talisman:lid\",\"label\":\"Talisman: lid\"}"
+    assert viewer_member(0, "pictures")? == "[$first,{\"key\":\"rite:lid\",\"label\":\"Rite: lid\"},{\"key\":\"rite:a-b\",\"label\":\"Rite: a-b\"}]"
+}
+
+test "the viewer gets the reagent lines of a page" { assert viewer_member(0, "reagents")? == "[{\"name\":\"a\"}]" }
+
+test "the heading of the sigil is its name" { assert label_of("sigil") == "Sigil" }
+
+test "the heading of the unveiling is its name" { assert label_of("unveiling") == "Unveiling" }
+
+test "the heading of a rite has the key of the rite" { assert label_of("rite:lid") == "Rite: lid" }
+
+test "the heading of the exploded view with numbers tells what it is" { assert label_of("numbered") == "Unveiling with numbers" }
+
+test "the heading of a picture of wires has the key of its rite" { assert label_of("wiring:lid") == "Wiring: lid" }
+
+test "the heading of a figure has the name of the figure" { assert label_of("figure:box") == "Figure: box" }
+
+test "the heading of a talisman has the name of the talisman" { assert label_of("talisman:a:b") == "Talisman: a:b" }
+
+/// A picture of the page `/c/pages/x`, which has 8 x 4 pixels, with this size. For the tests.
+priv fn viewer_picture(key: str, size: u64) -> ToolReply fails { grimoire.Error, std.sys.IoError, std.Malformed } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        write_test_pages()?
+        page_picture("/c/pages/x", key, size)?
+    }
+}
+
+test "a picture for the viewer has its long side at the size" {
+    let data = std.json.Value.parse(viewer_picture("rite:lid", 4)?.data)?
+    assert data.get("width")?.as_u64() == .Some(4)
+    assert data.get("height")?.as_u64() == .Some(2)
+}
+
+test "a picture for the viewer has one pixel or more" {
+    assert std.json.Value.parse(viewer_picture("sigil", 0)?.data)?.get("width")?.as_u64() == .Some(1)
+}
+
+test "a picture for the viewer has the path of its file" {
+    let data = std.json.Value.parse(viewer_picture("rite:lid", 4)?.data)?
+    assert data.get("path")?.as_str() == .Some("/c/pages/x/images/steps/01-lid.png")
+}
+
+test "a picture for the viewer is a PNG in base64" {
+    let data = std.json.Value.parse(viewer_picture("rite:lid", 4)?.data)?
+    assert (data.get("png")?.as_str() ?? "").starts_with("iVBORw0KGgo")
+}
+
+test "Claude gets only the path of a picture for the viewer" {
+    assert viewer_picture("rite:lid", 4)?.content == [text_item("/c/pages/x/images/steps/01-lid.png")]
+}
+
+test "a picture of a chapter with two pages is an error with the pages" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        write_test_pages()?
+        let .Err(e) = try page_picture("/c", "sigil", 4) else { assert false }
+        assert e.message == "/c has 2 pages. Give one: /c/pages/x, /c/pages/x--n-2"
+    }
+}
+
+test "a page without a bound form has no mesh for the viewer" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        write_test_pages()?
+        let .Err(none) = try page_mesh("/c/pages/x") else { assert false }
+        assert none.message == "/c/pages/x has no bound form (assembly/*.3mf)"
+    }
+}
+
+/// The reply of `page_mesh` for a bound form with one triangle. For the tests.
+priv fn viewer_mesh() -> ToolReply fails { grimoire.Error, std.sys.IoError, std.Malformed } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        write_test_pages()?
+        let f = grimoire.PrintFile.new()
+        f.put("3D/3dmodel.model", std.bytes.of_str("<model><resources><object id=\"1\" name=\"a\"><mesh><vertices><vertex x=\"0\" y=\"0\" z=\"0\"/></vertices><triangles><triangle v1=\"0\" v2=\"0\" v3=\"0\"/></triangles></mesh></object></resources></model>"))?
+        std.sys.Fs.make_dir_all("/c/pages/x/assembly")?
+        std.sys.Fs.write("/c/pages/x/assembly/x.3mf", f.to_bytes())?
+        page_mesh("/c/pages/x")?
+    }
+}
+
+test "Claude gets only the number of the objects of a bound form" { assert viewer_mesh()?.content == [text_item("1 objects from /c/pages/x/assembly/x.3mf")] }
+
+test "the viewer gets the points and the triangles of a bound form in base64" {
+    assert viewer_mesh()?.data == "{\"objects\":[{\"name\":\"a\",\"color\":\"#8f9296\",\"vertices\":\"AAAAAAAAAAAAAAAA\",\"triangles\":\"AAAAAAAAAAAAAAAA\"}],\"path\":\"/c/pages/x/assembly/x.3mf\"}"
+}

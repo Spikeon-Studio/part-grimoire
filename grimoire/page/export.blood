@@ -1,0 +1,99 @@
+/// The assembled part as STL, 3MF, and STEP.
+namespace grimoire
+
+/// All the items as one mesh. The items can touch, and a screw can overlap its hole.
+pub fn Bound.stl(b: Bound) -> Vec<u8> needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let out = badbloodcad.Mesh { points: [], triangles: [] }
+    for item in b.items { if !item.solid.is_empty()? { append_mesh(mut out, item.solid.mesh()?) } }
+    badbloodcad.stl_bytes(out)
+}
+
+priv fn append_mesh(mut out: badbloodcad.Mesh, more: badbloodcad.Mesh) {
+    let first = out.points.len() / 3
+    for p in more.points { out.points.push(p) }
+    for t in more.triangles { out.triangles.push(first + t) }
+}
+
+/// Each item as a named and colored part.
+pub fn Bound.parts(b: Bound) -> Vec<badbloodcad.Part> {
+    [badbloodcad.Part { name: i.name.clone(), solid: i.solid, color: i.color.clone() } for i in b.items]
+}
+
+/// The names of the items that are meshes. A STEP file can not have them.
+pub fn Bound.mesh_names(b: Bound) -> Vec<str> needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let out: Vec<str> = []
+    for i in b.items { if !i.solid.is_exact()? && !out.contains(i.name) { out.push(i.name.clone()) } }
+    out
+}
+
+/// Two boxes that overlap, with the same name. For the tests.
+priv fn test_bound() -> Bound needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let one = badbloodcad.cube(2.0, 2.0, 2.0)?
+    let item = BoundItem { name: "a", is_printed: true, solid: one, color: "#112233", rite: "", is_phantom: false }
+    Bound { rites: [], items: [item.clone(), BoundItem { solid: one.translate(x: 1.0)?, ..item }] }
+}
+
+test "the STL file of the assembled part has the triangles of all the items" {
+    provide { badbloodcad.Kernel.Exact } {
+        let b = test_bound()?
+        // an STL file has 84 bytes, and 50 bytes for each triangle
+        assert b.stl()?.len() == 84 + 24 * 50
+    }
+}
+
+/// The two boxes of `test_bound` as one mesh.
+priv fn export_mesh() -> badbloodcad.Mesh needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let mesh = badbloodcad.Mesh { points: [], triangles: [] }
+    for i in test_bound()?.items { append_mesh(mut mesh, i.solid.mesh()?) }
+    mesh
+}
+
+test "two boxes as one mesh have 24 triangles" {
+    provide { badbloodcad.Kernel.Exact } {
+        let mesh = export_mesh()?
+        assert mesh.triangle_count() == 24
+    }
+}
+
+test "two boxes as one mesh have the volume of the two boxes, also if they overlap" {
+    provide { badbloodcad.Kernel.Exact } {
+        let mesh = export_mesh()?
+        assert std.f64.abs(mesh.volume() - 16.0) < 1e-9
+    }
+}
+
+test "the assembled part has one part for each item" {
+    provide { badbloodcad.Kernel.Exact } {
+        let parts = test_bound()?.parts()
+        assert parts.len() == 2
+    }
+}
+
+test "a part of the assembled part keeps its name" {
+    provide { badbloodcad.Kernel.Exact } {
+        let parts = test_bound()?.parts()
+        assert parts[1].name == "a"
+    }
+}
+
+test "a part of the assembled part keeps its color" {
+    provide { badbloodcad.Kernel.Exact } {
+        let parts = test_bound()?.parts()
+        assert parts[1].color == "#112233"
+    }
+}
+
+test "a part of the assembled part keeps its position" {
+    provide { badbloodcad.Kernel.Exact } {
+        let parts = test_bound()?.parts()
+        assert std.f64.abs(parts[1].solid.bounds()?.x1 - 3.0) < 1e-6
+    }
+}
+
+test "the name of an item that is a mesh is one time in the list of the meshes" {
+    provide { badbloodcad.Kernel.Mesh } {
+        assert test_bound()?.mesh_names()? == ["a"]
+    }
+}
+
+test "an exact item is not in the list of the meshes" { provide { badbloodcad.Kernel.Exact } { assert test_bound()?.mesh_names()?.is_empty() } }

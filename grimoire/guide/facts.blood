@@ -1,0 +1,132 @@
+/// The facts of the assembly guide. The ritual, the bill of materials, and the sliced file give them. The rubric gives only the words.
+namespace grimoire
+
+pub struct GuideFacts {
+    pub build: Build
+    pub bound: Bound
+    pub bom: Bom
+    pub words: GuideWords
+    /// The caption of each figure of the incantation.
+    pub captions: Vec<(str, str)> = []
+    /// The address of each picture of the page. The key is the path of the picture in the page.
+    pub pictures: Map<str, str>
+    pub parts: Vec<GuidePart>
+}
+
+pub fn GuideFacts.of(build: Build, bound: Bound, bom: Bom, words: GuideWords, captions: Vec<(str, str)>, move pictures: Map<str, str>) -> GuideFacts {
+    let parts = guide_parts(bom, bound, build.rubric)
+    GuideFacts { build: build.clone(), bound: bound.clone(), bom: bom.clone(), words: words.clone(), captions: captions.clone(), pictures, parts }
+}
+
+/// A picture of the page. The result is empty if the page does not have it.
+pub fn GuideFacts.picture(g: GuideFacts, path: str, words: str) -> str {
+    if g.pictures.lookup(path) is .Some(address) { "<img alt=\"${escaped_html(words)}\" src=\"$address\">" } else { "" }
+}
+
+/// A figure of the incantation with its caption.
+pub fn GuideFacts.figure(g: GuideFacts, name: str) -> str {
+    let caption = ""
+    for c in g.captions { if c.0 == name { caption = c.1.clone() } }
+    let below = if caption.is_empty() { "" } else { "<figcaption>${inline_html(caption)}</figcaption>" }
+    "<figure>${g.picture(figure_picture(name), if caption.is_empty() { name } else { caption })}$below</figure>"
+}
+
+/// The part with this item.
+pub fn GuideFacts.part_of(g: GuideFacts, name: str) -> Option<GuidePart> {
+    for p in g.parts { if p.names.contains(name) { return .Some(p.clone()) } }
+    .None
+}
+
+/// The name of a printed part in a file of the slicer. If the page does not know the file, the result is the name of the file.
+pub fn GuideFacts.file_label(g: GuideFacts, path: str) -> str {
+    for l in g.bom.lines { if l.is_printed && "${slug(l.name)}.stl" == path { return if g.part_of(l.name) is .Some(p) { p.label.clone() } else { path.clone() } } }
+    path.clone()
+}
+
+/// The title of a step.
+pub fn GuideFacts.heading(g: GuideFacts, rite: Rite) -> str { step_title(rite, g.build.rubric) }
+
+/// The parts of a step, with their numbers.
+pub fn GuideFacts.chips(g: GuideFacts, names: Vec<str>) -> str fails { badbloodcad.Error } {
+    let out = ""
+    for p in g.parts {
+        let count = [n.clone() for n in names if p.names.contains(n)].len()
+        if count > 0 { out.push("<span class=\"chip\">${p.mark()?}$count x ${escaped_html(p.label)}</span>") }
+    }
+    if out.is_empty() { out } else { "<div class=\"chips\">$out</div>" }
+}
+
+/// A table with two columns.
+priv fn pairs_table(rows: Vec<(str, str)>) -> str {
+    if rows.is_empty() { return "" }
+    let cells = ["<tr><td>${inline_html(r.0)}</td><td class=\"n\">${inline_html(r.1)}</td></tr>" for r in rows]
+    "<table>${std.text.join(cells, "")}</table>"
+}
+
+/// The guide of a box: the start has the shell, the rite `lid` has the lid and two screws, and the rite `wires` has a pin, a phantom,
+/// and two wires. The page has all the pictures, and the address of a picture is `@` and its path. For the tests.
+priv fn guide_of(tables: str) -> GuideFacts needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let one = badbloodcad.cube(1.0, 1.0, 1.0)?
+    let r = Ritual.new()
+    r.rite("lid", title: "Close the box", text: "Put the **lid** on.")?
+    r.rite("wires")?
+    r.talisman("shell", one)?
+    r.talisman("Big Lid", one, rite: "lid")?
+    for x in 0..2 { r.reagent("M2 screw", at: (x.to_f64(), 0.0, 0.0), solid: .Some(one), rite: "lid", color: "#e8590c")? }
+    r.reagent("pin", at: ORIGIN, solid: .Some(one), rite: "wires", color: "#123456")?
+    r.reagent("jig", at: ORIGIN, solid: .Some(one), rite: "wires", phantom: true)?
+    let wires: Vec<Wire> = [
+        Wire { name: "VCC", pin: .Number(1), signal: "3.3 V", color_name: "red", color: "#cf2a27" },
+        Wire { name: "GND", pin: .Name("G<1>"), signal: "Ground", color_name: "black", color: "#26282c" },
+    ]
+    r.wiring("wires", wires, [(.Number(1), ORIGIN), (.Name("G<1>"), UP)])?
+    let has_words = tables.contains("[guide]")
+    let rubric = test_rubric("title = \"The <box>\"\n[page]\nnumbers = true\n[reagents.\"M2 screw\"]\nkind = \"screw\"\nd = 2\nlength = 4\n${if has_words { "" } else { "[guide]\n" }}$tables")?
+    let bound = r.bind(rubric)?
+    let pictures: Map<str, str> = Map.new()
+    let paths = [THUMBNAIL.clone(), NUMBERED.clone(), step_picture(0, "lid"), step_picture(1, "wires"), wiring_picture(1, "wires"), figure_picture("Front"), pause_picture(0, "shell")]
+    for path in paths { pictures.insert(path.clone(), "@$path") }
+    let build = Build { rubric: rubric.clone(), aspect: Aspect { values: [] }, seal: "", warnings: [] }
+    GuideFacts.of(build, bound, gather_bom(bound, rubric)?, rubric.guide ?? fail Error { message: "no guide" }, [("Front", "The *front*")], move pictures)
+}
+
+/// The guide of a page without pictures. For the tests.
+priv fn guide_without_pictures() -> GuideFacts needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } { GuideFacts { pictures: Map.new(), ..guide_of("")? } }
+
+test "a picture of the guide has its words and its address" {
+    provide { badbloodcad.Kernel.Exact } { assert guide_of("")?.picture("images/thumbnail.png", "a \"b\"") == "<img alt=\"a &quot;b&quot;\" src=\"@images/thumbnail.png\">" }
+}
+
+test "a picture that the page does not have is not in the guide" { provide { badbloodcad.Kernel.Exact } { assert guide_of("")?.picture("images/x.png", "a") == "" } }
+
+test "a figure has its caption below it" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert guide_of("")?.figure("Front") == "<figure><img alt=\"The *front*\" src=\"@images/figures/front.png\"><figcaption>The <i>front</i></figcaption></figure>"
+    }
+}
+
+test "a figure without a caption has its name as its words" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert GuideFacts { captions: [], ..guide_of("")? }.figure("Front") == "<figure><img alt=\"Front\" src=\"@images/figures/front.png\"></figure>"
+    }
+}
+
+test "the guide has the label of a part for its print file" {
+    provide { badbloodcad.Kernel.Exact } { assert guide_of("[reagents.\"Big Lid\"]\nlabel = \"The lid\"")?.file_label("big-lid.stl") == "The lid" }
+}
+
+test "a print file that the page does not know has its own name" { provide { badbloodcad.Kernel.Exact } { assert guide_of("")?.file_label("x.stl") == "x.stl" } }
+
+test "the parts of a step have their numbers and their quantities" {
+    provide { badbloodcad.Kernel.Exact } {
+        let text = guide_of("")?.chips(["M2 screw", "Big Lid", "M2 screw"])?
+        assert text.starts_with("<div class=\"chips\"><span class=\"chip\"><span class=\"badge printed\">2</span>1 x Big Lid</span><span class=\"chip\">")
+        assert text.ends_with(">A</span>2 x M2 screw</span></div>")
+    }
+}
+
+test "a step without parts has no list" { provide { badbloodcad.Kernel.Exact } { assert guide_of("")?.chips([])? == "" } }
+
+test "a table with two columns has the marks of a line" { assert pairs_table([("a", "**b**")]) == "<table><tr><td>a</td><td class=\"n\"><b>b</b></td></tr></table>" }
+
+test "a table without rows is empty" { assert pairs_table([]) == "" }

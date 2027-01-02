@@ -1,0 +1,191 @@
+/// What a page program asks from the slicer, and what the slicer gives. Both go between two programs as JSON.
+namespace grimoire
+
+@derive(std.Json)
+pub struct PrintOrder {
+    /// The key of the slicer: `bambu` or `anycubic`.
+    pub slicer: str
+    pub printer: str
+    pub process: str
+    pub filament: str
+    pub color: str
+    pub bed_type: str = ""
+    pub arrange: bool = true
+    pub orient: bool = true
+    /// True: also make the sliced file.
+    pub slice: bool = true
+    /// The time limit for one run of the slicer in seconds.
+    pub timeout: u64 = 900
+    pub settings: Fields
+    /// The folder with the STL files. The print files go to the same folder: `PROJECT_FILE` and `SLICED_FILE`.
+    pub folder: str = ""
+    /// The names of the STL files.
+    pub parts: Vec<str> = []
+    pub stops: Vec<PrintStop> = []
+    /// The position of each part. Empty: the slicer arranges the parts. The names are the names of the STL files.
+    pub plates: Vec<PlateSpots> = []
+}
+
+pub const PROJECT_FILE: str = "print.3mf"
+pub const SLICED_FILE: str = "print.gcode.3mf"
+
+/// An item that goes into a pocket during the print.
+@derive(std.Json)
+pub struct PrintStop {
+    /// The name of the STL file.
+    pub part: str
+    /// The height of the top of the pocket.
+    pub top: f64
+    pub item: str
+}
+
+/// A setting of the rubric that the slicer did not use. `value` is the value in the print file.
+@derive(std.Json)
+pub struct IgnoredSetting {
+    pub key: str
+    pub value: str
+}
+
+/// A pause of the print.
+@derive(std.Json)
+pub struct PlatePause {
+    pub plate: u64
+    pub z: f64
+    pub items: Vec<str>
+}
+
+@derive(std.Json)
+pub struct PrintReport {
+    /// How the slicer runs: `docker`, `flatpak`, or `native`.
+    pub backend: str
+    pub times: Option<SliceTimes> = .None
+    /// The name of the slicer for the reader.
+    pub slicer: str = ""
+    /// The most important print settings as text.
+    pub settings: str = ""
+    /// The settings of the rubric that the print file does not have.
+    pub ignored: Vec<IgnoredSetting> = []
+    pub pauses: Vec<PlatePause> = []
+    pub layers: Layers
+}
+
+/// The information for the build record as JSON text.
+pub fn PrintReport.record(p: PrintReport) -> str {
+    let out: Vec<(str, str)> = []
+    if p.times is .Some(t) {
+        out = [("seconds", std.json.encode(t.seconds)), ("time", std.json.encode(t.text())), ("grams", std.json.encode(t.grams)), ("plates", std.json.encode(t.plates)), ("each", "[${std.text.join([plate.record() for plate in t.each], ",")}]")]
+    }
+    if !p.pauses.is_empty() { out.push(("pauses", std.json.encode(p.pauses))) }
+    if out.is_empty() { "null" } else { json_object(out) }
+}
+
+/// The note of the stage: the backend, the time, and the pauses.
+pub fn PrintReport.note(p: PrintReport) -> str {
+    let out: Vec<str> = [p.backend.clone()]
+    if p.times is .Some(t) { out.push("${t.text()}, ${fixed(t.grams, 1)} g") }
+    if !p.pauses.is_empty() { out.push("pauses at ${std.text.join(["${general(s.z)} mm" for s in p.pauses], ", ")}") }
+    std.text.join(out, ", ")
+}
+
+/// An order for the synthetic profiles. For the tests.
+priv fn test_order() -> PrintOrder {
+    PrintOrder { slicer: "bambu", printer: "Printer A", process: "0.20mm Standard @A", filament: "Brand PLA @A", color: "#123456", settings: Fields.new() }
+}
+
+/// A print without times and without pauses. For the tests.
+priv fn order_report() -> PrintReport { PrintReport { backend: "docker", layers: Layers { first: 0.2, height: 0.2 } } }
+
+/// A print with two pauses. For the tests.
+priv fn order_pauses() -> PrintReport {
+    PrintReport { pauses: [PlatePause { plate: 1, z: 4.6, items: ["a", "b"] }, PlatePause { plate: 2, z: 7.0, items: [] }], ..order_report() }
+}
+
+/// A print with times and with two pauses. For the tests.
+priv fn order_all() -> PrintReport { PrintReport { times: .Some(SliceTimes { seconds: 3900.0, grams: 5.75, plates: 2, each: [PlateTimes { files: ["a.stl"], seconds: 3900.0, grams: 5.75 }] }), ..order_pauses() } }
+
+test "a print without times and without pauses has no record" {
+    let p = order_report()
+    assert p.record() == "null"
+}
+
+test "the note of a print without times and without pauses is its backend" {
+    let p = order_report()
+    assert p.note() == "docker"
+}
+
+test "the record of a print has the plate, the height, and the items of each pause" {
+    let pauses = order_pauses()
+    assert pauses.record() == "{\"pauses\":[{\"plate\":1,\"z\":4.6,\"items\":[\"a\",\"b\"]},{\"plate\":2,\"z\":7.0,\"items\":[]}]}"
+}
+
+test "the note of a print has the height of each pause" {
+    let pauses = order_pauses()
+    assert pauses.note() == "docker, pauses at 4.6 mm, 7 mm"
+}
+
+test "the record of a print has the times before the pauses" {
+    let all = order_all()
+    assert all.record().starts_with("{\"seconds\":3900.0,\"time\":\"1 h 5 min\",\"grams\":5.75,\"plates\":2,\"each\":[{\"files\":[\"a.stl\"],\"seconds\":3900.0,\"time\":\"1 h 5 min\",\"grams\":5.75}],\"pauses\":[")
+}
+
+test "the note of a print has the time and the filament before the pauses" {
+    let all = order_all()
+    assert all.note() == "docker, 1 h 5 min, 5.8 g, pauses at 4.6 mm, 7 mm"
+}
+
+test "the record of a print without pauses has only the times" {
+    let p = PrintReport { pauses: [], ..order_all() }
+    assert p.record() == "{\"seconds\":3900.0,\"time\":\"1 h 5 min\",\"grams\":5.75,\"plates\":2,\"each\":[{\"files\":[\"a.stl\"],\"seconds\":3900.0,\"time\":\"1 h 5 min\",\"grams\":5.75}]}"
+}
+
+test "the note of a print without pauses has only the backend, the time, and the filament" {
+    let p = PrintReport { backend: "native", pauses: [], ..order_all() }
+    assert p.note() == "native, 1 h 5 min, 5.8 g"
+}
+
+test "a print report from its JSON text has the same note" {
+    let all = order_all()
+    assert std.json.decode<PrintReport>(std.json.encode(all))?.note() == all.note()
+}
+
+/// An order with one part and one stop that a program wrote as JSON and read again. For the tests.
+priv fn order_again() -> PrintOrder fails { Error, std.json.Bad } {
+    let order = PrintOrder { settings: test_fields("{\"a\": [\"1\"]}")?, stops: [PrintStop { part: "a.stl", top: 1.5, item: "nut" }], parts: ["a.stl"], ..test_order() }
+    std.json.decode<PrintOrder>(std.json.encode(order))?
+}
+
+test "the JSON text of a print order keeps the settings" {
+    let same = order_again()?
+    assert same.settings.text() == "{\"a\":[\"1\"]}"
+}
+
+test "the JSON text of a print order keeps the stops" {
+    let same = order_again()?
+    assert same.stops[0].top == 1.5
+}
+
+test "the JSON text of a print order keeps the names of the parts" {
+    let same = order_again()?
+    assert same.parts == ["a.stl"]
+}
+
+test "the JSON text of a print order keeps the color" {
+    let same = order_again()?
+    assert same.color == "#123456"
+}
+
+test "a print order has a usual time limit of 900 seconds" {
+    let same = order_again()?
+    assert same.timeout == 900
+}
+
+test "a usual print order has a new arrangement, a new orientation, and a sliced file" {
+    let same = order_again()?
+    assert same.orient && same.slice && same.arrange
+}
+
+test "the JSON text of a print order keeps the values that are not the usual values" {
+    let order = PrintOrder { bed_type: "Plate", arrange: false, orient: false, slice: false, timeout: 5, folder: "/w", ..test_order() }
+    let text = std.json.encode(order)
+    assert std.json.encode(std.json.decode<PrintOrder>(text)?) == text
+}

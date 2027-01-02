@@ -1,0 +1,203 @@
+/// Draw a line in a picture.
+namespace grimoire
+
+@derive(Copy)
+priv struct Pen {
+    priv width: i64
+    priv color: (u8, u8, u8)
+}
+
+/// Draw one line with flat ends. The pixels are the same as in the Python library Pillow, for each width of 2 or more:
+/// a line is a polygon with 4 corners, and each corner is in the middle of a pixel.
+priv fn draw_line(mut p: Picture, from: (f64, f64), to: (f64, f64), pen: Pen) {
+    let c = corners_of((from.0.to_i64(), from.1.to_i64()), (to.0.to_i64(), to.1.to_i64()), pen.width)
+    let (top, bottom) = (c[0].1, c[0].1)
+    for k in 1..4 {
+        top = std.num.min(top, c[k].1)
+        bottom = std.num.max(bottom, c[k].1)
+    }
+    for y in std.num.max(top, 0)..std.num.min(bottom + 1, p.height.to_i64()) {
+        let (left, right) = row_of(c, y)
+        for x in std.num.max(left, 0)..std.num.min(right + 1, p.width.to_i64()) { put_pixel(mut p, y.to_u64() * p.width + x.to_u64(), pen.color) }
+    }
+}
+
+/// The corners of a line. A line with an even width has one more pixel on its one side.
+priv fn corners_of(a: (i64, i64), b: (i64, i64), width: i64) -> [(i64, i64); 4] {
+    let (dx, dy) = ((b.0 - a.0).to_f64(), (b.1 - a.1).to_f64())
+    let size = std.f64.sqrt(dx * dx + dy * dy)
+    if size == 0.0 { return [a, a, a, a] }
+    let (less, more) = (((width - 1) / 2).to_f64() / size, (width / 2).to_f64() / size)
+    let (x0, x1, y0, y1) = (whole(less * dy), whole(more * dy), whole(less * dx), whole(more * dx))
+    [(a.0 - x0, a.1 + y1), (b.0 - x0, b.1 + y1), (b.0 + x1, b.1 - y0), (a.0 + x1, a.1 - y0)]
+}
+
+priv fn whole(x: f64) -> i64 { std.f64.round(x).to_i64() }
+
+/// The first pixel and the last pixel of the polygon in one row.
+priv fn row_of(c: [(i64, i64); 4], y: i64) -> (i64, i64) {
+    let (left, right) = (std.f64.INFINITY, -std.f64.INFINITY)
+    for k in 0..4u64 {
+        let (a, b) = (c[k], c[(k + 1) % 4])
+        if y < std.num.min(a.1, b.1) || y > std.num.max(a.1, b.1) { continue }
+        // the two ends of a horizontal side are in the row
+        let ends: [f64; 2] = if a.1 == b.1 { [a.0.to_f64(), b.0.to_f64()] } else {
+            let x = a.0.to_f64() + (y - a.1).to_f64() * (b.0 - a.0).to_f64() / (b.1 - a.1).to_f64()
+            [x, x]
+        }
+        left = std.f64.min(left, std.f64.min(ends[0], ends[1]))
+        right = std.f64.max(right, std.f64.max(ends[0], ends[1]))
+    }
+    // a number in the middle goes to the pixel inside of the polygon
+    (whole(left), std.f64.ceil(right - 0.5).to_i64())
+}
+
+priv fn put_pixel(mut p: Picture, at: u64, color: (u8, u8, u8)) {
+    p.pixels[4 * at] = color.0
+    p.pixels[4 * at + 1] = color.1
+    p.pixels[4 * at + 2] = color.2
+    p.pixels[4 * at + 3] = 255
+}
+
+/// A picture as text: `#` is a pixel with a color. For the tests.
+priv fn sketch(p: Picture) -> str {
+    let out = ""
+    for y in 0..p.height {
+        for x in 0..p.width { out.push(if p.pixels[4 * (y * p.width + x) + 3] > 0 { "#" } else { "." }) }
+        out.push("\n")
+    }
+    out
+}
+
+priv fn empty_picture(width: u64, height: u64) -> Picture { Picture { width, height, pixels: Vec.filled(4 * width * height, 0) } }
+
+test "a horizontal line has the same pixels as in Pillow" {
+    let p = empty_picture(24, 8)
+    draw_line(mut p, (3.7, 3.2), (18.9, 3.2), Pen { width: 4, color: (1, 2, 3) })
+    let row = "...################.....\n"
+    let none = "........................\n"
+    assert sketch(p) == "$none$none$row$row$row$row$none$none"
+}
+
+test "a line has the color of the pen and is not transparent" {
+    let p = empty_picture(24, 8)
+    draw_line(mut p, (3.7, 3.2), (18.9, 3.2), Pen { width: 4, color: (1, 2, 3) })
+    assert p.pixels[4 * (2 * 24 + 3)..4 * (2 * 24 + 3) + 4] == [1, 2, 3, 255]
+}
+
+test "a line of 4 pixels that goes down to the right has the same pixels as in Pillow" {
+    let p = empty_picture(24, 16)
+    draw_line(mut p, (3.7, 2.2), (18.9, 11.6), Pen { width: 4, color: (9, 9, 9) })
+    assert sketch(p) == """
+        ........................
+        ....#...................
+        ...####.................
+        ...#####................
+        ..########..............
+        ....########............
+        .....########...........
+        .......########.........
+        .........########.......
+        ..........########......
+        ............########....
+        ..............#####.....
+        ...............####.....
+        .................#......
+        ........................
+        ........................
+
+        """
+}
+
+test "a line of 4 pixels that goes up has the same pixels as in Pillow" {
+    let p = empty_picture(24, 16)
+    draw_line(mut p, (12.2, 14.9), (12.9, 1.0), Pen { width: 4, color: (9, 9, 9) })
+    assert sketch(p) == """
+        ........................
+        ..........####..........
+        ..........####..........
+        ..........####..........
+        ..........####..........
+        ..........####..........
+        ..........####..........
+        ..........####..........
+        ..........####..........
+        ..........####..........
+        ..........####..........
+        ..........####..........
+        ..........####..........
+        ..........####..........
+        ..........####..........
+        ........................
+
+        """
+}
+
+test "a line of 3 pixels that goes down to the left has the same pixels as in Pillow" {
+    let p = empty_picture(24, 16)
+    draw_line(mut p, (20.3, 3.3), (4.4, 12.8), Pen { width: 3, color: (9, 9, 9) })
+    assert sketch(p) == """
+        ........................
+        ........................
+        ....................#...
+        ..................###...
+        ................#####...
+        ...............####.....
+        .............####.......
+        ...........#####........
+        .........#####..........
+        ........####............
+        ......####..............
+        ....#####...............
+        ....###.................
+        ....#...................
+        ........................
+        ........................
+
+        """
+}
+
+test "a line that starts and ends in the same pixel has one pixel" {
+    let p = empty_picture(3, 3)
+    draw_line(mut p, (1.2, 1.9), (1.8, 1.1), Pen { width: 2, color: (9, 9, 9) })
+    assert sketch(p) == "...\n.#.\n...\n"
+}
+
+test "a line at the left of the picture has no pixels" {
+    let p = empty_picture(3, 3)
+    draw_line(mut p, (-9.0, -9.0), (-5.0, 20.0), Pen { width: 2, color: (9, 9, 9) })
+    assert sketch(p) == "...\n...\n...\n"
+}
+
+test "a line at the right of the picture has no pixels" {
+    let p = empty_picture(3, 3)
+    draw_line(mut p, (9.0, 1.0), (12.0, 1.0), Pen { width: 2, color: (9, 9, 9) })
+    assert sketch(p) == "...\n...\n...\n"
+}
+
+test "a horizontal line with an even width has one more pixel below it" { assert corners_of((3, 3), (18, 3), 4) == [(3, 5), (18, 5), (18, 2), (3, 2)] }
+
+test "a vertical line with an even width has one more pixel at its left if it goes up" { assert corners_of((3, 9), (3, 1), 4) == [(4, 9), (4, 1), (1, 1), (1, 9)] }
+
+test "the corners of a line with the length 0 are its point" { assert corners_of((1, 2), (1, 2), 4)[2] == (1, 2) }
+
+test "each row of a horizontal line goes from its start to its end" {
+    let c = corners_of((3, 3), (18, 3), 4)
+    assert row_of(c, 4) == (3, 18) && row_of(c, 2) == (3, 18)
+}
+
+test "a number in the middle of two whole numbers goes away from 0" { assert whole(1.5) == 2 && whole(-1.5) == -2 }
+
+test "a number below the middle of two whole numbers goes to the lower one" { assert whole(0.4) == 0 }
+
+test "a line has the red, the green, and the blue value of its pen" {
+    let p = empty_picture(3, 3)
+    draw_line(mut p, (1.0, 1.0), (1.0, 1.0), Pen { width: 2, color: (10, 20, 30) })
+    assert p.pixels[16..20] == [10, 20, 30, 255]
+}
+
+test "a new pixel has the three values of its color" {
+    let p = empty_picture(3, 3)
+    put_pixel(mut p, 4, (10, 20, 30))
+    assert p.pixels[16..20] == [10, 20, 30, 255]
+}

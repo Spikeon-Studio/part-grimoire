@@ -1,0 +1,157 @@
+/// The values in a request of the scrying glass.
+namespace grimoire
+
+/// How a request changes a view before the glass saves it.
+priv struct Change {
+    priv explode: Option<f64> = .None
+    /// The factors of the items. They replace the stored factors with the same names.
+    priv factors: Vec<(str, f64)> = []
+    /// The names of the hidden items. They replace all the stored names.
+    priv hide: Option<Vec<str>> = .None
+}
+
+/// The changes in a request. Only a rite can have factors and hidden items.
+priv fn read_change(f: Fields, key: str) -> Change fails { Error } {
+    if !moves_items(key) { return Change {} }
+    let explode = optional(f, "explode")?
+    if !key.starts_with("rite:") { return Change { explode } }
+    let hide: Option<Vec<str>> = if has_value(f, "hide") { .Some(f.texts_of("hide")) } else { .None }
+    Change { explode, factors: factors_of(f)?, hide }
+}
+
+/// True if the view has an explode distance.
+priv fn moves_items(key: str) -> bool { key == "unveiling" || key.starts_with("rite:") }
+
+priv fn has_value(f: Fields, name: str) -> bool { f.get(name) is .Some(v) && !v.is_null() }
+
+/// A number, or no value for `null`.
+priv fn optional(f: Fields, name: str) -> Option<f64> fails { Error } {
+    if !has_value(f, name) { return .None }
+    let number: Option<f64> = if f.get(name) is .Some(v) { v.as_f64() } else { .None }
+    .Some(number ?? fail Error { message: "$name ${shown_json(f.get(name))}: use a number" })
+}
+
+priv fn factors_of(f: Fields) -> Vec<(str, f64)> fails { Error } {
+    let out: Vec<(str, f64)> = []
+    if f.get("items") is .Some(v) && v is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let factor = values[i].as_f64() ?? fail Error { message: "the factor of ${keys[i]} is not a number" }
+            out.push((keys[i].clone(), std.f64.max(0.0, factor)))
+        }
+    }
+    out.sort_by({ a, b => if a.0 < b.0 { .Less } else { .Greater } })
+    out
+}
+
+/// The camera of a request, with the limits of the glass.
+priv fn camera_of(f: Fields) -> (f64, f64) fails { Error } {
+    let found: Vec<f64> = []
+    if f.get("camera") is .Some(v) { for i in 0..v.len() { if v.at_view(i) is .Some(item) && item.as_f64() is .Some(x) { found.push(x) } } }
+    if found.len() != 2 { fail Error { message: "camera ${shown_json(f.get("camera"))}: use [azimuth, elevation]" } }
+    let turn = found[0] + 180.0
+    (rounded(turn - 360.0 * std.f64.floor(turn / 360.0) - 180.0, 2), rounded(std.f64.max(-89.0, std.f64.min(89.0, found[1])), 2))
+}
+
+/// Make sure that a text has the form of a view key.
+priv fn check_key(text: str) fails { Error } {
+    let is_key = text == "sigil" || text == "unveiling" || ["rite:", "talisman:"].any({ p => text.starts_with(p) && text.len() > p.len() })
+    if !is_key { fail Error { message: "${quoted(text)} is not a view key (use sigil, unveiling, rite:NAME, or talisman:NAME)" } }
+}
+
+test "the sigil and the unveiling are view keys" {
+    check_key("sigil")?
+    check_key("unveiling")?
+}
+
+test "a rite with a name is a view key" { check_key("rite:lid")? }
+
+test "a talisman with a colon in its name is a view key" { check_key("talisman:a:b")? }
+
+test "the word rite without a colon is not a view key" { assert error_message(try check_key("rite")) == "'rite' is not a view key (use sigil, unveiling, rite:NAME, or talisman:NAME)" }
+
+test "a rite without a name is not a view key" { assert error_message(try check_key("rite:")) == "'rite:' is not a view key (use sigil, unveiling, rite:NAME, or talisman:NAME)" }
+
+test "a talisman without a name is not a view key" { assert error_message(try check_key("talisman:")) == "'talisman:' is not a view key (use sigil, unveiling, rite:NAME, or talisman:NAME)" }
+
+test "an empty text is not a view key" { assert error_message(try check_key("")) == "'' is not a view key (use sigil, unveiling, rite:NAME, or talisman:NAME)" }
+
+test "the sigil with a name is not a view key" { assert error_message(try check_key("sigil:a")) == "'sigil:a' is not a view key (use sigil, unveiling, rite:NAME, or talisman:NAME)" }
+
+test "the error for a wrong view key gives the correct forms" {
+    let .Err(e) = try check_key("rite") else { assert false }
+    assert e.message == "'rite' is not a view key (use sigil, unveiling, rite:NAME, or talisman:NAME)"
+}
+
+test "the unveiling and a rite move items" { assert moves_items("unveiling") && moves_items("rite:a") }
+
+test "the sigil and a talisman do not move items" { assert !moves_items("sigil") && !moves_items("talisman:a") }
+
+/// The camera of a request with this JSON text. For the tests.
+priv fn request_camera(text: str) -> (f64, f64) fails { Error } { camera_of(test_fields("{\"camera\": $text}")?)? }
+
+test "a camera of a request keeps its two angles" { assert request_camera("[-50, 30]")? == (-50.0, 30.0) }
+
+test "a camera of a request with an azimuth above 180 goes one turn back" { assert request_camera("[370, 30]")? == (10.0, 30.0) }
+
+test "a camera of a request with an azimuth just above 180 goes to -180" { assert request_camera("[180.001, 30]")? == (-180.0, 30.0) }
+
+test "a camera of a request has an elevation of 89 degrees or less" { assert request_camera("[-50, 120]")? == (-50.0, 89.0) }
+
+test "a camera of a request has an elevation of -89 degrees or more" { assert request_camera("[-50, -95]")? == (-50.0, -89.0) }
+
+test "the angles of a camera of a request have 2 digits after the point" { assert request_camera("[1.006, 2.004]")? == (1.01, 2.0) }
+
+test "a camera of a request with one angle is an error" { assert error_message(try request_camera("[1]")) == "camera [1]: use [azimuth, elevation]" }
+
+test "a camera of a request that is `null` is an error" { assert error_message(try request_camera("null")) == "camera None: use [azimuth, elevation]" }
+
+test "a camera of a request with a text for an angle is an error" { assert error_message(try request_camera("[1, \"a\"]")) == "camera [1,\"a\"]: use [azimuth, elevation]" }
+
+test "a camera of a request that is a text is an error" { assert error_message(try request_camera("\"x\"")) == "camera 'x': use [azimuth, elevation]" }
+
+test "a request without a camera is an error" {
+    let .Err(e) = try camera_of(test_fields("{}")?) else { assert false }
+    assert e.message == "camera None: use [azimuth, elevation]"
+}
+
+/// The change of a view with all the values. For the tests.
+priv fn request_change(key: str) -> Change fails { Error } { read_change(test_fields("{\"explode\": 5, \"items\": {\"b\": -1, \"a\": 2.5}, \"hide\": [\"x\"]}")?, key)? }
+
+test "a request can change the distance of a rite" { assert request_change("rite:lid")?.explode == .Some(5.0) }
+
+test "a request can change the factors of a rite, and a factor is 0 or more" { assert request_change("rite:lid")?.factors == [("a", 2.5), ("b", 0.0)] }
+
+test "a request can hide the items of a rite" { assert request_change("rite:lid")?.hide == .Some(["x"]) }
+
+test "a request can change the distance of the unveiling" { assert request_change("unveiling")?.explode == .Some(5.0) }
+
+test "a request can not change the factors and the hidden items of the unveiling" {
+    let all = request_change("unveiling")?
+    assert all.factors.is_empty() && all.hide is .None
+}
+
+test "a request can not change the distance of the sigil" { assert request_change("sigil")?.explode is .None }
+
+test "a request with `null` for the distance does not change the distance" {
+    let none = read_change(test_fields("{\"explode\": null, \"items\": null, \"hide\": null}")?, "rite:lid")?
+    assert none.explode is .None
+}
+
+test "a request with `null` for the items changes no factors" {
+    let none = read_change(test_fields("{\"explode\": null, \"items\": null, \"hide\": null}")?, "rite:lid")?
+    assert none.factors.is_empty()
+}
+
+test "a request with `null` for the hidden items does not change them" {
+    let none = read_change(test_fields("{\"explode\": null, \"items\": null, \"hide\": null}")?, "rite:lid")?
+    assert none.hide is .None
+}
+
+test "a request with an empty list of hidden items shows all the items" { assert read_change(test_fields("{\"hide\": []}")?, "rite:lid")?.hide == .Some([]) }
+
+test "a distance that is a text is an error with the name of the value" {
+    let .Err(e) = try read_change(test_fields("{\"explode\": \"a\"}")?, "rite:lid") else { assert false }
+    assert e.message == "explode 'a': use a number"
+}
+
+test "a factor that is a text is an error" { assert error_message(try read_change(test_fields("{\"items\": {\"a\": \"b\"}}")?, "rite:lid")) == "the factor of a is not a number" }

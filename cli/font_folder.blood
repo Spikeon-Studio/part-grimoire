@@ -1,0 +1,39 @@
+/// The folder of the font for the text in the pictures.
+namespace grimoire_cli
+
+/// The folder that has the files of the font.
+priv const FONTS_VARIABLE: str = "PART_GRIMOIRE_FONTS"
+
+/// The folders in which the Linux distributions put the font DejaVu Sans.
+priv const FONT_FOLDERS: [str; 4] = ["/usr/share/fonts/truetype/dejavu", "/usr/share/fonts/TTF", "/usr/share/fonts/dejavu-sans-fonts", "/usr/share/fonts/dejavu"]
+
+/// The folder of the font, or an empty text if this computer does not have the font.
+priv fn font_folder() -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var_non_empty(FONTS_VARIABLE) is .Some(chosen) { return full_path(chosen) }
+    let folders: Vec<str> = [f.clone() for f in FONT_FOLDERS]
+    if std.sys.Env.var_non_empty("HOME") is .Some(home) { for f in [".local/share/fonts", ".fonts"] { folders.push("$home/$f") } }
+    for folder in folders { if grimoire.FONT_FILES.all({ name => grimoire.is_file("$folder/$name") }) { return folder.clone() } }
+    ""
+}
+
+/// The folder of the font on a computer that has these files, with this value of the variable. For the tests.
+priv fn font_folder_found(files: Vec<str>, chosen: str) -> str fails { std.sys.IoError } {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("HOME", "/h")
+        if !chosen.is_empty() { std.sys.Env.TestControl.set(FONTS_VARIABLE, chosen) }
+        for f in files { write_test_file(f, "x")? }
+        font_folder()
+    }
+}
+
+test "the command finds the font in each folder of the distributions" {
+    for folder in FONT_FOLDERS { assert font_folder_found(["$folder/DejaVuSans.ttf", "$folder/DejaVuSans-Bold.ttf"], "")? == folder }
+}
+
+test "the command finds the font of one person" { assert font_folder_found(["/h/.local/share/fonts/DejaVuSans.ttf", "/h/.local/share/fonts/DejaVuSans-Bold.ttf"], "")? == "/h/.local/share/fonts" }
+
+test "a folder without the bold letters is not the folder of the font" { assert font_folder_found(["${FONT_FOLDERS[0]}/DejaVuSans.ttf"], "")? == "" }
+
+test "a computer without the font gives an empty text" { assert font_folder_found([], "")? == "" }
+
+test "the variable selects the folder of the font" { assert font_folder_found(["${FONT_FOLDERS[0]}/DejaVuSans.ttf", "${FONT_FOLDERS[0]}/DejaVuSans-Bold.ttf"], "/my/fonts")? == "/my/fonts" }
