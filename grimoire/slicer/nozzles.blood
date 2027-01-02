@@ -45,6 +45,26 @@ priv fn nozzle_settings(machine: Fields, filaments: Vec<Fields>) -> Fields fails
     out
 }
 
+/// The quantity of the nozzles of each extruder, if the project does not have it. Bambu Studio writes an empty list into a new project.
+/// Then it does not slice this project for a printer with more than one nozzle: "No valid nozzle found".
+priv fn nozzle_stats(project: Fields) -> Fields {
+    let out = Fields.new()
+    let counts = project.texts_of("extruder_max_nozzle_count")
+    if counts.is_empty() || counts == ["1"] || !project.texts_of("extruder_nozzle_stats").is_empty() { return out }
+    let kinds = project.texts_of("nozzle_volume_type")
+    out.set_texts("extruder_nozzle_stats", ["${kinds.get_cloned(i) ?? STANDARD_NOZZLE}#${counts[i]}" for i in 0..counts.len()])
+    out
+}
+
+/// Write the quantity of the nozzles into the project of a printer with more than one nozzle.
+pub fn PrintFile.add_nozzle_stats(mut f: PrintFile) fails { Error } {
+    let s = print_settings(f)?
+    let stats = nozzle_stats(s)
+    if stats.keys().is_empty() { return }
+    s.update(stats)
+    f.put(PROJECT_SETTINGS, std.bytes.of_str(s.text())[..])?
+}
+
 /// Make sure that the sliced file prints each filament with its kind of nozzle.
 pub fn check_nozzles(sliced: PrintFile, filaments: Vec<Fields>, label: str) fails { Error } {
     for e in slice_elements(sliced, "filament")? {
@@ -131,3 +151,26 @@ test "a sliced file with a wrong nozzle is an error" {
 test "a sliced file without the kinds of the nozzles has no error" { assert nozzles_message("")? == "ok" }
 
 test "a file that is not sliced has no information about its filaments" { assert slice_elements(PrintFile.new(), "filament")?.is_empty() }
+
+/// The quantity of the nozzles for a project with these settings. For the tests.
+priv fn stats_example(settings: str) -> Vec<str> fails { Error } { nozzle_stats(test_fields(settings)?).texts_of("extruder_nozzle_stats") }
+
+test "a project for two extruders has the quantity of the nozzles of each extruder" {
+    assert stats_example("{\"extruder_max_nozzle_count\": [\"1\", \"6\"], \"extruder_nozzle_stats\": [], \"nozzle_volume_type\": [\"Standard\", \"High Flow\"]}")? == ["Standard#1", "High Flow#6"]
+}
+
+test "an extruder without a kind of nozzle has standard nozzles" { assert stats_example("{\"extruder_max_nozzle_count\": [\"7\"]}")? == ["Standard#7"] }
+
+test "a project for a printer with one nozzle does not change" { for s in ["{}", "{\"extruder_max_nozzle_count\": [\"1\"]}"] { assert stats_example(s)?.is_empty() } }
+
+test "a project keeps the quantity of the nozzles that it has" {
+    assert stats_example("{\"extruder_max_nozzle_count\": [\"7\"], \"extruder_nozzle_stats\": [\"Standard#6|TPU285#1\"]}")?.is_empty()
+}
+
+test "the quantity of the nozzles goes into the project, and the project keeps its other settings" {
+    let f = test_print_file([(PROJECT_SETTINGS, "{\"extruder_max_nozzle_count\": [\"1\", \"1\"], \"wall_generator\": \"arachne\"}")])?
+    f.add_nozzle_stats()?
+    let s = print_settings(f)?
+    assert s.texts_of("extruder_nozzle_stats") == ["Standard#1", "Standard#1"]
+    assert s.text_of("wall_generator") == .Some("arachne")
+}

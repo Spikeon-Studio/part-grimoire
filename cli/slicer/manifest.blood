@@ -18,6 +18,7 @@ pub fn SlicerProgram.manifest(p: SlicerProgram, order: grimoire.PrintOrder, fold
     // the slicer reads its own project again, before the corrections for the window of the slicer
     let raw_path = "$folder/raw.3mf"
     let project = p.make_file(all_words([loads.clone(), place.clone(), bed.clone(), ["--export-3mf", raw_path.clone()], stls.clone()]), folder, raw_path, "$label did not make the print 3MF")?
+    project.add_nozzle_stats()?
     if has_plates { project.lay_out(order.plates, presets.bed(order.printer)?)? }
     let layers = grimoire.print_layers(s.process)
     let pauses: Vec<grimoire.PlatePause> = []
@@ -283,5 +284,37 @@ test "the report of a print has the settings that the print file does not have" 
         settings.set_text("wall_loop", "4")
         let r = manifest_report(grimoire.PrintOrder { settings, ..fake_order() })?
         assert [(s.key.clone(), s.value.clone()) for s in r.ignored] == [("wall_loop", "None")]
+    }
+}
+
+/// The quantity of the nozzles in the print files with these names, if the false slicer makes a project for two nozzles without it. For the tests.
+priv fn manifest_stats(p: SlicerProgram, folder: str, order: grimoire.PrintOrder, names: Vec<str>) -> Vec<Vec<str>> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { grimoire.Error, std.sys.IoError } {
+    let f = grimoire.PrintFile.read(std.sys.Fs.read("$folder/project")?[..], "project")?
+    let s = grimoire.print_settings(f)?
+    s.set_texts("extruder_max_nozzle_count", ["1", "1"])
+    f.put("Metadata/project_settings.config", std.bytes.of_str(s.text())[..])?
+    write_bytes("$folder/project", f.to_bytes())?
+    let _ = p.manifest(order, "$folder/w")?
+    [grimoire.print_settings(grimoire.PrintFile.read(std.sys.Fs.read("$folder/w/$name")?[..], name)?)?.texts_of("extruder_nozzle_stats") for name in names]
+}
+
+test "the project for a printer with two nozzles has the quantity of its nozzles" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Env.Test } {
+        let folder = work_folder("/tmp")
+        std.sys.Env.TestControl.set("DISPLAY", ":0")
+        let p = fake_slicer(folder, "arachne")?
+        // without plates, the slicer slices the parts and not the project
+        assert manifest_stats(p, folder, fake_order(), ["print.3mf"])? == [["Standard#1", "Standard#1"]]
+        remove_folder(folder)?
+    }
+}
+
+test "the slicer gets the quantity of the nozzles in a project with the positions of the rubric" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Env.Test } {
+        let folder = work_folder("/tmp")
+        std.sys.Env.TestControl.set("DISPLAY", ":0")
+        let p = fake_slicer(folder, "arachne")?
+        assert manifest_stats(p, folder, order_on_plate(["a.stl"]), ["raw.3mf"])? == [["Standard#1", "Standard#1"]]
+        remove_folder(folder)?
     }
 }
