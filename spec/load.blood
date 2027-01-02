@@ -140,7 +140,7 @@ priv fn Code.loop_names(mut c: Code, mut h: Heap, st: std.json.Value) -> u64 fai
 }
 
 /// The bytes of a file, or an error with its path.
-priv fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+pub fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
     std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail .Bad { message: "can not read the file $path" } }
 }
 

@@ -119,7 +119,7 @@ pub fn Machine.file_function(mut m: Machine, name: str, args: Arguments, program
         "here" => m.heap.text(m.plain_file(program, word)?)
         "exists" => .Flag(file_exists(m.inside(program, word)?))
         "read_json" => m.json_value(read_json(m.inside(program, word)?)?)
-        "dxf" => .Shape(badbloodcad.dxf(read_file(m.listed_file(program, word)?)?)?)
+        "dxf" => .Shape(dxf_shape(read_file(m.listed_file(program, word)?)?)?)
         "part" => .Program(m.load(part_path(folder, word)?, [])?)
         _ => {
             let path = m.plain_file(program, "${m.programs[program].name}__spec--$word.json")?
