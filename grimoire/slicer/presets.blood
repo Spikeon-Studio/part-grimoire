@@ -37,7 +37,13 @@ pub fn Presets.names(p: Presets, kind: str) -> Vec<str> {
 }
 
 /// A profile with all the values that it inherits.
-pub fn Presets.flat(p: Presets, kind: str, name: str) -> Fields fails { Error } {
+pub fn Presets.flat(p: Presets, kind: str, name: str) -> Fields fails { Error } { p.merged(kind, name, false)? }
+
+/// The profile with all its parents, and with the profiles that its key `include` names. Bambu Studio keeps the G-code of a printer and some
+/// settings of a filament in such profiles. They replace the values of the parents, and the profile replaces their values.
+pub fn Presets.full(p: Presets, kind: str, name: str) -> Fields fails { Error } { p.merged(kind, name, true)? }
+
+priv fn Presets.merged(p: Presets, kind: str, name: str, has_includes: bool) -> Fields fails { Error } {
     let chain: Vec<Fields> = []
     let next = name.clone()
     while !next.is_empty() {
@@ -49,7 +55,12 @@ pub fn Presets.flat(p: Presets, kind: str, name: str) -> Fields fails { Error } 
         if chain.len() > 50 { fail Error { message: "the $kind profile ${quoted(name)} of ${p.label} inherits from itself" } }
     }
     let out = Fields.new()
-    for i in 0..chain.len() { out.update(chain[chain.len() - 1 - i]) }
+    for i in 0..chain.len() {
+        let f = chain[chain.len() - 1 - i].clone()
+        if has_includes { for other in f.texts_of("include") { out.update(p.merged(kind, other, false)?) } }
+        out.update(f)
+    }
+    if has_includes { out.remove("include") }
     out.remove("inherits")
     out
 }
@@ -122,4 +133,44 @@ test "the error for a profile that is not there has the option of the slicer" {
     let p = presets_circle()
     let .Err(no) = try p.flat("process", "a") else { assert false }
     assert no.message == "L has no process profile 'a'; `part-grimoire lore process --familiar x` lists them"
+}
+
+/// A printer that includes two templates and inherits from a parent. For the tests.
+priv fn presets_templates(more: str) -> Presets {
+    let p = test_presets("")
+    for (name, text) in [
+        ("T1", "\"gcode\": \"first\", \"change\": \"first\", \"nozzle\": \"0.6\""),
+        ("T2", "\"change\": \"second\", \"bed\": \"template\""),
+        ("Printer C", "\"inherits\": \"fdm_machine_common\", \"include\": [\"T1\", \"T2\"], \"bed\": \"300\"$more"),
+    ] { p.add("machine", name, std.bytes.of_str("{\"name\": \"$name\", $text}")[..]) }
+    p
+}
+
+test "a full profile has the values of its templates" { assert presets_templates("").full("machine", "Printer C")?.text_of("gcode") == .Some("first") }
+
+test "a template replaces the values of the parents" { assert presets_templates("").full("machine", "Printer C")?.text_of("nozzle") == .Some("0.6") }
+
+test "a later template replaces the values of an earlier template" { assert presets_templates("").full("machine", "Printer C")?.text_of("change") == .Some("second") }
+
+test "a profile replaces the values of its templates" { assert presets_templates("").full("machine", "Printer C")?.text_of("bed") == .Some("300") }
+
+test "a full profile has its own name and does not have the key `include`" {
+    let f = presets_templates("").full("machine", "Printer C")?
+    assert f.text_of("name") == .Some("Printer C") && f.get("include") is .None
+}
+
+test "a child of a profile gets the values of the templates of this profile" {
+    let p = presets_templates("")
+    p.add("machine", "child", std.bytes.of_str("{\"name\": \"Child\", \"inherits\": \"Printer C\"}")[..])
+    assert p.full("machine", "Child")?.text_of("gcode") == .Some("first")
+}
+
+test "a flat profile does not read the templates" {
+    let f = presets_templates("").flat("machine", "Printer C")?
+    assert f.get("gcode") is .None && f.texts_of("include") == ["T1", "T2"]
+}
+
+test "a template that is not there is an error" {
+    let p = presets_templates(", \"include\": [\"T9\"]")
+    assert (try p.full("machine", "Printer C")) is .Err(_)
 }

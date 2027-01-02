@@ -78,6 +78,11 @@ If the program of the chapter does not stop, the cast stops it after 600 seconds
 | `[[manifestation.plates]] has no position for …` | Each talisman must have one position. Add the talisman to a plate. |
 | `x is not fully on plate 1` | The position is the center of the talisman. Move the talisman, or turn it with a third value. |
 | `x and y are nearer than 1 mm on plate 1` | Move one of the two talismans, or change `gap` in `[manifestation]`. |
+| `plate 1 has 2 filaments, and it has no free square of … mm for the prime tower` | Put fewer parts on the plate. See [The prime tower](prints.md#the-prime-tower). |
+| `plate 1 has some filaments, and … have different layer heights` | Put the parts on different plates, or give them the same `layer_height`. |
+| `the mixture … needs a printer with more than one nozzle` | Remove the mixture, or use a different printer. See [Mix two filaments](prints.md#mix-two-filaments). |
+| `… because the slicer arranges only the main bodies` | Give the positions with `plates` in the function `prints`. |
+| `the setting … is only for a complete part` | Put the setting in `settings` of the `PrintPart`, and not of a body or a modifier. |
 | `Bambu Studio did not stop in 900 s` | Increase `[manifestation] timeout`. |
 | `permission denied` from Docker | Your user is not in the `docker` group. Do the steps of [Docker after the installation](https://docs.docker.com/engine/install/linux-postinstall/). |
 

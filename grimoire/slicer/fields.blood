@@ -33,6 +33,11 @@ priv fn json_texts(list: Vec<str>) -> std.json.Value {
     std.json.Value.parse(std.json.encode(list)) ?? .Null
 }
 
+/// Set a text in the form of the old value: a list gets the text for each of its items.
+pub fn Fields.set_same(mut f: Fields, key: str, value: str) {
+    if f.get(key) is .Some(v) && v.is_array() && v.len() > 0 { f.set_texts(key, [value.clone() for _ in 0..v.len()]) } else { f.set_text(key, value) }
+}
+
 pub fn Fields.remove(mut f: Fields, key: str) { f.map.retain({ k, _ => k != key }) }
 
 pub fn Fields.get(f: Fields, key: str) -> Option<std.json.Value> { f.map.get_cloned_str(key) }
@@ -195,3 +200,16 @@ test "a message shows null as None" { assert shown_json(test_fields("{\"b\": nul
 test "a message shows a missing value as None" { assert shown_json(test_fields("{}")?.get("no")) == "None" }
 
 test "a message shows a number without quote marks" { assert shown_json(test_fields("{\"c\": 3}")?.get("c")) == "3" }
+
+/// The value of a key after `set_same`, as JSON text. For the tests.
+priv fn fields_same(key: str) -> str fails { Error } {
+    let f = fields_example()?
+    f.set_same(key, "7")
+    if f.get(key) is .Some(v) { v.encode() } else { "" }
+}
+
+test "a text in the place of a list becomes each item of the list" { assert fields_same("a")? == "[\"7\",\"7\"]" }
+
+test "a text in the place of a text stays one text" { assert fields_same("b")? == "\"7\"" }
+
+test "a text for a new key stays one text" { assert fields_same("new")? == "\"7\"" }

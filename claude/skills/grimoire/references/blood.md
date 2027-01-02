@@ -12,7 +12,7 @@ Blood is a small typed language. This page has only the rules that a chapter nee
 - The last expression of a function is its result. There is no `;` and usually no `return`.
 - A function names its services after `needs`, and its errors after `fails`. `?` after a call gives the error to the caller.
 - Text has double quotes. `"$name"` and `"${a + 1}"` put a value in the text. For a dollar sign, write `$$`.
-- A function without `pub` or with `priv` is only for the chapter. The cast needs `pub` for `talismans`, `ritual`, `figures`, and `Aspect`.
+- A function without `pub` or with `priv` is only for the chapter. The cast needs `pub` for `talismans`, `ritual`, `figures`, `prints`, and `Aspect`.
 
 If you know Python, this table helps you:
 

@@ -22,8 +22,8 @@ priv fn guide_print(g: GuideFacts) -> str {
     let .Some(print) = g.build.print else { return "" }
     let rubric = g.build.rubric
     let plates = if print.times is .Some(t) { t.plates } else { 1 }
-    let out = "<h3>Print</h3><p>Open <b>${escaped_html(print_project(rubric))}</b> in ${escaped_html(print.slicer)}. The file has "
-    out.push("${if plates == 1 { "the plate" } else { "the $plates plates" }} and all the settings for the printer ${escaped_html(rubric.manifestation.printer)}.</p>")
+    let out = "<h3>Print</h3><p>Open <b>${escaped_html(print_project(g.build))}</b> in ${escaped_html(print.slicer)}. The file has "
+    out.push("${if plates == 1 { "the plate" } else { "the $plates plates" }} and all the settings for the printer ${escaped_html(if print.printer.is_empty() { rubric.manifestation.printer } else { print.printer })}.</p>")
     if print.times is .Some(t) && !t.each.is_empty() {
         out.push("<table><tr><th>Plate</th><th>Parts</th><th class=\"n\">Time</th><th class=\"n\">Filament</th></tr>")
         for k in 0..t.each.len() {
@@ -106,3 +106,13 @@ test "a print without settings has no line about them" {
 }
 
 test "the parts of a plate have a quantity if there are two or more" { assert plate_text(["clip", "base", "clip"]) == "2 x clip, base" }
+
+test "the guide has the file and the printer of the first print of the function `prints`" {
+    provide { badbloodcad.Kernel.Exact } {
+        let g = guide_printed(.None)?
+        let report = PrintReport { slicer: "Slicer A", printer: "Printer 9", ..order_report() }
+        g.build.prints = [PrintMade { path: "print/x-head.3mf", report: report.clone() }]
+        g.build.print = .Some(report)
+        assert guide_print(g).contains("Open <b>print/x-head.3mf</b> in Slicer A. The file has the plate and all the settings for the printer Printer 9.")
+    }
+}

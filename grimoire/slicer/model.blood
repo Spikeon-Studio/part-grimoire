@@ -44,16 +44,54 @@ priv fn turn_of(degrees: f64) -> Transform {
 
 priv const MAIN_MODEL: str = "3D/3dmodel.model"
 
+/// The data of the parts in the settings of the model.
+priv struct PartFacts {
+    /// The numbers of the modifiers. A modifier does not print, so it is not in the meshes.
+    priv modifiers: Vec<str> = []
+    /// The filament of each object and of each part that has its own filament.
+    priv filaments: std.Map<str, u64> = std.Map.new()
+}
+
+priv fn PrintFile.part_facts(f: PrintFile) -> PartFacts fails { Error } {
+    let out = PartFacts {}
+    if !f.has(MODEL_SETTINGS) { return out }
+    for o in parse_xml(f.bytes(MODEL_SETTINGS)?[..], MODEL_SETTINGS)?.children {
+        if o.name != "object" { continue }
+        add_filament(mut out, o)
+        for p in o.children {
+            if p.name != "part" { continue }
+            if (p.get("subtype") ?? "") == "modifier_part" { out.modifiers.push(p.get("id") ?? "") } else { add_filament(mut out, p) }
+        }
+    }
+    out
+}
+
+/// Keep the filament of an element. The number 0 is not a filament.
+priv fn add_filament(mut facts: PartFacts, e: Element) {
+    let n = std.num.parse_u64(e.metadata("extruder") ?? "") ?? 0
+    if n > 0 { let _ = facts.filaments.put(e.get("id") ?? "", n) }
+}
+
+/// The mesh of an object with its parts, and the filament of each triangle.
+priv struct PlacedMesh {
+    priv mesh: badbloodcad.Mesh = badbloodcad.Mesh { points: [], triangles: [] }
+    priv filaments: Vec<u64> = []
+}
+
 /// The mesh of each object of the build, on its plate: the id of the object and its mesh.
-pub fn PrintFile.meshes(f: PrintFile) -> Vec<(str, badbloodcad.Mesh)> fails { Error } {
+pub fn PrintFile.meshes(f: PrintFile) -> Vec<(str, badbloodcad.Mesh)> fails { Error } { [(m.0.clone(), m.1.mesh.clone()) for m in placed_meshes(f)?] }
+
+/// The mesh of each object of the build, with the filaments.
+priv fn placed_meshes(f: PrintFile) -> Vec<(str, PlacedMesh)> fails { Error } {
     let models: std.Map<str, Model> = std.Map.new()
     let _ = models.put(MAIN_MODEL.clone(), read_model(f.bytes(MAIN_MODEL)?[..], MAIN_MODEL)?)
+    let facts = f.part_facts()?
     let build = (models.lookup_str(MAIN_MODEL) ?? Model {}).build
-    let out: Vec<(str, badbloodcad.Mesh)> = []
+    let out: Vec<(str, PlacedMesh)> = []
     for item in build {
-        let mesh = badbloodcad.Mesh { points: [], triangles: [] }
-        f.add_meshes(mut models, mut mesh, item, MAIN_MODEL, 0)?
-        if !mesh.triangles.is_empty() { out.push((item.id.clone(), mesh)) }
+        let placed = PlacedMesh {}
+        f.add_meshes(mut models, mut placed, item, MAIN_MODEL, facts, 1, 0)?
+        if !placed.mesh.triangles.is_empty() { out.push((item.id.clone(), placed)) }
     }
     out
 }
@@ -62,27 +100,30 @@ pub fn PrintFile.meshes(f: PrintFile) -> Vec<(str, badbloodcad.Mesh)> fails { Er
 /// on its plate.
 pub fn PrintFile.object_points(f: PrintFile, id: str, turn: f64) -> Vec<f64> fails { Error } {
     let models: std.Map<str, Model> = std.Map.new()
-    let mesh = badbloodcad.Mesh { points: [], triangles: [] }
-    f.add_meshes(mut models, mut mesh, Part { path: "", id: id.clone(), place: turn_of(turn) }, MAIN_MODEL, 0)?
-    if mesh.points.is_empty() { fail Error { message: "the print project has no object $id" } }
-    mesh.points
+    let placed = PlacedMesh {}
+    f.add_meshes(mut models, mut placed, Part { path: "", id: id.clone(), place: turn_of(turn) }, MAIN_MODEL, f.part_facts()?, 1, 0)?
+    if placed.mesh.points.is_empty() { fail Error { message: "the print project has no object $id" } }
+    placed.mesh.points
 }
 
-/// Add the mesh of an object and of its parts. `path` is the file that uses the object.
-priv fn PrintFile.add_meshes(f: PrintFile, mut models: std.Map<str, Model>, mut mesh: badbloodcad.Mesh, part: Part, path: str, depth: u64) fails { Error } {
+/// Add the mesh of an object and of its parts. `path` is the file that uses the object, and `filament` is the filament of the object that
+/// has this part.
+priv fn PrintFile.add_meshes(f: PrintFile, mut models: std.Map<str, Model>, mut placed: PlacedMesh, part: Part, path: str, facts: PartFacts, filament: u64, depth: u64) fails { Error } {
     let from = if part.path.is_empty() { path.clone() } else { std.text.trim_matches(part.path, "/") }
     if !models.contains_str(from) { let _ = models.put(from.clone(), read_model(f.bytes(from)?[..], from)?) }
     let .Some(model) = models.lookup_str(from) else { return }
     let .Some(object) = model.objects.find({ o => o.id == part.id }) else { return }
     if depth > 20 { fail Error { message: "$from: the object ${part.id} is a part of itself" } }
-    let base = mesh.points.len() / 3
+    let own = facts.filaments.lookup_str(part.id) ?? filament
+    let base = placed.mesh.points.len() / 3
     let p = object.mesh.points[..]
     for i in 0..p.len() / 3 {
         let (x, y, z) = part.place.at((p[3 * i], p[3 * i + 1], p[3 * i + 2]))
-        for v in [x, y, z] { mesh.points.push(v) }
+        for v in [x, y, z] { placed.mesh.points.push(v) }
     }
-    for t in object.mesh.triangles { mesh.triangles.push(base + t) }
-    for c in object.parts { f.add_meshes(mut models, mut mesh, Part { place: combined(c.place, part.place), ..c.clone() }, from, depth + 1)? }
+    for t in object.mesh.triangles { placed.mesh.triangles.push(base + t) }
+    for k in object.paint { placed.filaments.push(if k > 0 { k } else { own }) }
+    for c in object.parts { if !facts.modifiers.contains(c.id) { f.add_meshes(mut models, mut placed, Part { place: combined(c.place, part.place), ..c.clone() }, from, facts, own, depth + 1)? } }
 }
 
 /// The mesh of a block as XML. For the tests.
@@ -178,4 +219,30 @@ test "an item of the build without an object gives no mesh" {
 
 test "an object that is a part of itself is an error" {
     assert model_error("<model><object id=\"1\">${block_xml(1.0)}<component objectid=\"1\"/></object><item objectid=\"1\"/></model>") == "3D/3dmodel.model: the object 1 is a part of itself"
+}
+
+test "a modifier is not a part of the mesh that prints" {
+    let f = parts_example()?
+    assert f.part_facts()?.modifiers == ["6"] && f.meshes()?[0].1.triangle_count() == 24
+}
+
+test "the points of an object do not have the points of its modifiers" { assert parts_example()?.object_points("2", 0.0)?.len() == 48 }
+
+test "a print file without settings of the model has no modifiers" { assert test_print_file([(MAIN_MODEL, "<model/>")])?.part_facts()?.modifiers.is_empty() }
+
+test "a body without a filament has the filament of its object" {
+    let list = placed_meshes(arranged_example(4.0, 7.0)?)?
+    // the object a.stl has the filament 2, and b.stl has the filament 1
+    assert list[0].1.filaments.len() == 24 && list[0].1.filaments.all({ n => n == 2 }) && list[1].1.filaments.all({ n => n == 1 })
+}
+
+test "a body with a filament does not have the filament of its object" {
+    let list = placed_meshes(parts_example()?)?
+    assert list[0].1.filaments[0] == 2 && list[0].1.filaments[12] == 3
+}
+
+test "a painted triangle has its own filament" {
+    let f = parts_file()?
+    f.add_objects([parts_object([], "{}")?], [parts_files([0, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0], [])])?
+    assert placed_meshes(f)?[0].1.filaments[..4] == [2, 3, 1, 2]
 }

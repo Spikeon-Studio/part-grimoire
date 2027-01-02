@@ -1,0 +1,84 @@
+/// The parts that the slicer arranged, after part-grimoire added their bodies.
+///
+/// The slicer arranges only the main bodies. A body can go below the main body, or to its side.
+namespace grimoire
+
+/// Put the bottom of each object on the bed.
+pub fn PrintFile.drop_to_bed(mut f: PrintFile) fails { Error } {
+    let model = f.text(MAIN_MODEL)?
+    let build = read_model(std.bytes.of_str(model)[..], MAIN_MODEL)?.build
+    for (id, mesh) in f.meshes()? {
+        let low = mesh_box(mesh)[2]
+        if std.f64.abs(low) < SAME_POINT { continue }
+        let .Some(item) = build.find({ b => b.id == id }) else { continue }
+        let place = Transform { n: item.place.n }
+        place.n[11] -= low
+        model = with_place(model, id, id, transform_text(place))?
+    }
+    f.put(MAIN_MODEL, std.bytes.of_str(model)[..])?
+}
+
+/// Stop if a part goes over a different part or out of the bed, because its bodies are larger than its main body.
+pub fn PrintFile.check_arranged(f: PrintFile, bed: Bed) fails { Error } {
+    let root = parse_xml(f.bytes(MODEL_SETTINGS)?[..], MODEL_SETTINGS)?
+    let meshes = f.meshes()?
+    let plates = [e.clone() for e in root.children if e.name == "plate"]
+    for k in 0..plates.len() {
+        let corner = plate_corner(k, plates.len(), bed)
+        let known: Vec<(str, [f64; 6])> = []
+        for (id, mesh) in meshes {
+            if !has_instance(plates[k], id) { continue }
+            let name = ""
+            for e in root.children { if e.name == "object" && (e.get("id") ?? "") == id { name = e.metadata("name") ?? "" } }
+            let b = mesh_box(mesh)
+            if b[0] < corner.0 + bed.x0 - BED_ERROR || b[1] < corner.1 + bed.y0 - BED_ERROR || b[3] > corner.0 + bed.x1 + BED_ERROR || b[4] > corner.1 + bed.y1 + BED_ERROR {
+                fail Error { message: "$name with its bodies is not fully on the bed, because the slicer arranges only the main bodies; give the positions with `plates`" }
+            }
+            for (other, o) in known {
+                if b[0] < o[3] && o[0] < b[3] && b[1] < o[4] && o[1] < b[4] { fail Error { message: "$name and $other touch, because the slicer arranges only the main bodies; give the positions with `plates`" } }
+            }
+            known.push((name, b))
+        }
+    }
+}
+
+/// A bed of 100 x 80 mm. For the tests.
+priv const ARRANGED_BED: Bed = Bed { x0: 0.0, y0: 0.0, x1: 100.0, y1: 80.0 }
+
+/// The example of `parts_file` with a body of this size in `a.stl`. The body starts at `x` in the STL file. For the tests.
+priv fn arranged_example(size: f64, x: f64) -> PrintFile fails { Error } {
+    let f = parts_file()?
+    let b = OrderBody { name: "core", file: "a-1.xml", is_modifier: false, filament: 0, settings: Fields.new() }
+    f.add_objects([parts_object([b], "{}")?], [parts_files([], [mesh_xml(test_block(size, x))])])?
+    f
+}
+
+test "the bottom of each object goes to the bed" {
+    // the mesh of a.stl starts 1 mm above the bed
+    let f = arranged_example(4.0, 7.0)?
+    f.drop_to_bed()?
+    assert [mesh_box(m.1)[2] for m in f.meshes()?] == [0.0, 0.0]
+}
+
+test "an object that goes to the bed keeps its position on the plate" {
+    let f = arranged_example(4.0, 7.0)?
+    f.drop_to_bed()?
+    assert mesh_box(f.meshes()?[0].1)[0] == 50.0
+}
+
+test "parts with small bodies are correct on their plates" { assert error_message(try arranged_example(4.0, 7.0)?.check_arranged(ARRANGED_BED)) == "ok" }
+
+test "a part with a body that is not on the bed is an error" {
+    assert error_message(try arranged_example(4.0, -60.0)?.check_arranged(ARRANGED_BED)).starts_with("a.stl with its bodies is not fully on the bed")
+}
+
+test "two parts on one plate that touch are an error" {
+    let f = arranged_example(4.0, 7.0)?
+    // put the two objects on plate 1, at almost the same position
+    let root = parse_xml(f.bytes(MODEL_SETTINGS)?[..], "x")?
+    let other = [c.clone() for c in root.children[3].children if c.name == "model_instance"]
+    root.children[2].children.push(other[0].clone())
+    f.put(MODEL_SETTINGS, std.bytes.of_str(root.file())[..])?
+    f.put(MAIN_MODEL, std.bytes.of_str(f.text(MAIN_MODEL)?.replace(" 170 40 0", " 55 45 0"))[..])?
+    assert error_message(try f.check_arranged(ARRANGED_BED)) == "b.stl and a.stl touch, because the slicer arranges only the main bodies; give the positions with `plates`"
+}

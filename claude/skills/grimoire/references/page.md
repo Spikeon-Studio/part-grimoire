@@ -46,7 +46,7 @@ pages/
 | `illuminations` | `images/parts/<name>.png` |
 | `rites` | `images/steps/NN-<key>.png`, `images/wiring/NN-<key>.png` for each rite with wires, and `images/pauses/NN-<talisman>.png` for each pause of the print |
 | `unveiling` | `images/exploded.png` |
-| `manifestation` | `print/<name>.3mf` and `.gcode.3mf` |
+| `manifestation` | `print/<name>.3mf` and `.gcode.3mf`. With [the function `prints`](prints.md), these two files for each print. |
 | `reagents` | `bom.csv`, `bom.json`, `bom.md` |
 | `text` | `README.md` |
 | `guide` | `guide/assembly-guide.html` and `.pdf`, only if the rubric has a `[guide]` table |
@@ -88,6 +88,7 @@ The glyph of a talisman is a DXF file in millimetres, in the x-y frame of the ta
 | `cameras` | The camera, zoom, and center that each view used. |
 | `warnings` | The warnings of the cast, for example the talismans with no STEP file. |
 | `slice` | The print time, the filament weight, and the number of plates from the familiar. `each` gives the time and the filament of each plate. |
+| `prints` | Only with [the function `prints`](prints.md): the same data for each print project, the mass of each filament, and the number of filament changes. |
 | `files` | The MD5 checksum of each file of the page. |
 
 ![The colophon of the my-box page. The picture shows only the first files of the list.](https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/docs/assets/figures/term-colophon.png)

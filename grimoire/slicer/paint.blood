@@ -1,0 +1,58 @@
+/// The filament of each triangle of a mesh in a 3MF file.
+namespace grimoire
+
+/// The code of a filament for a complete triangle. Bambu Studio writes the codes of its paint tool in this form.
+priv fn paint_code(filament: u8) -> str {
+    let hex = "0123456789ABCDEF"
+    let n = filament.to_u64()
+    if n < 3 { hex[4 * n..4 * n + 1].clone() } else { "${hex[n - 3..n - 2]}C" }
+}
+
+/// The largest number of a filament that has a code.
+pub const MAX_PAINT: u64 = 18
+
+/// The filament of a code of `paint_code`. A different code gives 0: the paint tool of the window can divide a triangle into small areas.
+priv fn painted_filament(code: str) -> u64 {
+    if code.is_empty() { return 0 }
+    for k in 1..=MAX_PAINT.to_u8() { if paint_code(k) == code { return k.to_u64() } }
+    0
+}
+
+/// Write the filaments into the text of an object file. `paint` has the filament of each triangle of the first mesh, and 0 is the filament
+/// of the part.
+priv fn with_paint(model: str, paint: Vec<u8>) -> str fails { Error } {
+    let out = std.bytes.Bytes.with_capacity(model.len() + 20 * paint.len())
+    let (at, start) = (0u64, "<triangle ")
+    for k in paint {
+        let from = std.text.find_from(model, start, at) ?? fail Error { message: "the print project has fewer triangles than the paint" }
+        let end = std.text.find_from(model, "/>", from) ?? fail Error { message: "the print project has a wrong triangle" }
+        out.push_str(model[at..end])
+        if k > 0 { out.push_str(" paint_color=\"${paint_code(k)}\"") }
+        at = end
+    }
+    out.push_str(model[at..])
+    std.text.from_utf8_lossy(out)
+}
+
+test "the codes of the first filaments have one digit" { assert [paint_code(k) for k in [1u8, 2]] == ["4", "8"] }
+
+test "the codes of the other filaments have a digit and the letter C" { assert [paint_code(k) for k in [3u8, 4, 13, 18]] == ["0C", "1C", "AC", "FC"] }
+
+/// The text of three triangles with this paint. For the tests.
+priv fn painted(paint: Vec<u8>) -> str fails { Error } { with_paint("<a><triangle v1=\"0\"/><triangle v1=\"1\"/><triangle v1=\"2\"/></a>", paint)? }
+
+test "a triangle with a filament has the code of the filament" { assert painted([0, 2, 0])? == "<a><triangle v1=\"0\"/><triangle v1=\"1\" paint_color=\"8\"/><triangle v1=\"2\"/></a>" }
+
+test "a mesh can have a different filament for each triangle" { assert painted([1, 2, 3])?.split("paint_color=").len() == 4 }
+
+test "the triangles of the filament of the part have no code" { assert !painted([0, 0, 0])?.contains("paint_color") }
+
+test "the triangles after the paint do not change" { assert painted([1])?.ends_with("<triangle v1=\"1\"/><triangle v1=\"2\"/></a>") }
+
+test "a paint with more triangles than the mesh is an error" { assert (try painted([0, 0, 0, 0])) is .Err(_) }
+
+test "each code of a filament gives the filament" { assert [painted_filament(paint_code(k)) for k in [1u8, 2, 3, 18]] == [1, 2, 3, 18] }
+
+test "a triangle without a code has no filament of its own" { assert painted_filament("") == 0 }
+
+test "a triangle with many small areas has no filament of its own" { assert painted_filament("1C04") == 0 }

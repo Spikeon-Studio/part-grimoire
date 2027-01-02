@@ -10,7 +10,7 @@ pub struct PlateSpot {
     pub x: f64
     pub y: f64
     /// The turn around the vertical axis in degrees.
-    pub turn: f64
+    pub turn: f64 = 0.0
 }
 
 /// The talismans of one plate.

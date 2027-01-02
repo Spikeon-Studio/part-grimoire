@@ -30,6 +30,32 @@ pub fn find_slicer(key: str, timeout: u64) -> SlicerProgram needs { std.sys.Env,
     let slicer = grimoire.slicer_of(key)?
     let config = read_config(key)?
     let name = if config.backend.is_empty() { detect(slicer, config.image) } else { config.backend.clone() }
+    slicer_with(slicer, config, name, timeout)?
+}
+
+/// Find the slicer that has the profile of a printer. A new printer is not in an old version of the slicer. If the settings file does not
+/// select a backend, the next backend on this computer can have it.
+pub fn slicer_for(key: str, printer: str, timeout: u64) -> SlicerProgram needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { grimoire.Error } {
+    let first = find_slicer(key, timeout)?
+    if printer.is_empty() || first.has_printer(printer) { return first }
+    for p in other_slicers(first, timeout)? { if p.has_printer(printer) { return p.clone() } }
+    first
+}
+
+/// The same slicer in the other forms that this computer has. If the settings file selects a backend or the profiles, there are none.
+pub fn other_slicers(first: SlicerProgram, timeout: u64) -> Vec<SlicerProgram> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { grimoire.Error } {
+    let config = read_config(first.slicer.key)?
+    let out: Vec<SlicerProgram> = []
+    if !config.backend.is_empty() || !config.profiles.is_empty() { return out }
+    for name in BACKENDS {
+        if name != first.backend.text() && has_backend(first.slicer, config.image, name) { out.push(slicer_with(first.slicer, config, name, timeout)?) }
+    }
+    out
+}
+
+/// The slicer with the backend `name`.
+priv fn slicer_with(slicer: grimoire.Slicer, config: SlicerConfig, name: str, timeout: u64) -> SlicerProgram needs { std.sys.Env, std.sys.Fs } fails { grimoire.Error } {
+    let key = slicer.key
     let backend: Option<Backend> = match name {
         "docker" => if slicer.has_docker { .Some(.Docker) } else { .None },
         "flatpak" => .Some(.Flatpak),
@@ -47,7 +73,7 @@ pub fn find_slicer(key: str, timeout: u64) -> SlicerProgram needs { std.sys.Env,
             fail grimoire.Error { message: "the native backend needs command = \"<path to ${slicer.label}>\" in ${settings_table(key)} of ${settings_file()}" }
         }
     }
-    SlicerProgram { slicer, backend, image: config.image, command, profiles: config.profiles, timeout }
+    SlicerProgram { slicer: slicer.clone(), backend, image: config.image.clone(), command, profiles: config.profiles.clone(), timeout }
 }
 
 /// The page about the slicers.
@@ -166,3 +192,46 @@ test "the text of the Docker backend is docker" { assert Backend.Docker.text() =
 test "the text of the Flatpak backend is flatpak" { assert Backend.Flatpak.text() == "flatpak" }
 
 test "the text of the native backend is native" { assert Backend.Native.text() == "native" }
+
+/// A computer with Bambu Studio as a Docker image and as a Flatpak. Only the Flatpak has the printer `New`. For the tests.
+priv fn backend_two_slicers(folder: str) needs { std.sys.Env.TestControl, std.sys.Fs, std.sys.Process } fails { grimoire.Error, std.sys.IoError } {
+    for (key, value) in [("PATH", "$folder/bin:/usr/bin:/bin"), ("HOME", "$folder"), ("XDG_CONFIG_HOME", "$folder/config"), ("XDG_CACHE_HOME", "$folder/cache"), ("PART_GRIMOIRE_FAMILIAR", "")] { std.sys.Env.TestControl.set(key, value) }
+    write_script("$folder/bin/docker", "echo sha256:abc")?
+    write_script("$folder/bin/flatpak", "echo $folder/flatpak")?
+    let root = "$folder/flatpak/files/${grimoire.slicer_of("bambu")?.profiles}"
+    // the profiles of the image are in the cache already
+    write_test_file("${profile_cache("$folder/cache/part-grimoire", "sha256:abc")}/BBL/machine/Old.json", "{\"name\": \"Old\"}")?
+    for name in ["Old", "New"] { write_test_file("$root/BBL/machine/$name.json", "{\"name\": \"$name\"}")? }
+}
+
+/// The backend for this printer on the computer of `backend_two_slicers`, with this variable for the backend. For the tests.
+priv fn backend_for(printer: str, wanted: str) -> Backend needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { grimoire.Error, std.sys.IoError } {
+    provide { std.sys.Env.Test } {
+        let folder = work_folder("/tmp")
+        backend_two_slicers(folder)?
+        std.sys.Env.TestControl.set("PART_GRIMOIRE_FAMILIAR", wanted)
+        let p = slicer_for("bambu", printer, 5)?
+        remove_folder(folder)?
+        p.backend
+    }
+}
+
+test "the first backend with the printer makes the print" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } { assert backend_for("Old", "")? == .Docker }
+}
+
+test "a printer that the first backend does not have uses the next backend" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } { assert backend_for("New", "")? == .Flatpak }
+}
+
+test "a printer that no backend has uses the first backend" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } { assert backend_for("Other", "")? == .Docker }
+}
+
+test "an order without a printer uses the first backend" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } { assert backend_for("", "")? == .Docker }
+}
+
+test "a backend that the user selected does not change for a printer" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } { assert backend_for("New", "docker")? == .Docker }
+}

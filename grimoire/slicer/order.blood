@@ -24,6 +24,57 @@ pub struct PrintOrder {
     pub stops: Vec<PrintStop> = []
     /// The position of each part. Empty: the slicer arranges the parts. The names are the names of the STL files.
     pub plates: Vec<PlateSpots> = []
+    /// The name of each plate of `plates`.
+    pub plate_names: Vec<str> = []
+    /// The filaments of an order from the function `prints`. Then `filament` and `color` have no effect. The mixtures are last.
+    pub filaments: Vec<OrderFilament> = []
+    /// The filaments and the settings of each part. Empty: each part has the first filament and no settings.
+    pub objects: Vec<OrderObject> = []
+}
+
+/// A filament of a print. Its number is its position in the list, and the first number is 1.
+@derive(std.Json)
+pub struct OrderFilament {
+    pub name: str
+    pub profile: str
+    pub color: str
+    pub settings: Fields
+    /// The two filaments of a mixture.
+    pub mix: Vec<MixPart> = []
+}
+
+@derive(std.Json)
+pub struct MixPart {
+    /// The number of the filament.
+    pub filament: u64
+    /// The quantity from 0 to 1.
+    pub ratio: f64
+}
+
+/// The data of one part of a print.
+@derive(std.Json)
+pub struct OrderObject {
+    /// The name of the STL file.
+    pub file: str
+    /// The number of the filament.
+    pub filament: u64
+    pub settings: Fields
+    /// The file with the number of the filament of each triangle, one byte for each triangle. 0 is the filament of the part.
+    pub paint: str = ""
+    pub bodies: Vec<OrderBody> = []
+}
+
+/// One more body of a part, or a modifier.
+@derive(std.Json)
+pub struct OrderBody {
+    /// The name for the reader.
+    pub name: str
+    /// The file with the mesh as XML.
+    pub file: str
+    pub is_modifier: bool
+    /// The number of the filament. 0 is the filament of the part.
+    pub filament: u64
+    pub settings: Fields
 }
 
 pub const PROJECT_FILE: str = "print.3mf"
@@ -67,6 +118,19 @@ pub struct PrintReport {
     pub ignored: Vec<IgnoredSetting> = []
     pub pauses: Vec<PlatePause> = []
     pub layers: Layers
+    /// The name of the profile of the printer.
+    pub printer: str = ""
+    /// The filaments of an order from the function `prints`.
+    pub filaments: Vec<FilamentUse> = []
+    /// How many times the printer changes the filament.
+    pub changes: u64 = 0
+}
+
+/// A filament that the sliced file uses.
+@derive(std.Json)
+pub struct FilamentUse {
+    pub name: str
+    pub grams: f64
 }
 
 /// The information for the build record as JSON text.
@@ -76,6 +140,10 @@ pub fn PrintReport.record(p: PrintReport) -> str {
         out = [("seconds", std.json.encode(t.seconds)), ("time", std.json.encode(t.text())), ("grams", std.json.encode(t.grams)), ("plates", std.json.encode(t.plates)), ("each", "[${std.text.join([plate.record() for plate in t.each], ",")}]")]
     }
     if !p.pauses.is_empty() { out.push(("pauses", std.json.encode(p.pauses))) }
+    if !p.filaments.is_empty() {
+        out.push(("filaments", std.json.encode(p.filaments)))
+        out.push(("filament_changes", std.json.encode(p.changes)))
+    }
     if out.is_empty() { "null" } else { json_object(out) }
 }
 

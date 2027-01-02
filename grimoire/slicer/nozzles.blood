@@ -1,0 +1,133 @@
+/// The nozzles of a printer that has some nozzles for one extruder, for example the P3C.
+///
+/// Such a printer uses a different nozzle for each filament. The slicer needs the kind of each nozzle in the project. Without it, the
+/// slicer prints each filament with a standard nozzle and shows no message.
+namespace grimoire
+
+priv const STANDARD_NOZZLE: str = "Standard"
+/// The nozzle for a soft filament with a diameter of 2.85 mm.
+priv const SOFT_NOZZLE: str = "TPU285"
+
+/// How many nozzles one extruder of the printer can have.
+pub fn nozzle_count(machine: Fields) -> u64 { std.num.parse_u64(machine.text_of("extruder_max_nozzle_count") ?? "1") ?? 1 }
+
+/// The kind of the nozzle that a filament needs. A profile for some kinds can use the standard nozzle.
+priv fn nozzle_kind(filament: Fields) -> str {
+    let kinds = [v.replace("Direct Drive ", "") for v in filament.texts_of("filament_extruder_variant")]
+    if kinds.is_empty() || kinds.contains(STANDARD_NOZZLE) { STANDARD_NOZZLE.clone() } else { kinds[0].clone() }
+}
+
+/// The settings of the project that give a nozzle to each filament. A printer with more than one extruder gets none, because the slicer
+/// selects the extruders itself.
+priv fn nozzle_settings(machine: Fields, filaments: Vec<Fields>) -> Fields fails { Error } {
+    let out = Fields.new()
+    let sizes = machine.texts_of("nozzle_diameter")
+    if sizes.len() > 1 { return out }
+    let first = ["1" for _ in filaments]
+    out.set_texts("filament_map", first)
+    let count = nozzle_count(machine)
+    let kinds = [nozzle_kind(f) for f in filaments]
+    for i in 0..kinds.len() {
+        if kinds[i] == STANDARD_NOZZLE || (kinds[i] == SOFT_NOZZLE && count > 1) { continue }
+        fail Error { message: "the filament ${quoted(filaments[i].text_of("name") ?? "")} needs a nozzle ${kinds[i]}, and part-grimoire can not select this nozzle on the printer" }
+    }
+    if count < 2 { return out }
+    let soft: u64 = if kinds.contains(SOFT_NOZZLE) { 1 } else { 0 }
+    let nozzles = [if i + soft < count { STANDARD_NOZZLE.clone() } else { SOFT_NOZZLE.clone() } for i in 0..count]
+    out.set_texts("filament_map_2", first)
+    out.set_texts("filament_nozzle_map", first)
+    out.set_texts("filament_volume_map", [if k == SOFT_NOZZLE { "4" } else { "0" } for k in kinds])
+    out.set_texts("extruder_nozzle_count", ["$count"])
+    out.set_texts("extruder_nozzle_slot", ["$i" for i in 0..count])
+    out.set_texts("extruder_nozzle_diameter", [if sizes.is_empty() { "0.4" } else { sizes[0].clone() } for _ in 0..count])
+    out.set_texts("extruder_nozzle_volume_type", nozzles)
+    out.set_texts("extruder_nozzle_stats", [if soft == 0 { "$STANDARD_NOZZLE#$count" } else { "$STANDARD_NOZZLE#${count - soft}|$SOFT_NOZZLE#$soft" }])
+    out
+}
+
+/// Make sure that the sliced file prints each filament with its kind of nozzle.
+pub fn check_nozzles(sliced: PrintFile, filaments: Vec<Fields>, label: str) fails { Error } {
+    for e in slice_elements(sliced, "filament")? {
+        let k = std.num.parse_u64(e.get("id") ?? "") ?? 0
+        let .Some(made) = e.get("volume_type") else { continue }
+        if k < 1 || k > filaments.len() { continue }
+        let want = nozzle_kind(filaments[k - 1])
+        if made != want { fail Error { message: "$label prints the filament $k with a nozzle $made, and the filament needs a nozzle $want" } }
+    }
+}
+
+/// The elements with this name of all the plates in the information about a sliced file.
+priv fn slice_elements(sliced: PrintFile, name: str) -> Vec<Element> fails { Error } {
+    let path = "Metadata/slice_info.config"
+    let out: Vec<Element> = []
+    if !sliced.has(path) { return out }
+    for plate in parse_xml(sliced.bytes(path)?[..], path)?.children { for e in plate.children { if e.name == name { out.push(e.clone()) } } }
+    out
+}
+
+/// A printer with this number of nozzles. For the tests.
+priv fn nozzles_machine(count: u64) -> Fields fails { Error } { test_fields("{\"nozzle_diameter\": [\"0.6\"], \"extruder_max_nozzle_count\": [\"$count\"]}")? }
+
+/// The nozzle settings for a printer with this number of nozzles and for filaments of these kinds. For the tests.
+priv fn nozzles_example(count: u64, kinds: Vec<str>) -> Fields fails { Error } {
+    nozzle_settings(nozzles_machine(count)?, [test_fields("{\"name\": \"$k\", \"filament_extruder_variant\": [\"Direct Drive $k\"]}")? for k in kinds])?
+}
+
+test "a printer without a number of nozzles has 1 nozzle" { assert nozzle_count(Fields.new()) == 1 }
+
+test "the number of nozzles comes from the profile of the printer" { assert nozzle_count(test_fields("{\"extruder_max_nozzle_count\": [\"7\"]}")?) == 7 }
+
+test "a filament without a kind of nozzle needs the standard nozzle" { assert nozzle_kind(Fields.new()) == "Standard" }
+
+test "a filament for some kinds of nozzle uses the standard nozzle" {
+    assert nozzle_kind(test_fields("{\"filament_extruder_variant\": [\"Direct Drive High Flow\", \"Direct Drive Standard\"]}")?) == "Standard"
+}
+
+test "a filament for one kind of nozzle needs that nozzle" { assert nozzle_kind(test_fields("{\"filament_extruder_variant\": [\"Direct Drive TPU285\"]}")?) == "TPU285" }
+
+test "each filament of a printer with one extruder uses that extruder" { assert nozzles_example(1, ["Standard", "Standard"])?.texts_of("filament_map") == ["1", "1"] }
+
+test "a printer with one nozzle gets no list of nozzles" { assert nozzles_example(1, ["Standard"])?.keys() == ["filament_map"] }
+
+test "a printer with some nozzles has the kind of each nozzle" { assert nozzles_example(3, ["Standard", "TPU285"])?.texts_of("extruder_nozzle_volume_type") == ["Standard", "Standard", "TPU285"] }
+
+test "a printer without a soft filament has only standard nozzles" { assert nozzles_example(2, ["Standard"])?.texts_of("extruder_nozzle_volume_type") == ["Standard", "Standard"] }
+
+test "the project has the quantity of each kind of nozzle" { assert nozzles_example(7, ["Standard", "TPU285"])?.texts_of("extruder_nozzle_stats") == ["Standard#6|TPU285#1"] }
+
+test "the project has the quantity of the standard nozzles" { assert nozzles_example(7, ["Standard"])?.texts_of("extruder_nozzle_stats") == ["Standard#7"] }
+
+test "the project has the number of the kind of nozzle for each filament" { assert nozzles_example(7, ["Standard", "TPU285"])?.texts_of("filament_volume_map") == ["0", "4"] }
+
+test "the project has a number for each nozzle" { assert nozzles_example(3, ["Standard"])?.texts_of("extruder_nozzle_slot") == ["0", "1", "2"] }
+
+test "each nozzle has the diameter of the printer" { assert nozzles_example(2, ["Standard"])?.texts_of("extruder_nozzle_diameter") == ["0.6", "0.6"] }
+
+test "the project has the number of the nozzles" { assert nozzles_example(7, ["Standard"])?.texts_of("extruder_nozzle_count") == ["7"] }
+
+test "a soft filament on a printer with one nozzle is an error" {
+    let .Err(e) = try nozzles_example(1, ["TPU285"]) else { assert false }
+    assert e.message == "the filament 'TPU285' needs a nozzle TPU285, and part-grimoire can not select this nozzle on the printer"
+}
+
+test "a filament with an unknown kind of nozzle is an error" { assert (try nozzles_example(7, ["Odd"])) is .Err(_) }
+
+test "a printer with two extruders gets no nozzle settings" {
+    assert nozzle_settings(test_fields("{\"nozzle_diameter\": [\"0.4\", \"0.4\"]}")?, [Fields.new()])?.keys().is_empty()
+}
+
+/// The message for a sliced file that prints the filament 2, a soft one, with this nozzle. For the tests.
+priv fn nozzles_message(attributes: str) -> str fails { Error } {
+    let sliced = test_print_file([("Metadata/slice_info.config", "<config><plate><filament id=\"2\"$attributes/></plate></config>")])?
+    message_of(try check_nozzles(sliced, [Fields.new(), test_fields("{\"filament_extruder_variant\": [\"Direct Drive TPU285\"]}")?], "Fake Slicer"))
+}
+
+test "a sliced file with the correct nozzle has no error" { assert nozzles_message(" volume_type=\"TPU285\"")? == "ok" }
+
+test "a sliced file with a wrong nozzle is an error" {
+    assert nozzles_message(" volume_type=\"Standard\"")? == "Fake Slicer prints the filament 2 with a nozzle Standard, and the filament needs a nozzle TPU285"
+}
+
+test "a sliced file without the kinds of the nozzles has no error" { assert nozzles_message("")? == "ok" }
+
+test "a file that is not sliced has no information about its filaments" { assert slice_elements(PrintFile.new(), "filament")?.is_empty() }

@@ -16,7 +16,7 @@ pub struct Page {
 priv fn file(path: str, move bytes: Vec<u8>, note: str) -> PageFile { PageFile { path: path.clone(), bytes, note: note.clone() } }
 
 /// Make all the files that the rubric wants, but not the zip file.
-pub fn Page.make(mut p: Page, mut progress: Progress, talismans: Talismans, bound: Bound, figures: Vec<(str, Figure)> = []) needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { Error, badbloodcad.Error, std.json.Bad } {
+pub fn Page.make(mut p: Page, mut progress: Progress, talismans: Talismans, bound: Bound, figures: Vec<(str, Figure)> = [], prints: Vec<Print> = []) needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { Error, badbloodcad.Error, std.json.Bad } {
     let rubric = p.build.rubric.clone()
     if rubric.wants("guide") && rubric.guide is .Some(words) { check_figures(words, figures)? }
     let fonts: Option<Fonts> = if needs_fonts(rubric, bound) { .Some(read_fonts(p.fonts)?) } else { .None }
@@ -40,7 +40,7 @@ pub fn Page.make(mut p: Page, mut progress: Progress, talismans: Talismans, boun
         progress.done("")
     }
     p.add_pictures(mut progress, talismans, bound, guide_badges(bom, bound, rubric), fonts)?
-    let with_pauses = Bound { pauses: p.add_print(mut progress, talismans, bound.trapped)?, ..bound.clone() }
+    let with_pauses = Bound { pauses: if prints.is_empty() { p.add_print(mut progress, talismans, bound.trapped)? } else { p.add_prints(mut progress, prints, talismans, bound.trapped)? }, ..bound.clone() }
     p.add_pause_pictures(talismans, with_pauses)?
     if rubric.wants("reagents") {
         progress.stage("reagents (BOM)")

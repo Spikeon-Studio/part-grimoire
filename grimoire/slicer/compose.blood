@@ -1,0 +1,243 @@
+/// Make a complete print project for an order from the function `prints`.
+namespace grimoire
+
+/// Add the parts, the filaments, the nozzles, and the prime towers to the project of the slicer. `filaments` has the settings of each
+/// filament, and `machine` has the settings of the printer.
+pub fn PrintFile.compose(mut f: PrintFile, order: PrintOrder, files: Vec<ObjectFiles>, filaments: Vec<Fields>, machine: Fields, bed: Bed) fails { Error } {
+    f.add_objects(order.objects, files)?
+    if order.plates.is_empty() {
+        f.drop_to_bed()?
+        if order.objects.any({ o => o.bodies.any({ b => !b.is_modifier }) }) { f.check_arranged(bed)? }
+    } else {
+        f.lay_out(order.plates, bed)?
+        f.name_plates(order.plate_names)?
+    }
+    // the pictures of the slicer do not show the bodies
+    f.retain({ path => !is_plate_picture(path) })?
+    let s = print_settings(f)?
+    for x in order.filaments { for key in x.settings.keys() { if s.get(key) is .None { fail Error { message: "the filament ${quoted(x.name)}: the slicer has no setting ${quoted(key)}" } } } }
+    s.update(mix_settings(order.filaments))
+    s.update(nozzle_settings(machine, filaments)?)
+    s.set_texts("different_settings_to_system", changed_settings(s.text_of("different_settings_to_system") ?? "", order.filaments)?)
+    if !order.bed_type.is_empty() { s.set_text("curr_bed_type", order.bed_type) }
+    let has_tower = (s.text_of("enable_prime_tower") ?? "1") != "0"
+    let towers = f.tower_places(order, files, filaments, machine, bed, if has_tower { s.text_of("layer_height") ?? "" } else { "" })?
+    s.set_texts("wipe_tower_x", [general(rounded(t.0, 3)) for t in towers])
+    s.set_texts("wipe_tower_y", [general(rounded(t.1, 3)) for t in towers])
+    f.put(PROJECT_SETTINGS, std.bytes.of_str(s.text())[..])?
+}
+
+/// The position of the prime tower on each plate. A plate with one filament has no tower, and its position has no effect. `layer` is the
+/// layer height of the print, or an empty text if the print has no towers.
+priv fn PrintFile.tower_places(f: PrintFile, order: PrintOrder, files: Vec<ObjectFiles>, filaments: Vec<Fields>, machine: Fields, bed: Bed, layer: str) -> Vec<(f64, f64)> fails { Error } {
+    let root = parse_xml(f.bytes(MODEL_SETTINGS)?[..], MODEL_SETTINGS)?
+    let plates = [e.clone() for e in root.children if e.name == "plate"]
+    let meshes = f.meshes()?
+    let out: Vec<(f64, f64)> = []
+    for k in 0..plates.len() {
+        let corner = plate_corner(k, plates.len(), bed)
+        let (used, boxes): (Vec<u64>, Vec<Bed>) = ([], [])
+        let heights: Vec<(str, f64)> = []
+        for e in root.children {
+            let id = e.get("id") ?? ""
+            if e.name != "object" || !has_instance(plates[k], id) { continue }
+            for i in 0..order.objects.len() {
+                if (e.metadata("name") ?? "") != order.objects[i].file { continue }
+                for n in used_filaments(order.objects[i], files[i].paint, order.filaments) { if !used.contains(n) { used.push(n) } }
+                heights.push((order.objects[i].file.clone(), std.num.parse_f64(order.objects[i].settings.text_of("layer_height") ?? layer) ?? 0.0))
+            }
+            for (other, mesh) in meshes { if other == id { add_boxes(mut boxes, mesh, corner) } }
+        }
+        let space = tower_space(used.any({ n => (filaments[n - 1].text_of("filament_type") ?? "").starts_with("TPU") }))
+        let middle = tower_middle(boxes, blocked_areas(machine), bed, space)
+        let has_tower = used.len() > 1 && !layer.is_empty()
+        if has_tower { check_heights(heights, k + 1)? }
+        if has_tower && middle is .None {
+            fail Error { message: "plate ${k + 1} has ${used.len()} filaments, and it has no free square of ${general(space.side)} mm for the prime tower; put fewer parts on the plate" }
+        }
+        let (x, y) = middle ?? (bed.x0 + 2.0 * TOWER_MIDDLE, bed.y0 + 2.0 * TOWER_MIDDLE)
+        out.push((x - TOWER_MIDDLE, y - TOWER_MIDDLE))
+    }
+    out
+}
+
+/// Stop if the parts of a plate with a prime tower do not have the same layer height, because the slicer does not slice such a plate.
+priv fn check_heights(heights: Vec<(str, f64)>, plate: u64) fails { Error } {
+    for (name, height) in heights {
+        if height == heights[0].1 { continue }
+        fail Error { message: "plate $plate has some filaments, and ${heights[0].0} and $name have different layer heights; put them on different plates, or give them the same layer_height" }
+    }
+}
+
+/// Write the name of each plate. An empty name does not change the plate.
+priv fn PrintFile.name_plates(mut f: PrintFile, names: Vec<str>) fails { Error } {
+    let root = parse_xml(f.bytes(MODEL_SETTINGS)?[..], MODEL_SETTINGS)?
+    let k: u64 = 0
+    for i in 0..root.children.len() {
+        if root.children[i].name != "plate" { continue }
+        if k < names.len() && !names[k].is_empty() { set_metadata(mut root.children[i], "plater_name", names[k]) }
+        k += 1
+    }
+    f.put(MODEL_SETTINGS, std.bytes.of_str(root.file())[..])?
+}
+
+/// The plate has the object with this number.
+priv fn has_instance(plate: Element, id: str) -> bool {
+    for c in plate.children { if c.name == "model_instance" && (c.metadata("object_id") ?? "") == id { return true } }
+    false
+}
+
+/// The boxes of the triangles of a mesh on a plate whose corner is at `corner`.
+priv fn add_boxes(mut boxes: Vec<Bed>, m: badbloodcad.Mesh, corner: (f64, f64)) {
+    for t in 0..m.triangle_count() {
+        let b = Bed { x0: std.f64.INFINITY, y0: std.f64.INFINITY, x1: std.f64.NEG_INFINITY, y1: std.f64.NEG_INFINITY }
+        for k in 0..3u64 {
+            let i = m.triangles[3 * t + k]
+            let (x, y) = (m.points[3 * i] - corner.0, m.points[3 * i + 1] - corner.1)
+            b = Bed { x0: std.f64.min(b.x0, x), y0: std.f64.min(b.y0, y), x1: std.f64.max(b.x1, x), y1: std.f64.max(b.y1, y) }
+        }
+        boxes.push(b)
+    }
+}
+
+/// The real filaments of a part with its bodies. A mixture uses its two components.
+priv fn used_filaments(o: OrderObject, paint: Vec<u8>, all: Vec<OrderFilament>) -> Vec<u64> {
+    let numbers: Vec<u64> = [o.filament]
+    for b in o.bodies { if b.filament > 0 && !numbers.contains(b.filament) { numbers.push(b.filament) } }
+    for k in paint { if k > 0 && !numbers.contains(k.to_u64()) { numbers.push(k.to_u64()) } }
+    let out: Vec<u64> = []
+    for n in numbers {
+        let real: Vec<u64> = if all[n - 1].mix.is_empty() { [n] } else { [m.filament for m in all[n - 1].mix] }
+        for r in real { if !out.contains(r) { out.push(r) } }
+    }
+    out.sort()
+    out
+}
+
+/// An order for `parts_file` with the three filaments of `test_filaments`. The part `a.stl` is yellow with a black body, and `b.stl` is black. For the tests.
+priv fn compose_order() -> PrintOrder fails { Error } {
+    let core = OrderBody { name: "core", file: "a-1.xml", is_modifier: false, filament: 2, settings: Fields.new() }
+    let a = OrderObject { filament: 1, ..parts_object([core], "{}")? }
+    let b = OrderObject { file: "b.stl", filament: 2, settings: Fields.new(), paint: "", bodies: [] }
+    PrintOrder { filaments: test_filaments()?, objects: [a, b], bed_type: "Cool Plate", ..test_order() }
+}
+
+/// The project of an order on a bed of 100 x 80 mm for a printer with 7 nozzles. For the tests.
+priv fn compose_file(order: PrintOrder) -> PrintFile fails { Error } {
+    let f = parts_file()?
+    f.put("Metadata/plate_1.png", [1])?
+    f.compose(order, [parts_files([], [mesh_xml(test_block(4.0, 7.0))]), parts_files([], [])], filaments_example()?, nozzles_machine(7)?, ARRANGED_BED)?
+    f
+}
+
+/// The settings of the project of `compose_order`. For the tests.
+priv fn compose_settings() -> Fields fails { Error } { print_settings(compose_file(compose_order()?)?)? }
+
+/// The order of `compose_order` with the positions of its parts. For the tests.
+priv fn compose_plates() -> PrintOrder fails { Error } {
+    let plates: Vec<PlateSpots> = [PlateSpots { spots: [PlateSpot { name: "a.stl", x: 30.0, y: 30.0 }] }, PlateSpots { spots: [PlateSpot { name: "b.stl", x: 60.0, y: 50.0 }] }]
+    PrintOrder { plates, plate_names: ["colors", ""], ..compose_order()? }
+}
+
+test "a project has the kind of each nozzle" { assert compose_settings()?.texts_of("extruder_nozzle_stats") == ["Standard#7"] }
+
+test "a project has the components of its mixture" { assert compose_settings()?.texts_of("filament_is_mixed") == ["0", "0", "1"] }
+
+test "a project names the changed settings of its filaments, and a mixture has those of its first component" { assert compose_settings()?.texts_of("different_settings_to_system") == ["wall_generator", "density;fan", "", "density;fan", ""] }
+
+test "a project has the type of the bed" { assert compose_settings()?.text_of("curr_bed_type") == .Some("Cool Plate") }
+
+test "a project without a type of the bed keeps the type of the slicer" {
+    let s = print_settings(compose_file(PrintOrder { bed_type: "", ..compose_order()? })?)?
+    assert s.get("curr_bed_type") is .None
+}
+
+test "a project has one position of the tower for each plate" {
+    let s = compose_settings()?
+    assert s.texts_of("wipe_tower_x").len() == 2 && s.texts_of("wipe_tower_y").len() == 2
+}
+
+test "the tower of a plate with two filaments does not touch the parts" {
+    let s = compose_settings()?
+    // the part is at x = 50 to 60 and y = 40 to 50, and the tower has a width of 35
+    let x = std.num.parse_f64(s.texts_of("wipe_tower_x")[0])?
+    assert x + 35.0 < 50.0 || x > 60.0
+}
+
+/// The error for the part `a.stl` with a body of 76 mm in the middle of the bed of 100 x 80 mm, or `ok`. The body has this filament. For the tests.
+priv fn compose_large(filament: u64) -> str fails { Error } {
+    let order = compose_plates()?
+    order.plates[0].spots[0] = PlateSpot { name: "a.stl", x: 50.0, y: 40.0 }
+    order.objects[0].bodies[0].filament = filament
+    let f = parts_file()?
+    error_message(try f.compose(order, [parts_files([], [mesh_xml(test_block(76.0, 7.0))]), parts_files([], [])], filaments_example()?, nozzles_machine(7)?, ARRANGED_BED))
+}
+
+test "a plate with two filaments and no space for a tower is an error" {
+    assert compose_large(2)? == "plate 1 has 2 filaments, and it has no free square of 40 mm for the prime tower; put fewer parts on the plate"
+}
+
+test "a plate with one filament needs no space for a tower" { assert compose_large(1)? == "ok" }
+
+test "an unknown setting of a filament is an error" {
+    let order = compose_order()?
+    order.filaments[1].settings.set_text("fann", "1")
+    assert error_message(try compose_file(order)) == "the filament 'black': the slicer has no setting 'fann'"
+}
+
+test "a project does not have the plate pictures of the slicer" { assert !compose_file(compose_order()?)?.has("Metadata/plate_1.png") }
+
+test "a project has the name of each plate" {
+    let root = parse_xml(compose_file(compose_plates()?)?.bytes(MODEL_SETTINGS)?[..], "x")?
+    assert [p.metadata("plater_name") ?? "-" for p in root.children if p.name == "plate"] == ["colors", ""]
+}
+
+test "the center of a part with its bodies is at the position of the plate" {
+    let b = mesh_box(compose_file(compose_plates()?)?.meshes()?[0].1)
+    assert is_near((b[0] + b[3]) / 2.0, 30.0) && is_near((b[1] + b[4]) / 2.0, 30.0)
+}
+
+test "the filaments of a part include the filaments of its bodies" { assert used_filaments(compose_order()?.objects[0], [], test_filaments()?) == [1, 2] }
+
+test "the filaments of a part include the filaments of its paint" { assert used_filaments(compose_order()?.objects[1], [0, 1, 0], test_filaments()?) == [1, 2] }
+
+test "a mixture uses its two components and not its own number" {
+    let o = OrderObject { filament: 3, bodies: [], ..compose_order()?.objects[0].clone() }
+    assert used_filaments(o, [], test_filaments()?) == [1, 2]
+}
+
+test "a modifier adds no filament" {
+    let o = OrderObject { filament: 1, bodies: [parts_bodies()?[1].clone()], ..compose_order()?.objects[0].clone() }
+    assert used_filaments(o, [], test_filaments()?) == [1]
+}
+
+test "the boxes of a mesh are relative to the corner of its plate" {
+    let boxes: Vec<Bed> = []
+    add_boxes(mut boxes, test_block(10.0, 120.0), (120.0, 0.0))
+    assert boxes.len() == 12 && boxes[0].x0 == 0.0 && boxes[0].x1 == 10.0
+}
+
+/// The message for the parts of `compose_order` on one plate, if `b.stl` has these settings, and the print has these settings. For the tests.
+priv fn compose_heights(filament: u64, part: str, print: str) -> str fails { Error } {
+    let order = compose_order()?
+    order.plates = [PlateSpots { spots: [PlateSpot { name: "a.stl", x: 20.0, y: 20.0 }, PlateSpot { name: "b.stl", x: 40.0, y: 20.0 }] }]
+    order.objects[1].settings = test_fields(part)?
+    if filament == 1 { order.objects[0].bodies = [] }
+    order.objects[1].filament = filament
+    let f = parts_file()?
+    let s = print_settings(f)?
+    s.update(test_fields(print)?)
+    f.put(PROJECT_SETTINGS, std.bytes.of_str(s.text())[..])?
+    let a: Vec<Vec<u8>> = if filament == 1 { [] } else { [mesh_xml(test_block(4.0, 7.0))] }
+    error_message(try f.compose(order, [parts_files([], a), parts_files([], [])], filaments_example()?, nozzles_machine(7)?, Bed { x0: 0.0, y0: 0.0, x1: 256.0, y1: 256.0 }))
+}
+
+test "two layer heights on a plate with a prime tower are an error" {
+    assert compose_heights(2, "{\"layer_height\": \"0.12\"}", "{}")? == "plate 1 has some filaments, and a.stl and b.stl have different layer heights; put them on different plates, or give them the same layer_height"
+}
+
+test "a part can name the layer height of the print on a plate with a prime tower" { assert compose_heights(2, "{\"layer_height\": \"0.20\"}", "{}")? == "ok" }
+
+test "two layer heights on a plate with one filament are correct" { assert compose_heights(1, "{\"layer_height\": \"0.12\"}", "{}")? == "ok" }
+
+test "two layer heights are correct if the print has no prime tower" { assert compose_heights(2, "{\"layer_height\": \"0.12\"}", "{\"enable_prime_tower\": \"0\"}")? == "ok" }

@@ -42,11 +42,24 @@ priv fn facts_text(f: PageFacts) -> str {
     out.push("| Filament (${f.build.rubric.materia.name}, solid volume, 100 % infill) | ${fixed(f.bom.grams(), 1)} g |\n")
     out.push("| Cost of the parts | ${dollars(f.bom.total())} |\n")
     for e in f.build.aspect.values { out.push("| ${e.key} | ${plain(e.value)} |\n") }
-    if f.build.print is .Some(p) && p.times is .Some(t) {
+    if !f.build.prints.is_empty() { out.push(prints_text(f.build.prints)) } else if f.build.print is .Some(p) && p.times is .Some(t) {
         out.push("| Print time (${f.build.rubric.manifestation.printer}) | ${t.text()} |\n| Filament from the slicer | ${fixed(t.grams, 1)} g |\n")
     }
     let unpriced = f.bom.unpriced()
     if !unpriced.is_empty() { out.push("\n> These parts have no price: ${std.text.join(unpriced, ", ")}.\n") }
+    out
+}
+
+/// The rows for the print files of the function `prints`. With two or more prints, each row has the name of the file.
+priv fn prints_text(prints: Vec<PrintMade>) -> str {
+    let out = ""
+    for p in prints {
+        let .Some(t) = p.report.times else { continue }
+        let file = if prints.len() > 1 { ", `${p.path}`" } else { "" }
+        let uses = std.text.join(["${u.name} ${fixed(u.grams, 1)} g" for u in p.report.filaments], ", ")
+        out.push("| Print time (${p.report.printer}$file) | ${t.text()} |\n")
+        out.push("| Filament from the slicer${if file.is_empty() { "" } else { " (`${p.path}`)" }} | ${fixed(t.grams, 1)} g${if p.report.filaments.len() > 1 { " ($uses)" } else { "" }} |\n")
+    }
     out
 }
 
@@ -175,6 +188,28 @@ test "the specifications have the time and the filament of the slicer" {
         f.build.print = .Some(PrintReport { backend: "fake", times: .Some(times), layers: Layers { first: 0.2, height: 0.2 } })
         assert facts_text(f).contains("| Print time (P) | 1 h 5 min |\n| Filament from the slicer | 5.8 g |\n")
     }
+}
+
+/// A print of the function `prints` with two filaments. For the tests.
+priv fn text_print(path: str) -> PrintMade {
+    let times = SliceTimes { seconds: 3900.0, grams: 5.75, plates: 2 }
+    let filaments: Vec<FilamentUse> = [FilamentUse { name: "yellow", grams: 5.0 }, FilamentUse { name: "black", grams: 0.75 }]
+    PrintMade { path: path.clone(), report: PrintReport { backend: "fake", printer: "P", filaments, times: .Some(times), layers: Layers { first: 0.2, height: 0.2 } } }
+}
+
+test "the specifications have the mass of each filament of a print" {
+    assert prints_text([text_print("print/x.3mf")]) == "| Print time (P) | 1 h 5 min |\n| Filament from the slicer | 5.8 g (yellow 5.0 g, black 0.8 g) |\n"
+}
+
+test "the specifications have the name of each print file if there are two or more" {
+    let text = prints_text([text_print("print/a.3mf"), text_print("print/b.3mf")])
+    assert text.contains("| Print time (P, `print/a.3mf`) | 1 h 5 min |") && text.contains("| Filament from the slicer (`print/b.3mf`) | 5.8 g")
+}
+
+test "a print that is not sliced has no rows in the specifications" {
+    let p = text_print("print/a.3mf")
+    p.report.times = .None
+    assert prints_text([p]).is_empty()
 }
 
 test "the page text has links to the files of the bill of materials" {

@@ -27,7 +27,7 @@ pub layer Familiar.Fake: Familiar needs { std.sys.Fs } {
         let pauses = [PlatePause { plate: 1, z: pause_height(s.top, Layers { first: 0.2, height: 0.2 }), items: [s.item.clone()] } for s in order.stops]
         // the slicer for the tests does not know the setting `unknown`
         let ignored: Vec<IgnoredSetting> = [IgnoredSetting { key: k.clone(), value: "None" } for k in order.settings.keys() if k == "unknown"]
-        PrintReport { backend: "fake", slicer: "Fake Slicer", settings: "0.2 mm layers", ignored, pauses, layers: Layers { first: 0.2, height: 0.2 }, times: if order.slice { .Some(SliceTimes { seconds: 60.0, grams: 1.0, plates: 1 }) } else { .None } }
+        PrintReport { backend: "fake", slicer: "Fake Slicer", settings: "0.2 mm layers", ignored, pauses, filaments: [FilamentUse { name: f.name.clone(), grams: 1.0 } for f in order.filaments], printer: if order.filaments.is_empty() { "" } else { order.printer.clone() }, layers: Layers { first: 0.2, height: 0.2 }, times: if order.slice { .Some(SliceTimes { seconds: 60.0, grams: 1.0, plates: 1 }) } else { .None } }
     }
     // the bed is 256 x 256 mm
     fn print_bed(order: BedOrder) -> Bed fails { Error } { Bed { x0: 0.0, y0: 0.0, x1: 256.0, y1: if order.printer.is_empty() { 0.0 } else { 256.0 } } }

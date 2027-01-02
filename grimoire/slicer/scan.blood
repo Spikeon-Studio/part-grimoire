@@ -12,6 +12,8 @@ priv struct Part {
 priv struct ModelObject {
     priv id: str
     priv mesh: badbloodcad.Mesh
+    /// The filament of each triangle that has a paint, and 0 for the other triangles.
+    priv paint: Vec<u64> = []
     priv parts: Vec<Part>
 }
 
@@ -46,7 +48,10 @@ priv fn scan_model(bytes: [u8]) -> Model fails { xml.Error } {
         else if t.named(b, "item") { out.build.push(part_of(t, b)) }
         else if out.objects.is_empty() { continue }
         else if t.named(b, "vertex") { for k in ["x", "y", "z"] { out.objects[last].mesh.points.push(std.num.parse_f64(value_of(t, b, k)) ?? 0.0) } }
-        else if t.named(b, "triangle") { for k in ["v1", "v2", "v3"] { out.objects[last].mesh.triangles.push(std.num.parse_u64(value_of(t, b, k)) ?? 0) } }
+        else if t.named(b, "triangle") {
+            for k in ["v1", "v2", "v3"] { out.objects[last].mesh.triangles.push(std.num.parse_u64(value_of(t, b, k)) ?? 0) }
+            out.objects[last].paint.push(painted_filament(value_of(t, b, "paint_color")))
+        }
         else if t.named(b, "component") { out.objects[last].parts.push(part_of(t, b)) }
     }
     out

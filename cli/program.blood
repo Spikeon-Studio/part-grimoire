@@ -9,6 +9,8 @@ pub struct Plan {
     pub has_ritual: bool
     /// True if the chapter has figures for the guide.
     pub has_figures: bool
+    /// True if the chapter describes its print files.
+    pub has_prints: bool = false
     pub axes: Vec<grimoire.Axis>
     pub is_exact: bool
 }
@@ -20,6 +22,7 @@ pub fn page_program(p: Plan) -> str {
     let more = if values.is_empty() { "" } else { ", $values" }
     let ritual = "${p.namespace_name}.ritual(parts$more)?"
     let figures = "${p.namespace_name}.figures(parts$more)?"
+    let prints = "${p.namespace_name}.prints(parts$more)?"
     """
     /// The command `part-grimoire cast` wrote this program.
     namespace grimoire_page
@@ -50,7 +53,8 @@ pub fn page_program(p: Plan) -> str {
             job.start_ritual(parts)?
             let ritual = make_ritual(parts, aspect)?
             let figures: Vec<(str, grimoire.Figure)> = if job.wants_figures() { make_figures(parts, aspect)? } else { [] }
-            job.finish(parts, ritual, figures)?
+            let prints: Vec<grimoire.Print> = if job.wants_prints() { make_prints(parts, aspect)? } else { [] }
+            job.finish(parts, ritual, figures, prints)?
         }
     }
 
@@ -64,6 +68,10 @@ pub fn page_program(p: Plan) -> str {
 
     priv fn make_figures(parts: grimoire.Talismans, aspect: grimoire.Aspect) -> Vec<(str, grimoire.Figure)> needs { badbloodcad.Kernel, grimoire.Files, grimoire.Remixes } fails { grimoire.Error, badbloodcad.Error } {
         ${if p.has_figures { figures } else { "[]" }}
+    }
+
+    priv fn make_prints(parts: grimoire.Talismans, aspect: grimoire.Aspect) -> Vec<grimoire.Print> needs { badbloodcad.Kernel, grimoire.Files, grimoire.Remixes } fails { grimoire.Error, badbloodcad.Error } {
+        ${if p.has_prints { prints } else { "[]" }}
     }
 
     """
@@ -198,3 +206,12 @@ test "the manifest of the page program uses the package of the chapter" { assert
 test "the manifest of the page program has the capabilities for files, texts, and the scheduler" {
     assert page_manifest("demo").contains("caps: [.Fs, .Stdio, .Env, .Clock, .Scheduler]")
 }
+
+/// The program of a chapter with the function `prints` and the axis `n`. For the tests.
+priv fn program_prints(has_prints: bool) -> str { page_program(Plan { namespace_name: "demo", has_ritual: true, has_figures: false, has_prints, axes: test_axes("n=[1]"), is_exact: true }) }
+
+test "the page program gives the parts and the value of each axis to `prints`" { assert program_prints(true).contains("    demo.prints(parts, n: aspect.int(\"n\")?)?\n") }
+
+test "the page program of a chapter without prints has an empty list of prints" { assert !program_prints(false).contains("demo.prints") && program_prints(false).contains("fails { grimoire.Error, badbloodcad.Error } {\n    []\n}\n") }
+
+test "the page program makes the prints only if the page has print files" { assert program_prints(true).contains("if job.wants_prints() { make_prints(parts, aspect)? }") }

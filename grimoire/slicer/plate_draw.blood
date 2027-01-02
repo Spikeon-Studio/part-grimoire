@@ -7,17 +7,20 @@ priv const PLATE_CAMERA: (f64, f64) = (25.0, 30.0)
 priv const PLATE_TOP: (f64, f64) = (0.0, 90.0)
 
 /// The five pictures of a plate: the path and the bytes of each file.
-priv fn plate_pictures(meshes: Vec<badbloodcad.Mesh>, color: str, number: str) -> Vec<(str, Vec<u8>)> fails { Error, badbloodcad.Error } {
-    let figures = [Body { name: "", mesh: m.clone(), color: color.clone() } for m in meshes]
+priv fn plate_pictures(objects: Vec<PlateObject>, number: str) -> Vec<(str, Vec<u8>)> fails { Error, badbloodcad.Error } {
+    let figures: Vec<Body> = []
+    for o in objects { for (mesh, color) in o.pieces { figures.push(Body { name: "", mesh: mesh.clone(), color: color.clone() }) } }
     let scene = Scene { items: [Placed { figure: i } for i in 0..figures.len()] }
     let points = scene_points(figures, [scene.clone()])
     let options = ViewOptions { size: PLATE_SIZE.to_f64(), square: true, margin: 0.08 }
     let (front, above) = (view_of(points, PLATE_CAMERA, options), view_of(points, PLATE_TOP, options))
     let style = Style { lines: false }
     let plate = draw(figures, scene, front, style)?
-    let flat = draw(figures, scene, front, Style { edge_color: color.clone(), ..style.clone() })?
+    let flat = draw(figures, scene, front, Style { edge_color: figures[0].color.clone(), ..style.clone() })?
     let top = draw(figures, scene, above, style)?
-    let pick = pick_picture(figures, scene, front)?
+    // a click on a body selects the complete object
+    let wholes = [Body { name: "", mesh: o.mesh.clone(), color: "#000000" } for o in objects]
+    let pick = pick_picture(wholes, Scene { items: [Placed { figure: i } for i in 0..wholes.len()] }, front)?
     let out: Vec<(str, Vec<u8>)> = [(small_path(number), png_bytes(resize(plate, SMALL_PLATE, SMALL_PLATE)?)?)]
     let pictures: Vec<Picture> = [plate, flat, top, pick]
     for i in 0..4u64 { out.push((picture_path(PLATE_PICTURES[i].1, number), png_bytes(pictures[i])?)) }
@@ -38,7 +41,7 @@ priv fn pick_picture(figures: Vec<Body>, scene: Scene, view: View) -> Picture fa
 }
 
 /// The pictures of the plate 7 with a block of 10 mm. For the tests.
-priv fn plate_drawn(color: str) -> Vec<(str, Vec<u8>)> fails { Error, badbloodcad.Error } { plate_pictures([test_block(10.0, 0.0)], color, "7")? }
+priv fn plate_drawn(color: str) -> Vec<(str, Vec<u8>)> fails { Error, badbloodcad.Error } { plate_pictures([PlateObject { mesh: test_block(10.0, 0.0), pieces: [(test_block(10.0, 0.0), color.clone())] }], "7")? }
 
 test "the small picture of a plate has a width of 128 pixels" {
     let p = plate_drawn("#ff0000")?
@@ -51,7 +54,7 @@ test "the large pictures of a plate have a width of 512 pixels" {
 }
 
 test "a plate with two objects has five pictures" {
-    let p = plate_pictures([test_block(10.0, 0.0), test_block(10.0, 30.0)], "#ff0000", "1")?
+    let p = plate_pictures([plain_object(10.0, 0.0), plain_object(10.0, 30.0)], "1")?
     assert p.len() == 5
 }
 
@@ -87,4 +90,23 @@ test "the pick picture has no color that is not the number of an object" {
 test "the pick picture has the width and the height of its view" {
     let pick = plate_pick()?
     assert pick.width == 64 && pick.height == 64
+}
+
+/// The pictures of one object that has a red block and a blue block. For the tests.
+priv fn plate_two_colors() -> Vec<(str, Vec<u8>)> fails { Error, badbloodcad.Error } {
+    let (a, b) = (test_block(10.0, 0.0), test_block(10.0, 20.0))
+    let mesh = badbloodcad.Mesh { points: a.points.clone(), triangles: a.triangles.clone() }
+    for v in b.points { mesh.points.push(v) }
+    for t in b.triangles { mesh.triangles.push(8 + t) }
+    plate_pictures([PlateObject { mesh, pieces: [(a, "#ff0000"), (b, "#0000ff")] }], "1")?
+}
+
+test "a plate picture has the color of each filament" {
+    let top = read_picture(plate_two_colors()?[3].1[..], "top")?
+    assert count_colors(top, [100, 0, 0], [255, 60, 60]) > 1000 && count_colors(top, [0, 0, 100], [60, 60, 255]) > 1000
+}
+
+test "the pick picture has one color for an object with two filaments" {
+    let pick = read_picture(plate_two_colors()?[4].1[..], "pick")?
+    assert count_colors(pick, [1, 0, 0], [1, 0, 0]) > 50 && count_colors(pick, [2, 0, 0], [2, 0, 0]) == 0
 }

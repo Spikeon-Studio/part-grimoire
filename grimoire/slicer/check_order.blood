@@ -1,0 +1,29 @@
+/// The checks of an order from the function `prints`, before the slicer starts.
+namespace grimoire
+
+/// Stop if the printer can not print the filaments of the order. `machine` has the settings of the printer.
+pub fn check_filaments(order: PrintOrder, machine: Fields) fails { Error } {
+    if order.slicer != "bambu" { fail Error { message: "the function `prints` needs the familiar 'bambu', and the rubric has ${quoted(order.slicer)}" } }
+    for f in order.filaments {
+        if !f.mix.is_empty() && nozzle_count(machine) < 2 { fail Error { message: "the mixture ${quoted(f.name)} needs a printer with more than one nozzle, and ${order.printer} has only one" } }
+    }
+}
+
+/// The message for the filaments of `test_filaments` on a printer with this number of nozzles. For the tests.
+priv fn filaments_message(slicer: str, count: u64) -> str fails { Error } {
+    let order = PrintOrder { slicer: slicer.clone(), filaments: test_filaments()?, ..test_order() }
+    message_of(try check_filaments(order, test_fields("{\"extruder_max_nozzle_count\": [\"$count\"]}")?))
+}
+
+test "a printer with some nozzles can print a mixture" { assert filaments_message("bambu", 2)? == "ok" }
+
+test "a mixture on a printer with one nozzle is an error" {
+    assert filaments_message("bambu", 1)? == "the mixture 'shade' needs a printer with more than one nozzle, and Printer A has only one"
+}
+
+test "a printer with one nozzle can print two filaments" {
+    let order = PrintOrder { filaments: test_filaments()?[..2].to_vec(), ..test_order() }
+    check_filaments(order, Fields.new())?
+}
+
+test "a print from the function `prints` needs Bambu Studio" { assert filaments_message("anycubic", 7)? == "the function `prints` needs the familiar 'bambu', and the rubric has 'anycubic'" }

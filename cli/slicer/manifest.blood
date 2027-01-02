@@ -3,6 +3,7 @@ namespace grimoire_cli
 
 /// Make the print files for the STL files in `folder`. The print files go to the same folder.
 pub fn SlicerProgram.manifest(p: SlicerProgram, order: grimoire.PrintOrder, folder: str) -> grimoire.PrintReport needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { grimoire.Error } {
+    if !order.filaments.is_empty() { return p.compose(order, folder)? }
     for name in order.parts { check_part(name)? }
     let presets = p.presets()?
     let s = grimoire.slicer_settings(presets, order)?
@@ -53,7 +54,7 @@ priv fn check_kept(plates: Vec<grimoire.PlateSpots>, made: Vec<grimoire.PlateTim
 }
 
 /// Run the slicer, and read the file that it made.
-priv fn SlicerProgram.make_file(p: SlicerProgram, args: Vec<str>, folder: str, path: str, message: str) -> grimoire.PrintFile needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { grimoire.Error } {
+pub fn SlicerProgram.make_file(p: SlicerProgram, args: Vec<str>, folder: str, path: str, message: str) -> grimoire.PrintFile needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { grimoire.Error } {
     // an old file must not look like a new file
     try { if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? } } catch { e => fail grimoire.Error { message: "can not remove $path: $e" } }
     let r = p.run(args, folder)?

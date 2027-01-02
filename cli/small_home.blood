@@ -36,6 +36,8 @@ priv const SMALL_GRIMOIRE: str = """
 
     pub struct Figure { pub size: u64 }
 
+    pub struct Print { pub name: str }
+
     pub service Familiar { fn name() -> str; }
 
     pub layer Familiar.Parent: Familiar { fn name() -> str { "" } }
@@ -63,7 +65,9 @@ priv const SMALL_GRIMOIRE: str = """
 
     pub fn Job.wants_figures(j: Job) -> bool { j.words[5] == "page" }
 
-    pub fn Job.finish(j: Job, t: Talismans, r: Ritual, figures: Vec<(str, Figure)>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error } {
+    pub fn Job.wants_prints(j: Job) -> bool { false }
+
+    pub fn Job.finish(j: Job, t: Talismans, r: Ritual, figures: Vec<(str, Figure)>, prints: Vec<Print>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error } {
         let limits: Option<Vec<u8>> = try std.sys.Fs.read("/proc/self/limits")
         let memory = ""
         for line in std.text.from_utf8_lossy(limits ?? []).split("\\n") {

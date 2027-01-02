@@ -67,6 +67,8 @@ profiles = "/opt/bambu-studio/resources/profiles"
 
 The environment variable `PART_GRIMOIRE_FAMILIAR` overrides the backend of the settings file.
 
+A new printer is only in a new version of Bambu Studio. If the first backend does not have the printer, part-grimoire uses the next backend that has it. For example, the Docker image does not have the P3C, but the Flatpak app 2.9 has it. If you selected a backend, part-grimoire uses only that backend.
+
 ## Profiles (lore)
 
 Bambu Studio has profiles for machines (printers), processes (print settings), and filaments. `part-grimoire lore` lists them:
@@ -88,7 +90,7 @@ The `docker` backend copies the profiles out of the image one time, into `~/.cac
 
 ## The manifestation settings
 
-The `[manifestation]` table of the rubric controls the print files:
+The `[manifestation]` table of the rubric controls the print files. It makes one print project with one filament. For two or more filaments, modifiers, or settings for one part, write [the function `prints`](prints.md).
 
 ```toml
 [manifestation]
@@ -151,6 +153,8 @@ latch = [60, 128, 90]
 
 The first two values are the center of the talisman, in mm from the front left corner of the bed. A third value turns the talisman about the vertical axis, in degrees. The bottom of the talisman in the incantation goes on the bed, so make each talisman in its print orientation.
 
+If the incantation has the function `prints`, give the positions in [`PrintPlate`](prints.md#printplate) and not in the rubric.
+
 The cast stops with an error if:
 
 - a talisman has no position,
@@ -169,6 +173,8 @@ The cast knows the dimensions of the bed from the profile of the printer. It doe
 ![The tool paths of the sliced plate of the cable-clip example.](https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/main/docs/assets/figures/plate.png)
 
 *The tool paths of the sliced plate of the cable-clip example.*
+
+With the function `prints`, each print has its own project and its own sliced file. See [The files and the record](prints.md#the-files-and-the-record).
 
 The page text gives the print time and the filament weight from the slicer.
 
