@@ -1,0 +1,122 @@
+/// The steps of a spec. A node names its parts by their numbers, so all the nodes are in one list.
+namespace spec
+
+@derive(Copy, Eq)
+pub enum BinaryOp { Add, Subtract, Multiply, Divide, FloorDivide, Remainder, Power, And, Or, Xor, Matrix }
+
+@derive(Copy, Eq)
+pub enum UnaryOp { Minus, Plus, Not, Invert }
+
+@derive(Copy, Eq)
+pub enum CompareOp { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual, In, NotIn, Is, IsNot }
+
+/// A part of the list `Code.links`.
+@derive(Copy)
+pub struct Links {
+    pub start: u64
+    pub end: u64
+}
+
+@derive(Copy)
+pub enum Node {
+    /// No node, for example the start of the slice `a[:5]`.
+    Absent
+    Constant(Value)
+    Name(u64)
+    /// A list, a tuple, or a set.
+    Sequence(Links)
+    /// `*a`
+    Spread(u64)
+    Binary(BinaryOp, u64, u64)
+    Unary(UnaryOp, u64)
+    All(Links)
+    Any(Links)
+    /// The first value. Then an operator and a value, for each comparison.
+    Compare(u64, Links)
+    Operator(CompareOp)
+    /// The test, the value if it is true, and the other value.
+    Choice(u64, u64, u64)
+    /// `a[b]`
+    Subscript(u64, u64)
+    /// The start, the end, and the step.
+    Slice(u64, u64, u64)
+    /// A key and a value for each entry. The key is `Absent` for `**a`.
+    Table(Links)
+    /// The parts of an f-string.
+    Join(Links)
+    /// A value and the node of its format.
+    Format(u64, u64)
+    /// The value for each turn of the loops.
+    Each(u64, Links)
+    /// The key and the value for each turn of the loops.
+    EachPair(u64, u64, Links)
+    /// The names, the list, and the tests of a loop in an expression.
+    Loop(u64, u64, Links)
+    /// The value and the number of the name.
+    Attribute(u64, u64)
+    Call(u64, Links)
+    Keyword(u64, u64)
+    /// `**a` in a call.
+    SpreadTable(u64)
+    /// An expression with its text, for the messages.
+    Expression(u64, u64)
+    /// An expression that this version can not read. The number names the message.
+    Unreadable(u64)
+
+    Block(Links)
+    /// The names and the value.
+    Let(u64, u64)
+    /// Add the value to the variable `part`, or cut it from the variable.
+    Change(BinaryOp, u64)
+    For(u64, u64, u64)
+    If(u64, u64, u64)
+    Do(u64)
+    /// The name of the kernel, and the block.
+    Engine(u64, u64)
+    Break
+    Continue
+    Return(u64)
+    Stop(u64)
+    /// The block, the number of the name for the message, and the block after an error.
+    Try(u64, Option<u64>, u64)
+    /// The name, the value, and true if a second output with the same name has no effect.
+    Emit(u64, u64, bool)
+    /// A statement that this version does not have. The number names the statement.
+    Unknown(u64)
+}
+
+pub struct Code {
+    priv nodes: Vec<Node>
+    priv links: Vec<u64>
+}
+
+pub fn Code.new() -> Code { Code { nodes: [], links: [] } }
+
+pub fn Code.add(mut c: Code, node: Node) -> u64 {
+    c.nodes.push(node)
+    c.nodes.len() - 1
+}
+
+pub fn Code.link(mut c: Code, parts: Vec<u64>) -> Links {
+    let start = c.links.len()
+    for p in parts { c.links.push(p) }
+    Links { start, end: c.links.len() }
+}
+
+pub fn Code.node(c: Code, at: u64) -> Node { c.nodes[at] }
+pub fn Code.linked(c: Code, at: u64) -> u64 { c.links[at] }
+
+test "the links of two nodes are two parts of one list" {
+    let c = Code.new()
+    let a = c.link([4, 5])
+    let b = c.link([6])
+    assert a.end == b.start
+    assert c.linked(b.start) == 6
+}
+
+test "add gives the number of the node" {
+    let c = Code.new()
+    let first = c.add(.Absent)
+    let second = c.add(.Break)
+    assert second == first + 1
+}

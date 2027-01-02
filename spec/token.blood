@@ -1,0 +1,180 @@
+/// The words of an expression.
+namespace spec
+
+@derive(Copy, Eq)
+pub enum TokenKind { Name, Whole, Number, Text, Template, Sign, End }
+
+pub struct Token {
+    pub kind: TokenKind
+    /// The name, the digits, the text without its quotes, or the sign.
+    pub text: str
+}
+
+/// The long signs are before the short signs.
+priv const SIGNS: [str; 30] = [
+    "...", "**", "//", "<=", ">=", "==", "!=", "<", ">", "(", ")", "[", "]", "{", "}", ",", ":", ".", "+", "-", "*", "/", "%",
+    "@", "&", "|", "^", "~", "=", ";",
+]
+
+priv fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 128 }
+
+pub fn tokens(text: str) -> Vec<Token> fails { Error } {
+    let out: Vec<Token> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let c = text.byte(at)
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+            at += 1
+            continue
+        }
+        let (token, end) = token_at(text, at)?
+        out.push(token)
+        at = end
+    }
+    out.push(Token { kind: .End, text: "" })
+    out
+}
+
+priv fn token_at(text: str, at: u64) -> (Token, u64) fails { Error } {
+    let c = text.byte(at)
+    let next: u8 = if at + 1 < text.len() { text.byte(at + 1) } else { 0 }
+    if c == '\'' || c == '"' { return text_at(text, at)? }
+    if c == 'f' && (next == '\'' || next == '"') { return template_at(text, at + 1)? }
+    if is_digit(c) || (c == '.' && is_digit(next)) { return number_at(text, at) }
+    if is_letter(c) {
+        let end = at
+        while end < text.len() && (is_letter(text.byte(end)) || is_digit(text.byte(end))) { end += 1 }
+        return (Token { kind: .Name, text: text[at..end].clone() }, end)
+    }
+    for sign in SIGNS {
+        if at + sign.len() <= text.len() && std.text.is_char_boundary(text, at + sign.len()) && text[at..at + sign.len()] == sign {
+            return (Token { kind: .Sign, text: sign.clone() }, at + sign.len())
+        }
+    }
+    fail .Bad { message: "the expression \"$text\" has an unknown sign at position $at" }
+}
+
+priv fn number_at(text: str, at: u64) -> (Token, u64) {
+    let end = at
+    let is_whole = true
+    while end < text.len() {
+        let c = text.byte(end)
+        if is_digit(c) || c == '_' { end += 1 } else if c == '.' {
+            is_whole = false
+            end += 1
+        } else if (c == 'e' || c == 'E') && end + 1 < text.len() {
+            let sign = text.byte(end + 1)
+            let first = if sign == '-' || sign == '+' { end + 2 } else { end + 1 }
+            if first >= text.len() || !is_digit(text.byte(first)) { break }
+            is_whole = false
+            end = first
+        } else { break }
+    }
+    (Token { kind: if is_whole { .Whole } else { .Number }, text: text[at..end].clone().replace("_", "") }, end)
+}
+
+/// The text between two quotes.
+priv fn text_at(text: str, at: u64) -> (Token, u64) fails { Error } {
+    let quote = text.byte(at)
+    let end = at + 1
+    while end < text.len() && text.byte(end) != quote { end += if text.byte(end) == '\\' { 2 } else { 1 } }
+    if end >= text.len() { fail .Bad { message: "the expression \"$text\" has a text with no end" } }
+    (Token { kind: .Text, text: unescaped(text[at + 1..end].clone())? }, end + 1)
+}
+
+/// An f-string. The result has the raw text, because the parts between `{` and `}` are expressions.
+priv fn template_at(text: str, at: u64) -> (Token, u64) fails { Error } {
+    let quote = text.byte(at)
+    let end = at + 1
+    let depth: u64 = 0
+    while end < text.len() {
+        let c = text.byte(end)
+        if c == quote && depth == 0 { return (Token { kind: .Template, text: text[at + 1..end].clone() }, end + 1) }
+        if c == '{' { depth += 1 }
+        if c == '}' && depth > 0 { depth -= 1 }
+        end += if c == '\\' { 2 } else { 1 }
+    }
+    fail .Bad { message: "the expression \"$text\" has an f-string with no end" }
+}
+
+/// The text after the change of `\n`, `\t`, `\\`, and the quotes.
+pub fn unescaped(text: str) -> str fails { Error } {
+    if !text.contains("\\") { return text.clone() }
+    let out = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let end = text.find_from("\\", at) ?? text.len()
+        out.push(text[at..end])
+        if end == text.len() { break }
+        if end + 1 >= text.len() { fail .Bad { message: "the text \"$text\" ends with a \\" } }
+        let (letter, size): (str, u64) = match text.byte(end + 1) {
+            'n' => ("\n", 2)
+            't' => ("\t", 2)
+            'r' => ("\r", 2)
+            '\\' => ("\\", 2)
+            '\'' => ("'", 2)
+            '"' => ("\"", 2)
+            'u' if end + 6 <= text.len() => (letter_of(text[end + 2..end + 6].clone())?, 6)
+            _ => fail .Missing { name: "the sign after \\ in \"$text\"" }
+        }
+        out.push(letter)
+        at = end + size
+    }
+    out
+}
+
+/// The letter with this number in base 16.
+priv fn letter_of(digits: str) -> str fails { Error } {
+    let n: u32 = 0
+    for i in 0..digits.len() {
+        let c = digits.byte(i)
+        let digit: u8 = if is_digit(c) { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else {
+            fail .Bad { message: "\\u$digits is not a letter" }
+        }
+        n = n * 16 + digit.to_u32()
+    }
+    let bytes: Vec<u8> = []
+    bytes.push_scalar(n)
+    bytes.to_str() catch { std.Malformed { .. } => fail .Bad { message: "\\u$digits is not a letter" } }
+}
+
+/// The words with a space between them. For the tests.
+priv fn words(text: str) -> str fails { Error } { std.text.join([t.text.clone() for t in tokens(text)?], " ") }
+
+test "the signs with two characters are one word" { assert words("a**2//b<=c")? == "a ** 2 // b <= c " }
+
+test "a number keeps its digits and its exponent" {
+    assert words("1.5e-3+.5-2e6")? == "1.5e-3 + .5 - 2e6 "
+    assert tokens("12")?[0].kind == .Whole
+    assert tokens("12.")?[0].kind == .Number
+    assert tokens("1e3")?[0].kind == .Number
+}
+
+test "the method of a number is not its exponent" { assert words("2 if e else 3")? == "2 if e else 3 " }
+
+test "a text has no quotes, and its quotes inside are correct" {
+    let t = tokens(r"'a\'b'")?
+    assert t[0].kind == .Text
+    assert t[0].text == "a'b"
+}
+
+test "a text can have a letter by its number" { assert tokens(r"'\u00e9'")?[0].text == "é" }
+
+test "an f-string keeps the expression between its brackets" {
+    let t = tokens("f'{d['x']:.1f} mm' + 'a'")?
+    assert t[0].kind == .Template
+    assert t[0].text == "{d['x']:.1f} mm"
+    assert t[1].text == "+"
+}
+
+test "a name that starts with f is not an f-string" { assert words("fn(f)")? == "fn ( f ) " }
+
+test "an unknown sign is an error" {
+    let t = words("a ? b") catch { e => e.text() }
+    assert t == "the expression \"a ? b\" has an unknown sign at position 2"
+}
+
+test "a text with no end is an error" {
+    let t = words("'abc") catch { e => e.text() }
+    assert t == "the expression \"'abc\" has a text with no end"
+}

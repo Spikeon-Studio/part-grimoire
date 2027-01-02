@@ -1,0 +1,141 @@
+/// The functions that a program adds to the specs, and the arguments of a function.
+namespace spec
+
+/// All that a spec can use. `Library` gives the functions of the program that runs the spec.
+pub bundle World = { badbloodcad.Kernel, badbloodcad.Engine, Library, std.sys.Fs }
+
+pub service Library {
+    /// The value of a name, for example `shapes` or `shapes.slab`. A group is `.Space`, and a function is `.Library`. Each of
+    /// them has the number of the name in the heap. None: the library does not have the name.
+    fn find(name: str, mut heap: Heap) -> Option<Value>;
+    fn call(name: str, mut heap: Heap, args: Arguments) -> Value fails { Error, badbloodcad.Error };
+}
+
+/// No more functions.
+pub layer Library.None: Library {
+    fn find(name: str, mut heap: Heap) -> Option<Value> { .None }
+    fn call(name: str, mut heap: Heap, args: Arguments) -> Value fails { Error, badbloodcad.Error } {
+        fail .Missing { name: name.clone() }
+    }
+}
+
+pub struct Arguments {
+    pub values: Vec<Value>
+    pub names: Vec<(str, Value)>
+}
+
+/// The arguments of a function by their names.
+pub struct Bound {
+    priv function: str
+    priv names: Vec<str>
+    priv values: Vec<Option<Value>>
+}
+
+/// Give each argument its name. An unknown name and a name with two values are errors.
+pub fn Arguments.bind(a: Arguments, function: str, names: Vec<str>) -> Bound fails { Error } {
+    if a.values.len() > names.len() {
+        fail .Bad { message: "$function() takes ${names.len()} arguments, not ${a.values.len()}" }
+    }
+    let values: Vec<Option<Value>> = [if i < a.values.len() { .Some(a.values[i]) } else { .None } for i in 0..names.len()]
+    for (name, value) in a.names {
+        let at = names.index_of(name) catch { NotFound { .. } => fail .Bad { message: "$function() has no argument $name" } }
+        if values[at].is_some() { fail .Bad { message: "$function() got two values for $name" } }
+        values[at] = .Some(value)
+    }
+    Bound { function: function.clone(), names: names.clone(), values }
+}
+
+priv fn Bound.what(b: Bound, name: str) -> str { "$name of ${b.function}()" }
+
+/// The value that the spec gives. None is the same as no value.
+/// The value of an argument. An argument with the value `None` is the same as no argument.
+pub fn Bound.value(b: Bound, name: str) -> Option<Value> {
+    if b.given(name) is .Some(v) { if v is .Nothing { .None } else { .Some(v) } } else { .None }
+}
+
+/// The value of an argument, which can also be `None`.
+pub fn Bound.given(b: Bound, name: str) -> Option<Value> {
+    let at = b.names.index_of(name) ?? b.names.len()
+    if at == b.names.len() { .None } else { b.values[at] }
+}
+
+pub fn Bound.need(b: Bound, name: str) -> Value fails { Error } {
+    if b.given(name) is .Some(v) { return v }
+    fail .Bad { message: "${b.function}() needs the argument $name" }
+}
+
+pub fn Bound.number(b: Bound, name: str, fallback: f64) -> f64 fails { Error } {
+    if b.value(name) is .Some(v) { v.number(b.what(name))? } else { fallback }
+}
+
+pub fn Bound.need_number(b: Bound, name: str) -> f64 fails { Error } { b.need(name)?.number(b.what(name))? }
+
+pub fn Bound.whole(b: Bound, name: str, fallback: i64) -> i64 fails { Error } {
+    if b.value(name) is .Some(v) { v.whole(b.what(name))? } else { fallback }
+}
+
+/// The number of lines of a full circle. 0: the kernel selects it.
+pub fn Bound.segments(b: Bound, name: str) -> u32 fails { Error } {
+    let n = b.whole(name, 0)?
+    if n < 0 || n > 1_000_000 { fail .Bad { message: "${b.what(name)} can not be $n" } }
+    n.to_u32()
+}
+
+pub fn Bound.flag(b: Bound, name: str, fallback: bool, heap: Heap) -> bool {
+    if b.value(name) is .Some(v) { heap.is_true(v) } else { fallback }
+}
+
+pub fn Bound.solid(b: Bound, name: str) -> badbloodcad.Solid fails { Error } { b.need(name)?.solid(b.what(name))? }
+pub fn Bound.shape(b: Bound, name: str) -> badbloodcad.Shape fails { Error } { b.need(name)?.shape(b.what(name))? }
+
+pub fn Bound.text(b: Bound, name: str, heap: Heap) -> str fails { Error } { heap.str_of(b.need(name)?, b.what(name))? }
+
+pub fn Bound.list(b: Bound, name: str, mut heap: Heap) -> Vec<Value> fails { Error } {
+    heap.list_of(b.need(name)?, b.what(name))?
+}
+
+pub fn Bound.point3(b: Bound, name: str, fallback: (f64, f64, f64), mut heap: Heap) -> (f64, f64, f64) fails { Error } {
+    if b.value(name) is .Some(v) { heap.point3(v, b.what(name))? } else { fallback }
+}
+
+test "an argument has its value by its position or by its name" {
+    let a = Arguments { values: [.Whole(1)], names: [("z", .Number(3.5))] }
+    let b = a.bind("move", ["x", "y", "z"])?
+    assert b.number("x", 0.0)? == 1.0
+    assert b.number("y", 9.0)? == 9.0
+    assert b.number("z", 0.0)? == 3.5
+}
+
+test "an unknown name is an error" {
+    let a = Arguments { values: [], names: [("w", .Whole(1))] }
+    let text = a.bind("move", ["x"]) catch { e => { assert e.text() == "move() has no argument w"
+        return } }
+    assert text.names.is_empty()
+}
+
+test "two values for one argument are an error" {
+    let a = Arguments { values: [.Whole(1)], names: [("x", .Whole(1))] }
+    let text = a.bind("move", ["x"]) catch { e => { assert e.text() == "move() got two values for x"
+        return } }
+    assert text.names.is_empty()
+}
+
+test "too many values are an error" {
+    let a = Arguments { values: [.Whole(1), .Whole(2)], names: [] }
+    let text = a.bind("turn", ["x"]) catch { e => { assert e.text() == "turn() takes 1 arguments, not 2"
+        return } }
+    assert text.names.is_empty()
+}
+
+test "None is the same as no value" {
+    let a = Arguments { values: [.Nothing], names: [] }
+    assert a.bind("circle", ["r"])?.number("r", 2.0)? == 2.0
+}
+
+test "the message about a wrong value names the argument" {
+    let a = Arguments { values: [.Flag(true), .Nothing], names: [] }
+    let b = a.bind("slab", ["shape", "z"])?
+    let text = b.need_number("z") catch { e => { assert e.text() == "z of slab() must be a number, not None"
+        0.0 } }
+    assert text == 0.0
+}

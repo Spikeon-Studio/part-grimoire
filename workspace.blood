@@ -1,4 +1,4 @@
 Workspace {
-    members: ["badbloodcad", "grimoire", "cli", "examples/demo", "examples/cable-clip", "examples/mantis", "examples/roll-holder", "examples/sensor-box"]
+    members: ["badbloodcad", "grimoire", "spec", "cli", "examples/demo", "examples/cable-clip", "examples/mantis", "examples/roll-holder", "examples/sensor-box"]
     toolchain: "0.0.28"
 }

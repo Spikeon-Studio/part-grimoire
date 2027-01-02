@@ -1,0 +1,595 @@
+/// The functions of Python that each spec can use.
+namespace spec
+
+/// The names of the functions. `Machine.builtin` runs them.
+priv const BUILTINS: [str; 77] = [
+    "abs", "acos", "all", "any", "asin", "atan", "atan2", "bool", "both_sides", "ceil", "circle", "copysign", "cos", "degrees",
+    "dict", "dist", "distinct", "dxf", "engine", "enumerate", "exists", "filter", "flatten", "float", "floor", "frozenset", "get",
+    "here", "hypot", "index", "int", "is_plan", "items", "join", "keys", "kind_of", "len", "list", "map", "max", "merge", "meta",
+    "min", "mirror_x", "part", "partial", "polygon", "ptp", "radians", "range", "read_json", "record", "replace", "repr",
+    "reversed", "round", "set", "setitem", "sibling", "sin", "slice", "sorted", "split", "sqrt", "starts", "ends", "str", "sum",
+    "tan", "toward", "tuple", "values", "with_engine", "with_params", "without", "z_slab", "zip",
+]
+
+pub fn is_builtin(name: str) -> bool {
+    if name.starts_with("badcad.") { return is_badcad(name) }
+    for other in BUILTINS { if other == name { return true } }
+    false
+}
+
+priv fn outside(name: str, x: f64) -> Error { .Stop { message: "$name() has no value for ${number_text(x)}" } }
+
+/// A function of one number.
+priv fn of_number(name: str, x: f64) -> Option<f64> fails { Error } {
+    match name {
+        "sin" => .Some(std.f64.sin(x))
+        "cos" => .Some(std.f64.cos(x))
+        "tan" => .Some(std.f64.tan(x))
+        "atan" => .Some(std.f64.atan(x))
+        "radians" => .Some(x * (std.f64.PI / 180.0))
+        "degrees" => .Some(x * (180.0 / std.f64.PI))
+        "sqrt" => if x < 0.0 { fail outside(name, x) } else { .Some(std.f64.sqrt(x)) }
+        "asin" => if std.f64.abs(x) > 1.0 { fail outside(name, x) } else { .Some(std.f64.asin(x)) }
+        "acos" => if std.f64.abs(x) > 1.0 { fail outside(name, x) } else { .Some(std.f64.acos(x)) }
+        _ => .None
+    }
+}
+
+/// A number as a whole number.
+priv fn whole_of(name: str, x: f64) -> Value fails { Error } {
+    if !std.f64.is_finite(x) || std.f64.abs(x) > 9e18 { fail outside(name, x) }
+    .Whole(x.to_i64())
+}
+
+/// The value for the first place, and an error if the function gets more values.
+pub fn Arguments.one(a: Arguments, name: str) -> Value fails { Error } { a.bind(name, ["value"])?.need("value")? }
+
+/// Two values, or an error.
+priv fn Arguments.two(a: Arguments, name: str) -> (Value, Value) fails { Error } {
+    if a.values.len() != 2 || !a.names.is_empty() { fail .Bad { message: "$name() takes 2 arguments" } }
+    (a.values[0], a.values[1])
+}
+
+/// The functions that need only numbers.
+priv fn Heap.arithmetic(mut h: Heap, name: str, args: Arguments) -> Option<Value> fails { Error } {
+    let needs_number = ["sin", "cos", "tan", "atan", "radians", "degrees", "sqrt", "asin", "acos", "floor", "ceil"]
+    for other in needs_number {
+        if other != name { continue }
+        let x = args.one(name)?.number("the value of $name()")?
+        if name == "floor" { return .Some(whole_of(name, std.f64.floor(x))?) }
+        if name == "ceil" { return .Some(whole_of(name, std.f64.ceil(x))?) }
+        return if of_number(name, x)? is .Some(y) { .Some(.Number(y)) } else { .None }
+    }
+    match name {
+        "abs" => {
+            let v = args.one(name)?
+            if v.as_whole() is .Some(n) { return .Some(.Whole(std.i64.abs(n))) }
+            .Some(.Number(std.f64.abs(v.number("the value of abs()")?)))
+        }
+        "atan2" | "copysign" => {
+            let (a, b) = args.two(name)?
+            let (x, y) = (a.number("the value of $name()")?, b.number("the value of $name()")?)
+            .Some(.Number(if name == "atan2" { std.f64.atan2(x, y) } else { std.f64.copysign(x, y) }))
+        }
+        "hypot" => .Some(.Number(length_of([v.number("the value of hypot()")? for v in args.values])))
+        "dist" => {
+            let (a, b) = args.two(name)?
+            let (p, q) = (h.numbers(a, "the point of dist()")?, h.numbers(b, "the point of dist()")?)
+            if p.len() != q.len() { fail .Bad { message: "the two points of dist() have different lengths" } }
+            .Some(.Number(length_of([p[i] - q[i] for i in 0..p.len()])))
+        }
+        "round" => {
+            let b = args.bind(name, ["number", "ndigits"])?
+            let v = b.need("number")?
+            let x = b.need_number("number")?
+            if b.value("ndigits").is_none() { return .Some(whole_of(name, std.f64.round_ties_even(x))?) }
+            let places = b.whole("ndigits", 0)?
+            let .Some(n) = v.as_whole() else { return .Some(.Number(rounded(x, places))) }
+            .Some(.Whole(if places >= 0 { n } else { rounded_whole(n, places) }))
+        }
+        _ => .None
+    }
+}
+
+/// A whole number with zeros at its end. A number in the middle goes to the even digit.
+priv fn rounded_whole(n: i64, places: i64) -> i64 {
+    if places < -18 { return 0 }
+    let unit: i64 = 1
+    for _ in places..0 { unit *= 10 }
+    let (low, rest) = (std.i64.div_floor(n, unit), std.i64.rem_floor(n, unit))
+    let is_up = rest > unit - rest || (rest == unit - rest && std.i64.rem_floor(low, 2) == 1)
+    (if is_up { low + 1 } else { low }) * unit
+}
+
+/// The length of a vector.
+priv fn length_of(parts: Vec<f64>) -> f64 {
+    let out: f64 = 0.0
+    for x in parts { out = std.f64.hypot(out, x) }
+    out
+}
+
+/// The sum of a list. The sum of numbers has no rounding error of each step, as in Python.
+priv fn Heap.total(mut h: Heap, list: Vec<Value>, start: Value) -> Value
+    needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    let out = start
+    let lost: f64 = 0.0
+    for v in list {
+        if out is .Number(a) { if v.as_number() is .Some(b) {
+            let next = a + b
+            lost += if std.f64.abs(a) >= std.f64.abs(b) { (a - next) + b } else { (b - next) + a }
+            out = .Number(next)
+            continue
+        } }
+        out = h.binary(.Add, out, v)?
+    }
+    if out is .Number(a) { if std.f64.is_finite(lost) { return .Number(a + lost) } }
+    out
+}
+
+priv fn Heap.whole_number(h: Heap, v: Value) -> Value fails { Error } {
+    if v is .Text(at) {
+        let text = h.text_at(at).trim().clone()
+        return .Whole(std.num.parse_i64(text) catch { _ => fail .Stop { message: "\"$text\" is not a whole number" } })
+    }
+    if v.as_whole() is .Some(n) { return .Whole(n) }
+    whole_of("int", std.f64.trunc(v.number("the value of int()")?))?
+}
+
+priv fn Heap.decimal_number(h: Heap, v: Value) -> Value fails { Error } {
+    if v is .Text(at) {
+        let text = h.text_at(at).trim().clone()
+        if text == "inf" { return .Number(std.f64.INFINITY) }
+        return .Number(std.num.parse_f64(text) catch { _ => fail .Stop { message: "\"$text\" is not a number" } })
+    }
+    .Number(v.number("the value of float()")?)
+}
+
+priv fn Heap.range(mut h: Heap, args: Arguments) -> Value fails { Error } {
+    let parts: Vec<i64> = []
+    for v in args.values { if h.whole_number(v)? is .Whole(n) { parts.push(n) } }
+    if parts.is_empty() || parts.len() > 3 { fail .Bad { message: "range() takes 1 to 3 arguments" } }
+    let (start, end): (i64, i64) = if parts.len() == 1 { (0, parts[0]) } else { (parts[0], parts[1]) }
+    let step = if parts.len() == 3 { parts[2] } else { 1 }
+    if step == 0 { fail .Stop { message: "the step of range() can not be 0" } }
+    let out: Vec<Value> = []
+    let n: i64 = start
+    while (step > 0 && n < end) || (step < 0 && n > end) {
+        if out.len() >= MAX_ITEMS { fail .Bad { message: "range() is longer than $MAX_ITEMS" } }
+        out.push(.Whole(n))
+        n += step
+    }
+    h.items(out)
+}
+
+/// What a value is, as one word.
+priv fn kind_of(v: Value) -> str {
+    match v {
+        .Whole(_) | .Number(_) => "number"
+        .Text(_) => "text"
+        .Items(_) => "tuple"
+        .Table(_) => "dict"
+        .Solid(_) => "solid"
+        .Shape(_) => "shape"
+        _ => "other"
+    }
+}
+
+priv fn Heap.flat(mut h: Heap, list: Vec<Value>, mut out: Vec<Value>) {
+    for v in list { if v is .Items(at) { h.flat(h.list_at(at), mut out) } else { out.push(v) } }
+}
+
+/// The functions that make lists, dicts, and texts.
+pub fn Heap.data(mut h: Heap, name: str, args: Arguments) -> Option<Value> fails { Error } {
+    let out: Value = match name {
+        "len" => {
+            let v = args.one(name)?
+            let .Some(n) = h.len(v) else { fail .Bad { message: "${v.kind()} has no length" } }
+            .Whole(n.to_i64())
+        }
+        "int" => h.whole_number(args.one(name)?)?
+        "float" => h.decimal_number(args.one(name)?)?
+        "str" => h.text(h.plain(args.one(name)?))
+        "repr" => h.text(h.shown(args.one(name)?))
+        "bool" => .Flag(h.is_true(args.one(name)?))
+        "range" => h.range(args)?
+        "tuple" | "list" | "distinct" | "set" | "frozenset" | "reversed" => {
+            let list: Vec<Value> = if args.values.is_empty() { [] } else { h.list_of(args.one(name)?, "the value of $name()")? }
+            if name == "reversed" { list.reverse() }
+            if name == "tuple" || name == "list" || name == "reversed" { h.items(list) } else { h.items(h.distinct(list)) }
+        }
+        "all" | "any" => {
+            let list = h.list_of(args.one(name)?, "the value of $name()")?
+            let found = name == "all"
+            for v in list { if h.is_true(v) != found { return .Some(.Flag(!found)) } }
+            .Flag(found)
+        }
+        "zip" => {
+            let lists: Vec<Vec<Value>> = []
+            for v in args.values { lists.push(h.list_of(v, "the value of zip()")?) }
+            let size: u64 = if lists.is_empty() { 0 } else { lists[0].len() }
+            for l in lists { size = std.num.min(size, l.len()) }
+            let rows: Vec<Value> = []
+            for i in 0..size { rows.push(h.items([l[i] for l in lists])) }
+            h.items(rows)
+        }
+        "enumerate" => {
+            let b = args.bind(name, ["values", "start"])?
+            let start = b.whole("start", 0)?
+            let rows: Vec<Value> = []
+            for v in b.list("values", mut h)? { rows.push(h.items([.Whole(start + rows.len().to_i64()), v])) }
+            h.items(rows)
+        }
+        "ptp" => {
+            let list = h.list_of(args.one(name)?, "the value of ptp()")?
+            let numbers = h.numbers(h.items(list.clone()), "the value of ptp()")?
+            if list.is_empty() { fail .Stop { message: "ptp() needs a value" } }
+            let (low, high): (u64, u64) = (0, 0)
+            for i in 1..list.len() {
+                if numbers[i] < numbers[low] { low = i }
+                if numbers[i] > numbers[high] { high = i }
+            }
+            if list[low].as_whole() is .Some(a) { if list[high].as_whole() is .Some(b) { return .Some(.Whole(b - a)) } }
+            .Number(numbers[high] - numbers[low])
+        }
+        "flatten" => {
+            let flat: Vec<Value> = []
+            h.flat(h.list_of(args.one(name)?, "the value of flatten()")?, mut flat)
+            h.items(flat)
+        }
+        "slice" => {
+            let v = args.values
+            match v.len() {
+                1 => h.slice(.Nothing, v[0], .Nothing)
+                2 => h.slice(v[0], v[1], .Nothing)
+                3 => h.slice(v[0], v[1], v[2])
+                _ => fail .Bad { message: "slice() takes 1 to 3 arguments" }
+            }
+        }
+        "index" => {
+            let (list, want) = args.two(name)?
+            let found = h.list_of(list, "the list of index()")?
+            for i in 0..found.len() { if h.same(found[i], want) { return .Some(.Whole(i.to_i64())) } }
+            fail .Stop { message: "${h.shown(want)} is not in the list" }
+        }
+        "join" => {
+            let (sign, list) = args.two(name)?
+            let parts: Vec<str> = []
+            for v in h.list_of(list, "the list of join()")? { parts.push(h.str_of(v, "an entry of join()")?) }
+            h.text(std.text.join(parts, h.plain(sign)))
+        }
+        "starts" | "ends" => {
+            let (text, part) = args.two(name)?
+            let (whole, piece) = (h.plain(text), h.str_of(part, "the text of $name()")?)
+            .Flag(if name == "starts" { whole.starts_with(piece) } else { whole.ends_with(piece) })
+        }
+        "split" => {
+            let b = args.bind(name, ["text", "sep", "maxsplit"])?
+            let sign: Option<str> = if b.value("sep").is_some() { .Some(b.text("sep", h)?) } else { .None }
+            let text = h.plain(b.need("text")?)
+            h.split(text, sign, b.whole("maxsplit", -1)?)
+        }
+        "replace" => {
+            if args.values.len() != 3 { fail .Bad { message: "replace() takes 3 arguments" } }
+            let (old, new) = (h.str_of(args.values[1], "the old text")?, h.str_of(args.values[2], "the new text")?)
+            h.text(h.plain(args.values[0]).replace(old, new))
+        }
+        "kind_of" => h.text(kind_of(args.one(name)?))
+        "is_plan" => .Flag(false)
+        _ => return h.tables(name, args)?
+    }
+    .Some(out)
+}
+
+/// The functions that make a dict or read one.
+priv fn Heap.tables(mut h: Heap, name: str, args: Arguments) -> Option<Value> fails { Error } {
+    let out: Value = match name {
+        "dict" => {
+            let pairs: Vec<(Value, Value)> = []
+            if !args.values.is_empty() {
+                if args.values[0] is .Table(at) { pairs = h.pairs_at(at) } else {
+                    for entry in h.list_of(args.values[0], "the value of dict()")? {
+                        let pair = h.list_of(entry, "an entry of dict()")?
+                        if pair.len() != 2 { fail .Bad { message: "an entry of dict() must have 2 values" } }
+                        h.put(mut pairs, pair[0], pair[1])
+                    }
+                }
+            }
+            for (key, v) in args.names { h.put(mut pairs, h.text(key), v) }
+            h.table(pairs)
+        }
+        "record" => {
+            let fields: Vec<(Value, Value)> = []
+            for (key, v) in args.names { fields.push((h.text(key), v)) }
+            h.record(fields)?
+        }
+        "merge" => {
+            let pairs: Vec<(Value, Value)> = []
+            for table in args.values { for (k, v) in h.pairs_of(table, "the value of merge()")? { h.put(mut pairs, k, v) } }
+            h.table(pairs)
+        }
+        "keys" => h.items(h.list_of(args.one(name)?, "the value of keys()")?)
+        "values" => h.items([p.1 for p in h.pairs_of(args.one(name)?, "the value of values()")?])
+        "items" => {
+            let rows: Vec<Value> = []
+            for (k, v) in h.pairs_of(args.one(name)?, "the value of items()")? { rows.push(h.items([k, v])) }
+            h.items(rows)
+        }
+        "get" => {
+            let b = args.bind(name, ["table", "key", "default"])?
+            let (table, key) = (b.need("table")?, b.values[1] ?? .Nothing)
+            let fallback: Value = b.values[2] ?? .Nothing
+            if table is .Table(at) { return .Some(h.entry(at, key) ?? fallback) }
+            let list = h.list_of(table, "the table of get()")?
+            let n = key.whole("the key of get()")?
+            if n >= 0 && n < list.len().to_i64() { list[n.to_u64()] } else { fallback }
+        }
+        "setitem" => {
+            if args.values.len() != 3 { fail .Bad { message: "setitem() takes 3 arguments" } }
+            let (table, key, v) = (args.values[0], args.values[1], args.values[2])
+            if table is .Table(at) {
+                let pairs = h.pairs_at(at)
+                h.put(mut pairs, key, v)
+                return .Some(h.table(pairs))
+            }
+            let list = h.list_of(table, "the list of setitem()")?
+            list[place_of(key.whole("the key of setitem()")?, list.len())?] = v
+            h.items(list)
+        }
+        "without" => {
+            let (table, key) = args.two(name)?
+            if table is .Table(at) { return .Some(h.table([p for p in h.pairs_at(at) if !h.same(p.0, key)])) }
+            let list = h.list_of(table, "the list of without()")?
+            let at = place_of(key.whole("the key of without()")?, list.len())?
+            h.items([list[i] for i in 0..list.len() if i != at])
+        }
+        _ => return .None
+    }
+    .Some(out)
+}
+
+/// The positions of the values in their order. Two equal values keep their sequence.
+priv fn Heap.ranks(h: Heap, keys: Vec<Value>, is_down: bool) -> Vec<u64> fails { Error } {
+    let out: Vec<u64> = [i for i in 0..keys.len()]
+    out.sort_by({ a, b =>
+        let order = if is_down { h.order(keys[b], keys[a])? } else { h.order(keys[a], keys[b])? }
+        if order == .Equal { std.Ord.cmp(a, b) } else { order }
+    })?
+    out
+}
+
+/// The value of the function for each entry. No function: the entries.
+priv fn Machine.keys_of(mut m: Machine, list: Vec<Value>, function: Option<Value>, frame: u64) -> Vec<Value>
+    needs { World } fails { Error, badbloodcad.Error } {
+    let .Some(key) = function else { return list.clone() }
+    let out: Vec<Value> = []
+    for v in list { out.push(m.call(key, Arguments { values: [v], names: [] }, frame)?) }
+    out
+}
+
+/// The smallest or the largest of the values. They can be in one list.
+priv fn Machine.extreme(mut m: Machine, name: str, args: Arguments, frame: u64) -> Value
+    needs { World } fails { Error, badbloodcad.Error } {
+    let (key, fallback): (Option<Value>, Option<Value>) = (.None, .None)
+    for (other, v) in args.names {
+        match other {
+            "key" => { key = .Some(v) }
+            "default" => { fallback = .Some(v) }
+            _ => fail .Bad { message: "$name() has no argument $other" }
+        }
+    }
+    let list = if args.values.len() == 1 { m.heap.list_of(args.values[0], "the value of $name()")? } else { args.values.clone() }
+    if list.is_empty() {
+        if fallback is .Some(v) { return v }
+        fail .Stop { message: "$name() needs a value" }
+    }
+    let keys = m.keys_of(list, key, frame)?
+    let best: u64 = 0
+    for i in 1..list.len() {
+        let order = m.heap.order(keys[i], keys[best])?
+        if order == (if name == "min" { Ordering.Less } else { Ordering.Greater }) { best = i }
+    }
+    list[best]
+}
+
+/// The functions that run other functions.
+priv fn Machine.higher(mut m: Machine, name: str, args: Arguments, frame: u64) -> Option<Value>
+    needs { World } fails { Error, badbloodcad.Error } {
+    let out: Value = match name {
+        "min" | "max" => m.extreme(name, args, frame)?
+        "sorted" => {
+            let b = args.bind(name, ["values", "key", "reverse"])?
+            let list = b.list("values", mut m.heap)?
+            let keys = m.keys_of(list, b.value("key"), frame)?
+            let ranks = m.heap.ranks(keys, b.flag("reverse", false, m.heap))?
+            m.heap.items([list[i] for i in ranks])
+        }
+        "map" => {
+            if args.values.len() < 2 { fail .Bad { message: "map() needs a function and a list" } }
+            let lists: Vec<Vec<Value>> = []
+            for v in args.values.slice(1, args.values.len()) { lists.push(m.heap.list_of(v, "the value of map()")?) }
+            let size = lists[0].len()
+            for l in lists { size = std.num.min(size, l.len()) }
+            let found: Vec<Value> = []
+            for i in 0..size {
+                found.push(m.call(args.values[0], Arguments { values: [l[i] for l in lists], names: [] }, frame)?)
+            }
+            m.heap.items(found)
+        }
+        "filter" => {
+            let (function, list) = args.two(name)?
+            let found: Vec<Value> = []
+            for v in m.heap.list_of(list, "the value of filter()")? {
+                let answer = m.call(function, Arguments { values: [v], names: [] }, frame)?
+                if m.heap.is_true(answer) { found.push(v) }
+            }
+            m.heap.items(found)
+        }
+        "sum" => {
+            let b = args.bind(name, ["values", "start"])?
+            m.heap.total(b.list("values", mut m.heap)?, b.value("start") ?? .Whole(0))?
+        }
+        "partial" => {
+            if args.values.is_empty() { fail .Bad { message: "partial() needs a function" } }
+            let values = args.values.slice(1, args.values.len())
+            m.partials.push(Partial { function: args.values[0], values, names: args.names.clone() })
+            .Partial(m.partials.len() - 1)
+        }
+        "with_engine" => {
+            if args.values.len() < 2 { fail .Bad { message: "with_engine() needs a kernel and a function" } }
+            m.need_engine(m.heap.str_of(args.values[0], "the name of the kernel")?)?
+            let rest = Arguments { values: args.values.slice(2, args.values.len()), names: args.names.clone() }
+            m.call(args.values[1], rest, frame)?
+        }
+        _ => return .None
+    }
+    .Some(out)
+}
+
+/// The short names for shapes and solids.
+priv fn Heap.drawing(mut h: Heap, name: str, args: Arguments) -> Option<Value>
+    needs { badbloodcad.Kernel, badbloodcad.Engine } fails { Error, badbloodcad.Error } {
+    let out: Value = match name {
+        "circle" | "polygon" => h.badcad("badcad.$name", args)?
+        "engine" => h.text(engine_name())
+        "both_sides" | "mirror_x" => {
+            let b = args.bind(name, if name == "both_sides" { ["shape"] } else { ["shape", "sign"] })?
+            if b.number("sign", -1.0)? > 0.0 { return .Some(b.need("shape")?) }
+            let found: (Value, Value) = match b.need("shape")? {
+                .Solid(s) => (.Solid(s), .Solid(s.scale(x: -1.0)?))
+                .Shape(s) => (.Shape(s), .Shape(s.scale(x: -1.0)?))
+                _ => fail .Bad { message: "$name() needs a shape or a solid" }
+            }
+            if name == "mirror_x" { found.1 } else { h.binary(.Add, found.0, found.1)? }
+        }
+        "toward" => {
+            let b = args.bind(name, ["start", "end", "distance"])?
+            let (x, y) = h.point(b.need("start")?, "the start of toward()")?
+            let (u, v) = h.point(b.need("end")?, "the end of toward()")?
+            let size = std.f64.hypot(u - x, v - y)
+            if size == 0.0 { fail .Bad { message: "a division by zero" } }
+            let part = b.need_number("distance")? / size
+            h.items([.Number(x + (u - x) * part), .Number(y + (v - y) * part)])
+        }
+        "z_slab" => {
+            let b = args.bind(name, ["region", "z0", "z1"])?
+            let (low, high) = (b.need_number("z0")?, b.need_number("z1")?)
+            .Solid(b.shape("region")?.extrude(high - low)?.translate(z: low)?)
+        }
+        _ => return .None
+    }
+    .Some(out)
+}
+
+/// Run a function of this package. `frame` is the frame of the caller.
+pub fn Machine.builtin(mut m: Machine, name: str, args: Arguments, frame: u64) -> Value
+    needs { World } fails { Error, badbloodcad.Error } {
+    if m.heap.arithmetic(name, args)? is .Some(v) { return v }
+    if m.heap.data(name, args)? is .Some(v) { return v }
+    if m.higher(name, args, frame)? is .Some(v) { return v }
+    if m.heap.drawing(name, args)? is .Some(v) { return v }
+    if m.file_function(name, args, m.frames[frame].program)? is .Some(v) { return v }
+    fail .Missing { name: name.clone() }
+}
+
+// The values come from the interpreter in Python.
+test "the built-in functions give the same values as in Python" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        assert differences([
+            ("abs(-3)", "3"),
+            ("abs(-3.5)", "3.5"),
+            ("min(3, 1, 2)", "1"),
+            ("max((3, 1, 2))", "3"),
+            ("max((), default=5)", "5"),
+            ("round(2.5)", "2"),
+            ("round(3.5)", "4"),
+            ("round(2.675, 2)", "2.67"),
+            ("round(1234, -2)", "1200"),
+            ("len((1, 2))", "2"),
+            ("len('abc')", "3"),
+            ("sum((0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1))", "1.0"),
+            ("sum((1, 2, 3))", "6"),
+            ("sum(((1,), (2,)), ())", "(1, 2)"),
+            ("all((1, 1))", "True"),
+            ("any((0, 0))", "False"),
+            ("all(())", "True"),
+            ("int(3.9)", "3"),
+            ("int(-3.9)", "-3"),
+            ("int('12')", "12"),
+            ("float('1.5')", "1.5"),
+            ("float(3)", "3.0"),
+            ("str(1.0)", "'1.0'"),
+            ("str('a')", "'a'"),
+            ("str((1, 'a'))", "\"(1, 'a')\""),
+            ("bool(0)", "False"),
+            ("list(range(3))", "(0, 1, 2)"),
+            ("tuple('abc')", "('a', 'b', 'c')"),
+            ("range(0, 10, 3)", "(0, 3, 6, 9)"),
+            ("range(5, 0, -2)", "(5, 3, 1)"),
+            ("ptp((1, 5, 3))", "4"),
+            ("sqrt(16)", "4.0"),
+            ("hypot(3, 4)", "5.0"),
+            ("sin(1)", "0.8414709848078965"),
+            ("cos(1)", "0.5403023058681398"),
+            ("tan(1)", "1.5574077246549023"),
+            ("asin(0.5)", "0.5235987755982989"),
+            ("acos(0.5)", "1.0471975511965979"),
+            ("atan(2)", "1.1071487177940904"),
+            ("atan2(1, 2)", "0.4636476090008061"),
+            ("radians(90)", "1.5707963267948966"),
+            ("degrees(1)", "57.29577951308232"),
+            ("floor(-1.5)", "-2"),
+            ("ceil(1.2)", "2"),
+            ("copysign(3, -1)", "-3.0"),
+            ("dist((0, 0), (3, 4))", "5.0"),
+            ("sorted((3, 1, 2))", "(1, 2, 3)"),
+            ("sorted((3, 1, 2), reverse=True)", "(3, 2, 1)"),
+            ("sorted(('b', 'a'))", "('a', 'b')"),
+            ("sorted(((2, 'a'), (1, 'b')))", "((1, 'b'), (2, 'a'))"),
+            ("sorted((-3, 1, -2), key=abs)", "(1, -2, -3)"),
+            ("sorted((-1, 1, -2, 2), key=abs, reverse=True)", "(-2, 2, -1, 1)"),
+            ("map(abs, (-1, 2))", "(1, 2)"),
+            ("filter(bool, (0, 1, 2))", "(1, 2)"),
+            ("zip((1, 2), ('a', 'b'))", "((1, 'a'), (2, 'b'))"),
+            ("enumerate(('a', 'b'))", "((0, 'a'), (1, 'b'))"),
+            ("enumerate(('a', 'b'), 1)", "((1, 'a'), (2, 'b'))"),
+            ("enumerate(('a', 'b'), start=3)", "((3, 'a'), (4, 'b'))"),
+            ("reversed((1, 2, 3))", "(3, 2, 1)"),
+            ("dict(a=1, b=2)", "{'a': 1, 'b': 2}"),
+            ("dict((('a', 1), ('b', 2)))", "{'a': 1, 'b': 2}"),
+            ("dict({'a': 1}, b=2)", "{'a': 1, 'b': 2}"),
+            ("get({'a': 1}, 'a')", "1"),
+            ("get({'a': 1}, 'b')", "None"),
+            ("get({'a': 1}, 'b', 7)", "7"),
+            ("keys({'a': 1, 'b': 2})", "('a', 'b')"),
+            ("values({'a': 1, 'b': 2})", "(1, 2)"),
+            ("items({'a': 1, 'b': 2})", "(('a', 1), ('b', 2))"),
+            ("index((1, 2, 3), 2)", "1"),
+            ("merge({'a': 1}, {'a': 2, 'b': 3})", "{'a': 2, 'b': 3}"),
+            ("starts('abc', 'ab')", "True"),
+            ("ends('abc', 'bc')", "True"),
+            ("split('a-b-c', '-')", "('a', 'b', 'c')"),
+            ("split(' a  b ')", "('a', 'b')"),
+            ("replace('a-b', '-', '+')", "'a+b'"),
+            ("distinct((1, 2, 1, 3))", "(1, 2, 3)"),
+            ("join('-', ('a', 'b'))", "'a-b'"),
+            ("join('-', map(str, (1, 2)))", "'1-2'"),
+            ("flatten((1, (2, (3, 4)), 5))", "(1, 2, 3, 4, 5)"),
+            ("setitem({'a': 1}, 'a', 5)", "{'a': 5}"),
+            ("setitem((1, 2, 3), 1, 9)", "(1, 9, 3)"),
+            ("without({'a': 1, 'b': 2}, 'a')", "{'b': 2}"),
+            ("without((1, 2, 3), 1)", "(1, 3)"),
+            ("kind_of(1)", "'number'"),
+            ("kind_of('a')", "'text'"),
+            ("kind_of((1, 2))", "'tuple'"),
+            ("kind_of({})", "'dict'"),
+            ("kind_of(None)", "'other'"),
+            ("repr('it')", "\"'it'\""),
+            ("partial(max, 3)(1, 2)", "3"),
+            ("record(a=1, b=2).a", "1"),
+            ("record(a=1, b=2).replace(b=5).b", "5"),
+            ("toward((0, 0), (10, 0), 3)", "(3.0, 0.0)"),
+            ("pi", "3.141592653589793"),
+            ("engine()", "'occt'"),
+        ])? == ""
+    }
+}

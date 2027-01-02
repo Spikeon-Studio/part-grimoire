@@ -1,0 +1,433 @@
+/// The operators of an expression.
+namespace spec
+
+priv fn refuse(op: str, a: Value, b: Value) -> Value fails { Error } {
+    fail .Bad { message: "$op does not take ${a.kind()} and ${b.kind()}" }
+}
+
+priv fn whole_sum(op: BinaryOp, x: i64, y: i64) -> i64 fails { std.Overflow } {
+    match op {
+        .Add => std.i64.checked_add(x, y)?
+        .Subtract => std.i64.checked_sub(x, y)?
+        _ => std.i64.checked_mul(x, y)?
+    }
+}
+
+/// Two whole numbers give a whole number. A number with a decimal point gives a number with a decimal point.
+priv fn sum(op: BinaryOp, a: Value, b: Value) -> Option<Value> fails { Error } {
+    if a.as_whole() is .Some(x) { if b.as_whole() is .Some(y) {
+        let n = whole_sum(op, x, y) catch { std.Overflow { .. } => fail .Bad { message: "$x ${binary_text(op)} $y is too large" } }
+        return .Some(.Whole(n))
+    } }
+    let .Some(x) = a.as_number() else { return .None }
+    let .Some(y) = b.as_number() else { return .None }
+    .Some(.Number(match op {
+        .Add => x + y
+        .Subtract => x - y
+        _ => x * y
+    }))
+}
+
+priv fn need_divisor(y: f64) fails { Error } { if y == 0.0 { fail .Bad { message: "a division by zero" } } }
+
+/// The whole number of times that y is in x, and the rest. The rest has the sign of y, as in Python.
+priv fn floor_divide(x: f64, y: f64) -> (f64, f64) {
+    let rest = x % y
+    let times = (x - rest) / y
+    if rest == 0.0 { rest = std.f64.copysign(0.0, y) } else if (y < 0.0) != (rest < 0.0) {
+        rest += y
+        times -= 1.0
+    }
+    if times == 0.0 { return (std.f64.copysign(0.0, x / y), rest) }
+    let whole = std.f64.floor(times)
+    (if times - whole > 0.5 { whole + 1.0 } else { whole }, rest)
+}
+
+priv fn divide(op: BinaryOp, a: Value, b: Value) -> Value fails { Error } {
+    let .Some(x) = a.as_number() else { return refuse(binary_text(op), a, b)? }
+    let .Some(y) = b.as_number() else { return refuse(binary_text(op), a, b)? }
+    need_divisor(y)?
+    if op == .Divide { return .Number(x / y) }
+    if a.as_whole() is .Some(m) { if b.as_whole() is .Some(n) {
+        return .Whole(if op == .FloorDivide { std.i64.div_floor(m, n) } else { std.i64.rem_floor(m, n) })
+    } }
+    let (times, rest) = floor_divide(x, y)
+    .Number(if op == .FloorDivide { times } else { rest })
+}
+
+priv const MAX_POWER: f64 = 64.0
+
+priv fn power(a: Value, b: Value) -> Value fails { Error } {
+    let .Some(x) = a.as_number() else { return refuse("**", a, b)? }
+    let .Some(y) = b.as_number() else { return refuse("**", a, b)? }
+    if std.f64.abs(y) > MAX_POWER { fail .Bad { message: "the power ${number_text(y)} is too large" } }
+    if x == 0.0 && y < 0.0 { fail .Bad { message: "a division by zero" } }
+    if x < 0.0 && std.f64.floor(y) != y { fail .Bad { message: "a negative number has no power ${number_text(y)}" } }
+    if a.as_whole() is .Some(m) { if b.as_whole() is .Some(n) { if n >= 0 {
+        let out: i64 = 1
+        for _ in 0..n { out = std.i64.checked_mul(out, m) catch { _ => fail .Bad { message: "$m ** $n is too large" } } }
+        return .Whole(out)
+    } } }
+    .Number(std.f64.pow(x, y))
+}
+
+/// The list or the text, this number of times.
+priv fn repeated(mut h: Heap, a: Value, b: Value) -> Option<Value> fails { Error } {
+    let (many, count) = if a.as_whole() is .Some(n) { (b, n) } else if b.as_whole() is .Some(n) { (a, n) } else { return .None }
+    let times = if count > 0 { count.to_u64() } else { 0 }
+    if times > MAX_ITEMS { fail .Bad { message: "a list is longer than $MAX_ITEMS" } }
+    match many {
+        .Items(at) => {
+            let list = h.list_at(at)
+            if list.len() * times > MAX_ITEMS { fail .Bad { message: "a list is longer than $MAX_ITEMS" } }
+            let out: Vec<Value> = []
+            for _ in 0..times { out.append_copy(list) }
+            .Some(h.items(out))
+        }
+        .Text(at) => {
+            let text = h.text_at(at)
+            if text.len() * times > MAX_ITEMS { fail .Bad { message: "a text is longer than $MAX_ITEMS" } }
+            let out = ""
+            for _ in 0..times { out.push(text) }
+            .Some(h.text(out))
+        }
+        _ => .None
+    }
+}
+
+/// The largest number of entries of a list.
+pub const MAX_ITEMS: u64 = 1_000_000
+
+/// `-`, `&`, and `|` of two lists, as for two sets of Python. The result has the order of the first list.
+priv fn set_operation(mut h: Heap, op: BinaryOp, a: u64, b: u64) -> Value {
+    let (left, right) = (h.list_at(a), h.list_at(b))
+    if op == .Or {
+        left.append_copy(right)
+        return h.items(h.distinct(left))
+    }
+    h.items([v for v in h.distinct(left) if h.has(right, v) == (op == .And)])
+}
+
+priv fn solids(op: BinaryOp, a: badbloodcad.Solid, b: badbloodcad.Solid) -> Value
+    needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    match op {
+        .Add => .Solid(a.add(b)?)
+        .Subtract => .Solid(a.cut(b)?)
+        .And => .Solid(a.common(b)?)
+        _ => refuse(binary_text(op), .Solid(a), .Solid(b))?
+    }
+}
+
+priv fn shapes(op: BinaryOp, a: badbloodcad.Shape, b: badbloodcad.Shape) -> Value
+    needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    match op {
+        .Add => .Shape(a.add(b)?)
+        .Subtract => .Shape(a.cut(b)?)
+        .And => .Shape(a.common(b)?)
+        _ => refuse(binary_text(op), .Shape(a), .Shape(b))?
+    }
+}
+
+pub fn Heap.binary(mut h: Heap, op: BinaryOp, a: Value, b: Value) -> Value
+    needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
+    match op {
+        .Add | .Subtract | .Multiply => if sum(op, a, b)? is .Some(v) { return v }
+        .Divide | .FloorDivide | .Remainder => return divide(op, a, b)?
+        .Power => return power(a, b)?
+        .And | .Or | .Xor => if a.as_whole() is .Some(x) { if b.as_whole() is .Some(y) {
+            let n = if op == .And { x & y } else if op == .Or { x | y } else { x ^ y }
+            let is_flag = a.is_flag() && b.is_flag()
+            return if is_flag { .Flag(n != 0) } else { .Whole(n) }
+        } }
+        .Matrix => fail .Missing { name: "@" }
+    }
+    match (a, b) {
+        (.Solid(x), .Solid(y)) => solids(op, x, y)?
+        (.Shape(x), .Shape(y)) => shapes(op, x, y)?
+        (.Text(x), .Text(y)) if op == .Add => h.text("${h.text_at(x)}${h.text_at(y)}")
+        (.Items(x), .Items(y)) if op == .Add => {
+            let list = h.list_at(x)
+            list.append_copy(h.list_at(y))
+            h.items(list)
+        }
+        (.Items(x), .Items(y)) if op == .Subtract || op == .And || op == .Or => set_operation(mut h, op, x, y)
+        (.Table(x), .Table(y)) if op == .Or => {
+            let pairs = h.pairs_at(x)
+            for (k, v) in h.pairs_at(y) { h.put(mut pairs, k, v) }
+            h.table(pairs)
+        }
+        _ => {
+            if op == .Multiply { if repeated(mut h, a, b)? is .Some(v) { return v } }
+            refuse(binary_text(op), a, b)?
+        }
+    }
+}
+
+pub fn Value.is_flag(v: Value) -> bool { if v is .Flag(_) { true } else { false } }
+
+pub fn Heap.unary(h: Heap, op: UnaryOp, a: Value) -> Value fails { Error } {
+    if op == .Not { return .Flag(!h.is_true(a)) }
+    if a.as_whole() is .Some(n) { return .Whole(match op {
+        .Minus => std.i64.wrapping_neg(n)
+        .Invert => -1 - n
+        _ => n
+    }) }
+    if op != .Invert { if a.as_number() is .Some(x) { return .Number(if op == .Minus { -x } else { x }) } }
+    fail .Bad { message: "${a.kind()} has no opposite" }
+}
+
+pub fn Heap.contains(h: Heap, list: Value, v: Value) -> bool fails { Error } {
+    match list {
+        .Items(at) => h.has(h.lists[at], v)
+        .Table(at) => h.entry(at, v).is_some()
+        .Text(at) => h.text_at(at).contains(h.str_of(v, "the text before in")?)
+        _ => fail .Bad { message: "in does not take ${list.kind()}" }
+    }
+}
+
+priv fn is_identical(h: Heap, a: Value, b: Value) -> bool { a.kind() == b.kind() && h.same(a, b) }
+
+pub fn Heap.compare(h: Heap, op: CompareOp, a: Value, b: Value) -> bool fails { Error } {
+    match op {
+        .Equal => return h.same(a, b)
+        .NotEqual => return !h.same(a, b)
+        .In => return h.contains(b, a)?
+        .NotIn => return !h.contains(b, a)?
+        .Is => return is_identical(h, a, b)
+        .IsNot => return !is_identical(h, a, b)
+        _ => {}
+    }
+    if a.as_number() is .Some(x) { if b.as_number() is .Some(y) { return match op {
+        .Less => x < y
+        .LessEqual => x <= y
+        .Greater => x > y
+        _ => x >= y
+    } } }
+    let order = h.order(a, b)?
+    match op {
+        .Less => order == .Less
+        .LessEqual => order != .Greater
+        .Greater => order == .Greater
+        _ => order != .Less
+    }
+}
+
+/// The position for a whole number. A negative number counts from the end.
+pub fn place_of(n: i64, size: u64) -> u64 fails { Error } {
+    let at = if n < 0 { n + size.to_i64() } else { n }
+    if at < 0 || at >= size.to_i64() { fail .Bad { message: "there is no entry $n in a list of $size" } }
+    at.to_u64()
+}
+
+/// The positions for a slice with a start, an end, and a step.
+priv fn slice_places(parts: Vec<Value>, size: u64) -> Vec<u64> fails { Error } {
+    let step = if parts[2] is .Nothing { 1 } else { parts[2].whole("the step of a slice")? }
+    if step == 0 { fail .Bad { message: "the step of a slice can not be 0" } }
+    let n = size.to_i64()
+    let (low, high): (i64, i64) = if step > 0 { (0, n) } else { (-1, n - 1) }
+    let ends: Vec<i64> = []
+    for i in 0..2 {
+        let part = parts[i]
+        if part is .Nothing {
+            ends.push(if (i == 0) == (step > 0) { low } else { high })
+            continue
+        }
+        let at = part.whole("the end of a slice")?
+        ends.push(std.num.clamp(if at < 0 { at + n } else { at }, low, high))
+    }
+    let out: Vec<u64> = []
+    let at = ends[0]
+    while (step > 0 && at < ends[1]) || (step < 0 && at > ends[1]) {
+        out.push(at.to_u64())
+        at += step
+    }
+    out
+}
+
+pub fn Heap.subscript(mut h: Heap, target: Value, place: Value) -> Value fails { Error } {
+    if target is .Table(at) {
+        if h.entry(at, place) is .Some(v) { return v }
+        fail .Bad { message: "the dict has no key ${h.shown(place)}" }
+    }
+    let list = match target {
+        .Items(_) | .Text(_) => h.list_of(target, "the list")?
+        _ => fail .Bad { message: "${target.kind()} has no entries" }
+    }
+    if place is .Slice(at) {
+        let found = [list[i] for i in slice_places(h.list_at(at), list.len())?]
+        return if target is .Text(_) { h.joined(found)? } else { h.items(found) }
+    }
+    list[place_of(place.whole("the position in a list")?, list.len())?]
+}
+
+/// One text from a list of texts.
+pub fn Heap.joined(mut h: Heap, list: Vec<Value>) -> Value fails { Error } {
+    let out = ""
+    for v in list { out.push(h.str_of(v, "an entry")?) }
+    h.text(out)
+}
+
+/// The value as `repr` of Python writes it.
+pub fn Heap.shown(h: Heap, v: Value) -> str {
+    match v {
+        .Nothing => "None"
+        .Flag(b) => if b { "True" } else { "False" }
+        .Whole(n) => "$n"
+        .Number(x) => number_text(x)
+        .Text(at) => {
+            let text = h.texts[at].replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t")
+            if text.contains("'") && !text.contains("\"") { "\"$text\"" } else { "'${text.replace("'", "\\'")}'" }
+        }
+        .Items(at) => {
+            let parts = [h.shown(x) for x in h.lists[at]]
+            if parts.len() == 1 { "(${parts[0]},)" } else { "(${std.text.join(parts, ", ")})" }
+        }
+        .Table(at) => "{${std.text.join(["${h.shown(p.0)}: ${h.shown(p.1)}" for p in h.tables[at]], ", ")}}"
+        .Record(at) => {
+            let fields: Vec<str> = []
+            for (k, x) in h.tables[at] { if k is .Text(name) { fields.push("${h.texts[name]}=${h.shown(x)}") } }
+            "record(${std.text.join(fields, ", ")})"
+        }
+        _ => "<${v.kind()}>"
+    }
+}
+
+/// The value as `str` of Python writes it. A text has no quotes.
+pub fn Heap.plain(h: Heap, v: Value) -> str { if v is .Text(at) { h.text_at(at) } else { h.shown(v) } }
+
+/// The result of an operator as text. For the tests.
+priv fn result(op: BinaryOp, a: Value, b: Value, mut h: Heap) -> str needs { badbloodcad.Kernel } {
+    let v = h.binary(op, a, b) catch {
+        Error.Bad { message } => return message
+        Error.Missing { name } => return name
+        Error.Stop { message } => return message
+        badbloodcad.Error { op: part, message } => return "$part: $message"
+    }
+    h.shown(v)
+}
+
+test "two whole numbers give a whole number, but a division does not" {
+    provide { badbloodcad.Kernel.Exact } {
+        let h = Heap.new()
+        assert result(.Add, .Whole(2), .Whole(3), mut h) == "5"
+        assert result(.Divide, .Whole(6), .Whole(3), mut h) == "2.0"
+        assert result(.Multiply, .Whole(2), .Number(1.5), mut h) == "3.0"
+    }
+}
+
+test "the rest of a division has the sign of the divisor" {
+    provide { badbloodcad.Kernel.Exact } {
+        let h = Heap.new()
+        assert result(.Remainder, .Whole(-7), .Whole(3), mut h) == "2"
+        assert result(.Remainder, .Number(-7.5), .Whole(2), mut h) == "0.5"
+        assert result(.Remainder, .Number(7.5), .Whole(-2), mut h) == "-0.5"
+        assert result(.FloorDivide, .Number(-7.5), .Whole(2), mut h) == "-4.0"
+        assert result(.FloorDivide, .Whole(-7), .Whole(2), mut h) == "-4"
+    }
+}
+
+test "a division by zero is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        let h = Heap.new()
+        assert result(.Divide, .Whole(1), .Whole(0), mut h) == "a division by zero"
+    }
+}
+
+test "a power of two whole numbers is a whole number" {
+    provide { badbloodcad.Kernel.Exact } {
+        let h = Heap.new()
+        assert result(.Power, .Whole(9), .Whole(2), mut h) == "81"
+        assert result(.Power, .Whole(2), .Whole(-1), mut h) == "0.5"
+        assert result(.Power, .Number(6.25), .Number(0.5), mut h) == "2.5"
+        assert result(.Power, .Whole(2), .Whole(65), mut h) == "the power 65.0 is too large"
+    }
+}
+
+test "lists join, and a list can be there more than once" {
+    provide { badbloodcad.Kernel.Exact } {
+        let h = Heap.new()
+        let (a, b) = (h.items([.Whole(1)]), h.items([.Whole(2)]))
+        assert result(.Add, a, b, mut h) == "(1, 2)"
+        assert result(.Multiply, a, .Whole(3), mut h) == "(1, 1, 1)"
+        assert result(.Multiply, a, .Whole(-1), mut h) == "()"
+    }
+}
+
+test "two lists are also two sets" {
+    provide { badbloodcad.Kernel.Exact } {
+        let h = Heap.new()
+        let (a, b) = (h.items([.Whole(3), .Whole(1), .Whole(3)]), h.items([.Whole(1), .Whole(2)]))
+        assert result(.Subtract, a, b, mut h) == "(3,)"
+        assert result(.And, a, b, mut h) == "(1,)"
+        assert result(.Or, a, b, mut h) == "(3, 1, 2)"
+    }
+}
+
+test "a number and a text have no sum" {
+    provide { badbloodcad.Kernel.Exact } {
+        let h = Heap.new()
+        let t = h.text("a")
+        assert result(.Add, .Whole(1), t, mut h) == "+ does not take a number and text"
+    }
+}
+
+test "a solid minus a solid is a solid" {
+    provide { badbloodcad.Kernel.Exact } {
+        let h = Heap.new()
+        let (a, b) = (badbloodcad.cube(2.0, 2.0, 2.0)?, badbloodcad.cube(1.0, 1.0, 1.0)?)
+        let v = h.binary(.Subtract, .Solid(a), .Solid(b))?
+        assert std.f64.abs(v.solid("the result")?.volume()? - 7.0) < 1e-9
+    }
+}
+
+test "a slice takes each entry of its step" {
+    let h = Heap.new()
+    let list = h.items([.Whole(0), .Whole(1), .Whole(2), .Whole(3), .Whole(4)])
+    let cases: Vec<((Value, Value, Value), str)> = [
+        ((.Whole(1), .Whole(3), .Nothing), "(1, 2)"), ((.Nothing, .Nothing, .Whole(-1)), "(4, 3, 2, 1, 0)"),
+        ((.Whole(-2), .Nothing, .Nothing), "(3, 4)"), ((.Nothing, .Whole(-4), .Nothing), "(0,)"),
+        ((.Nothing, .Nothing, .Whole(2)), "(0, 2, 4)"), ((.Whole(9), .Nothing, .Nothing), "()"),
+        ((.Whole(3), .Whole(0), .Whole(-2)), "(3, 1)"),
+    ]
+    for ((start, end, step), want) in cases {
+        let place = h.slice(start, end, step)
+        let found = h.subscript(list, place)?
+        assert h.shown(found) == want
+    }
+}
+
+test "a negative position counts from the end" {
+    let h = Heap.new()
+    let (list, word) = (h.items([.Whole(5), .Whole(6)]), h.text("bass"))
+    assert h.same(h.subscript(list, .Whole(-1))?, .Whole(6))
+    let letter = h.subscript(word, .Whole(-4))?
+    assert h.plain(letter) == "b"
+    let text = place_of(2, 2) catch { e => { assert e.text() == "there is no entry 2 in a list of 2"
+        0 } }
+    assert text == 0
+}
+
+test "a value has the text of repr" {
+    let h = Heap.new()
+    let (quote, plain) = (h.text("it's"), h.text("a\nb"))
+    let list = h.items([quote, plain, .Flag(true), .Number(2.0)])
+    assert h.shown(list) == r#"("it's", 'a\nb', True, 2.0)"#
+    let table = h.table([(.Whole(1), .Nothing)])
+    assert h.shown(table) == "{1: None}"
+}
+
+test "is compares the type too" {
+    let h = Heap.new()
+    assert h.compare(.Equal, .Whole(1), .Flag(true))?
+    assert !h.compare(.Is, .Whole(1), .Flag(true))?
+    assert h.compare(.IsNot, .Whole(0), .Nothing)?
+}
+
+test "in finds an entry, a key, and a part of a text" {
+    let h = Heap.new()
+    let (list, word, part) = (h.items([.Whole(1)]), h.text("neck"), h.text("ec"))
+    let table = h.table([(part, .Nothing)])
+    assert h.compare(.In, .Number(1.0), list)?
+    assert h.compare(.In, part, word)?
+    assert h.compare(.NotIn, word, table)?
+}

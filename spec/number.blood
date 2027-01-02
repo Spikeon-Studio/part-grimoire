@@ -1,0 +1,169 @@
+/// The numbers as Python writes and rounds them.
+namespace spec
+
+/// The shortest text that gives the same number, as `repr` of Python.
+pub fn number_text(x: f64) -> str {
+    if std.f64.is_nan(x) { return "nan" }
+    if std.f64.is_infinite(x) { return if x > 0.0 { "inf" } else { "-inf" } }
+    let text = ""
+    std.text.push_f64_shortest(mut text, x)
+    wide_exponent(text)
+}
+
+/// `1e-7` is `1e-07` in Python, and `1e22` is `1e+22`.
+priv fn wide_exponent(text: str) -> str {
+    let at = text.find("e") ?? text.len()
+    if at == text.len() { return text.clone() }
+    let (front, power) = (text[0..at].clone(), text[at + 1..text.len()].clone())
+    let is_negative = power.starts_with("-")
+    let digits = if is_negative || power.starts_with("+") { power[1..power.len()].clone() } else { power.clone() }
+    let zero = if digits.len() < 2 { "0" } else { "" }
+    let sign = if is_negative { "-" } else { "+" }
+    "${front}e$sign$zero$digits"
+}
+
+/// The number with this number of decimal places. A number in the middle goes to the even digit.
+pub fn rounded(x: f64, places: i64) -> f64 {
+    if !std.f64.is_finite(x) || places > 17 { return x }
+    if places < 0 {
+        let unit = std.f64.pow(10.0, (-places).to_f64())
+        return std.f64.round_ties_even(x / unit) * unit
+    }
+    std.num.parse_f64(std.text.fmt_f64_fixed_ties_even(x, places.to_u64())) ?? x
+}
+
+/// A format of an f-string, for example `.1f`, `g`, `02d`, or `+d`.
+priv struct Format {
+    priv has_plus: bool = false
+    priv has_zeros: bool = false
+    priv width: u64 = 0
+    priv places: Option<u64> = .None
+    priv letter: str = ""
+}
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// The whole number at this position, and the position after it.
+priv fn digits_at(text: str, from: u64) -> (u64, u64) {
+    let (n, at): (u64, u64) = (0, from)
+    while at < text.len() && is_digit(text.byte(at)) {
+        n = n * 10 + (text.byte(at) - '0').to_u64()
+        at += 1
+    }
+    (n, at)
+}
+
+priv fn read_format(text: str) -> Format fails { Error } {
+    let f = Format {}
+    let at: u64 = 0
+    if at < text.len() && text.byte(at) == '+' {
+        f.has_plus = true
+        at += 1
+    }
+    if at < text.len() && text.byte(at) == '0' {
+        f.has_zeros = true
+        at += 1
+    }
+    let (width, after) = digits_at(text, at)
+    f.width = width
+    at = after
+    if at < text.len() && text.byte(at) == '.' {
+        let (places, end) = digits_at(text, at + 1)
+        if end == at + 1 { fail .Bad { message: "the format \"$text\" has no number after the point" } }
+        f.places = .Some(places)
+        at = end
+    }
+    f.letter = text[at..text.len()].clone()
+    if f.letter != "" && f.letter != "f" && f.letter != "g" && f.letter != "d" { fail .Missing { name: "format $text" } }
+    f
+}
+
+/// The number with at most this number of digits, as the format `g`.
+priv fn general(x: f64, digits: u64) -> str {
+    let most = std.num.max(digits, 1)
+    if x == 0.0 { return "0" }
+    let science = std.text.fmt_f64_sci(x, most - 1)
+    let at = science.find("e") ?? science.len()
+    let power = std.num.parse_i64(science[at + 1..science.len()].clone().replace("+", "")) ?? 0
+    if power < -4 || power >= most.to_i64() {
+        return wide_exponent("${trimmed(science[0..at].clone())}e$power")
+    }
+    trimmed(std.text.fmt_f64_fixed_ties_even(x, (most.to_i64() - 1 - power).to_u64()))
+}
+
+/// The text of a number with no zeros at its end.
+priv fn trimmed(text: str) -> str {
+    if !text.contains(".") { return text.clone() }
+    let end = text.len()
+    while text.byte(end - 1) == '0' { end -= 1 }
+    if text.byte(end - 1) == '.' { end -= 1 }
+    text[0..end].clone()
+}
+
+/// Write a number in a format of Python.
+pub fn formatted(v: Value, format: str) -> str fails { Error } {
+    let f = read_format(format)?
+    let x = v.number("a value with the format \"$format\"")?
+    let whole = v.as_whole()
+    let body = if f.letter == "d" {
+        let .Some(n) = whole else { fail .Bad { message: "the format \"$format\" needs a whole number" } }
+        "$n"
+    } else if f.letter == "f" {
+        std.text.fmt_f64_fixed_ties_even(x, f.places ?? 6)
+    } else if f.letter == "g" || f.places.is_some() {
+        general(x, f.places ?? 6)
+    } else if whole is .Some(n) { "$n" } else { number_text(x) }
+    let sign = if body.starts_with("-") { "-" } else if f.has_plus { "+" } else { "" }
+    let digits = if body.starts_with("-") { body[1..body.len()].clone() } else { body.clone() }
+    let fill = if f.has_zeros { "0" } else { " " }
+    let pad = ""
+    while pad.len() + sign.len() + digits.len() < f.width { pad.push(fill) }
+    if f.has_zeros { "$sign$pad$digits" } else { "$pad$sign$digits" }
+}
+
+test "a number has the text of Python" {
+    assert number_text(1.0) == "1.0"
+    assert number_text(0.1) == "0.1"
+    assert number_text(1e-7) == "1e-07"
+    assert number_text(1e22) == "1e+22"
+    assert number_text(-2.5e-10) == "-2.5e-10"
+    assert number_text(std.f64.INFINITY) == "inf"
+}
+
+test "rounded goes to the nearest number, and from the middle to the even digit" {
+    assert rounded(2.675, 2) == 2.67
+    assert rounded(0.125, 2) == 0.12
+    assert rounded(1234.5, -2) == 1200.0
+    assert rounded(-1.25, 1) == -1.2
+}
+
+test "the format f writes a fixed number of decimal places" {
+    assert formatted(.Number(2.05), ".1f")? == "2.0"
+    assert formatted(.Number(2.5), ".0f")? == "2"
+    assert formatted(.Whole(3), ".2f")? == "3.00"
+}
+
+test "the format g writes no zeros at the end" {
+    assert formatted(.Number(25.5), "g")? == "25.5"
+    assert formatted(.Number(25.0), "g")? == "25"
+    assert formatted(.Number(1234567.0), "g")? == "1.23457e+06"
+    assert formatted(.Number(0.00001), "g")? == "1e-05"
+    assert formatted(.Number(0.0), "g")? == "0"
+}
+
+test "the format 02d writes a zero before one digit" {
+    assert formatted(.Whole(7), "02d")? == "07"
+    assert formatted(.Whole(-7), "03d")? == "-07"
+}
+
+test "the format +d writes the sign" {
+    assert formatted(.Whole(7), "+d")? == "+7"
+    assert formatted(.Whole(-7), "+d")? == "-7"
+}
+
+test "a width without a zero writes spaces" { assert formatted(.Whole(7), "3d")? == "  7" }
+
+test "an unknown format is missing" {
+    let text = formatted(.Whole(7), "x") catch { e => e.text() }
+    assert text == "the function format x is not available"
+}

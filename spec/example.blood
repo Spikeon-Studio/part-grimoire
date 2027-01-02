@@ -1,0 +1,392 @@
+/// A made-up spec for the tests.
+namespace spec
+
+priv const EXAMPLE: str = r#"
+{
+ "format": 1,
+ "name": "cat_slot_box",
+ "engine": "occt",
+ "params": {
+  "WIDTH": 20,
+  "DEPTH": "=WIDTH / 2",
+  "LATE": "=area_of(WIDTH) + DEPTH",
+  "TITLE": "box"
+ },
+ "defs": {
+  "area_of": {
+   "args": [
+    "w",
+    "h"
+   ],
+   "defaults": {
+    "h": "=w * 2"
+   },
+   "do": [
+    {
+     "return": "w * h"
+    }
+   ]
+  },
+  "first": {
+   "args": [
+    "list"
+   ],
+   "do": [
+    {
+     "let": {
+      "a, b": "list[:2]",
+      "_": "0"
+     }
+    },
+    {
+     "return": "(b, a)"
+    }
+   ]
+  },
+  "walk": {
+   "args": [
+    "n"
+   ],
+   "do": [
+    {
+     "let": {
+      "total": "0"
+     }
+    },
+    {
+     "for": "i",
+     "in": "range(n)",
+     "do": [
+      {
+       "if": "i == 3",
+       "then": [
+        {
+         "break": true
+        }
+       ]
+      },
+      {
+       "let": {
+        "total": "total + i"
+       }
+      }
+     ]
+    },
+    {
+     "return": "total"
+    }
+   ]
+  },
+  "skip": {
+   "args": [
+    "n"
+   ],
+   "do": [
+    {
+     "let": {
+      "out": "()"
+     }
+    },
+    {
+     "for": [
+      "i",
+      "v"
+     ],
+     "in": "enumerate(range(n))",
+     "do": [
+      {
+       "if": "i % 2",
+       "then": [
+        {
+         "continue": true
+        }
+       ],
+       "else": [
+        {
+         "let": {
+          "out": "out + (v,)"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "return": "out"
+    }
+   ]
+  },
+  "safe": {
+   "args": [
+    "ok"
+   ],
+   "do": [
+    {
+     "try": [
+      {
+       "if": "not ok",
+       "then": [
+        {
+         "stop": "'no: ' + TITLE"
+        }
+       ]
+      },
+      {
+       "return": "'good'"
+      }
+     ],
+     "as": "why",
+     "except": [
+      {
+       "return": "str(why)"
+      }
+     ]
+    }
+   ]
+  },
+  "both": {
+   "do": [
+    {
+     "let": {
+      "k": "1"
+     }
+    },
+    {
+     "call": "area_of(1)"
+    },
+    {
+     "return": "[k + i for i in range(2)]"
+    }
+   ]
+  },
+  "rest_of": {
+   "args": [
+    "x"
+   ],
+   "kwargs": "more",
+   "do": [
+    {
+     "return": "(x, more)"
+    }
+   ]
+  },
+  "made": {
+   "args": [
+    "n"
+   ],
+   "do": [
+    {
+     "part": "badcad.cube(4, 4, 4)"
+    },
+    {
+     "for": "i",
+     "in": "range(n)",
+     "do": [
+      {
+       "cut": "badcad.cube(0.5, 0.5, 9).move(x=i)"
+      }
+     ]
+    },
+    {
+     "add": "badcad.cube(1, 1, 1).move(z=4, x=3, y=3)"
+    },
+    {
+     "return": "part"
+    }
+   ]
+  },
+  "make": {
+   "do": [
+    {
+     "part": "badcad.cube(WIDTH, DEPTH, 2)"
+    },
+    {
+     "return": "part"
+    }
+   ]
+  },
+  "softened": {
+   "args": [
+    "r"
+   ],
+   "do": [
+    {
+     "let": {
+      "box": "badcad.cube(4, 4, 4)"
+     }
+    },
+    {
+     "return": "box.fillet(r, box.edges(kind='convex'))"
+    }
+   ]
+  },
+  "cornered": {
+   "args": [
+    "r"
+   ],
+   "do": [
+    {
+     "let": {
+      "box": "badcad.cube(4, 4, 4)"
+     }
+    },
+    {
+     "return": "box.chamfer(r, box.edges(kind='convex'))"
+    }
+   ]
+  },
+  "r6": {
+   "args": [
+    "v"
+   ],
+   "do": [
+    {
+     "return": "round(v, 6) + 0.0"
+    }
+   ]
+  }
+ }
+}
+"#
+
+priv const EXAMPLE_FOLDER: str = "/parts/cat/models/slot/box"
+
+/// Write the text of a spec in a folder, and load it.
+priv fn load_text(mut m: Machine, folder: str, name: str, text: str) -> u64 needs { World } fails { Error } {
+    let path = "$folder/${name}__spec.json"
+    write_example(path, text)?
+    m.load(path, [])?
+}
+
+priv fn write_example(path: str, text: str) needs { std.sys.Fs } fails { Error } {
+    let folder = std.path.parent(path) catch { NotFound { .. } => "/" }
+    std.sys.Fs.make_dir_all(folder) catch { std.sys.IoError { .. } => fail .Bad { message: "can not make $folder" } }
+    std.sys.write_text(path, text) catch { std.sys.IoError { .. } => fail .Bad { message: "can not write $path" } }
+}
+
+/// The value of an expression as Python shows it, or the text of the error.
+priv fn answer(mut m: Machine, program: u64, text: str) -> str needs { World } {
+    let value = m.value(program, text) catch {
+        Error.Missing { name } => return "missing: $name"
+        Error.Bad { message } => return "bad: ${m.explain(message)}"
+        Error.Stop { message } => return "stop: $message"
+        badbloodcad.Error { op, message } => return "badcad: $op: $message"
+    }
+    m.heap.shown(value)
+}
+
+/// The expressions of the example that do not have the given values, one on each line.
+priv fn differences(rows: Vec<(str, str)>) -> str needs { World } fails { Error } {
+    let m = Machine.new()
+    let program = load_text(mut m, EXAMPLE_FOLDER, "cat_slot_box", EXAMPLE)?
+    let out = ""
+    for (text, want) in rows {
+        let found = answer(mut m, program, text)
+        let kind = found.split(":")[0]
+        if found != want && !(kind == want && ["bad", "stop", "missing"].to_vec().contains(want)) { out.push("$text gives $found, not $want\n") }
+    }
+    out
+}
+
+test "unusual and wrong expressions have the same results as in Python" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        assert differences([
+            ("round(1250, -2)", "1200"),
+            ("round(-1250, -2)", "-1200"),
+            ("round(15, -1)", "20"),
+            ("round(7, 2)", "7"),
+            ("round(True)", "1"),
+            ("ptp((1.5, 3))", "1.5"),
+            ("min((1, 1.0))", "1"),
+            ("max((1, 1.0))", "1"),
+            ("sum((1, 2.5))", "3.5"),
+            ("sum(())", "0"),
+            ("int(True)", "1"),
+            ("str(None)", "'None'"),
+            ("str(True)", "'True'"),
+            ("float('inf')", "inf"),
+            ("-inf", "-inf"),
+            ("(1,) == [1]", "True"),
+            ("{'a': 1} == {'a': 1.0}", "True"),
+            ("(1, 2) < (1, 3)", "True"),
+            ("'a' < 'b'", "True"),
+            ("len({'a': 1})", "1"),
+            ("1 and 2", "2"),
+            ("0 or 'x'", "'x'"),
+            ("{1, 2, 1}", "(1, 2, 1)"),
+            ("3 & 1", "1"),
+            ("1 == True", "True"),
+            ("2 ** 100", "bad"),
+            ("5 // 0", "bad"),
+            ("sqrt(-1)", "stop"),
+            ("int('x')", "stop"),
+            ("(1, 2)[5]", "bad"),
+            ("{'a': 1}['b']", "bad"),
+            ("index((1, 2), 3)", "stop"),
+            ("WIDTH.foo", "bad"),
+            ("nope(1)", "missing"),
+            ("area_of()", "bad"),
+            ("area_of(1, 2, 3)", "bad"),
+            ("area_of(1, z=2)", "bad"),
+            ("1 if None else 2", "2"),
+            ("(1).real", "bad"),
+            ("'abc'.foo()", "bad"),
+            ("walk(-1)", "0"),
+            ("f'{0.5:.0f}'", "'0'"),
+            ("f'{2:.1f}'", "'2.0'"),
+            ("f'{3:5d}|'", "'    3|'"),
+            ("f'{-3:04d}'", "'-003'"),
+            ("f'{1e-9:g}'", "'1e-09'"),
+            ("f'{123456789.0:g}'", "'1.23457e+08'"),
+            ("f'{0.1 + 0.2}'", "'0.30000000000000004'"),
+            ("'a' 'b'", "'ab'"),
+            ("'it\\'s'", "\"it's\""),
+            ("1_000", "1000"),
+            ("not (1, 2)", "False"),
+            ("-(-3)", "3"),
+            ("+2", "2"),
+            ("~1", "-2"),
+            ("x if 1 else 2", "missing"),
+            ("[x for x in (1, 2)][0]", "1"),
+            ("[a + b for a, b in ((1, 2), (3, 4))]", "(3, 7)"),
+            ("any(x > 1 for x in (1, 2))", "True"),
+            ("sorted((1, 'a'))", "bad"),
+            ("{'b': 1, 'a': 2}", "{'b': 1, 'a': 2}"),
+            ("sorted({'b': 1, 'a': 2})", "('a', 'b')"),
+            ("enumerate({'b': 1})", "((0, 'b'),)"),
+            ("sum(x for x in (1, 2))", "3"),
+            ("min(WIDTH, DEPTH)", "10.0"),
+            ("(1, 2) in ((1, 2), (3, 4))", "True"),
+            ("2 in {'a': 2}", "False"),
+            ("dict(a=1)['a']", "1"),
+            ("'a,b'.split(',')[1]", "'b'"),
+            ("abs(-0.0)", "0.0"),
+            ("round(-0.4)", "0"),
+            ("round(-0.04, 1)", "-0.0"),
+            ("1e16", "1e+16"),
+            ("1e15", "1000000000000000.0"),
+            ("123456789012345680.0", "1.2345678901234568e+17"),
+            ("1/0", "bad"),
+            ("hypot(1, 2, 3)", "3.7416573867739413"),
+            ("degrees(pi)", "180.0"),
+            ("radians(180)", "3.141592653589793"),
+            ("max('abc')", "'c'"),
+            ("replace('aXbX', 'X', '')", "'ab'"),
+            ("split('a,b,c', ',', 1)", "('a', 'b,c')"),
+            ("range(2.0)", "(0, 1)"),
+            ("(1, 2, 3)[1.0]", "bad"),
+            ("'a'*2", "'aa'"),
+            ("zip()", "()"),
+            ("zip((1, 2), (3,))", "((1, 3),)"),
+            ("partial(area_of, h=3)(2)", "6"),
+            ("map(area_of, (1, 2))", "(2, 8)"),
+            ("map(area_of, (1, 2), (3, 4))", "(3, 8)"),
+            ("filter(None, (0, 1))", "bad"),
+            ("copysign(0, -1)", "-0.0"),
+            ("floor(2)", "2"),
+            ("get((1, 2), 1)", "2"),
+            ("get((1, 2), 5)", "None"),
+            ("get((1, 2), -1)", "None"),
+        ])? == ""
+    }
+}

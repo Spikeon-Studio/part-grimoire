@@ -1,0 +1,249 @@
+/// The state of the specs that run.
+namespace spec
+
+/// The variables of a function or of a loop. A name that is not there can be in the parent.
+priv struct Frame {
+    priv values: Map<u64, Value>
+    priv parent: Option<u64>
+    priv program: u64
+}
+
+priv struct Def {
+    priv name: u64
+    priv program: u64
+    priv names: Vec<u64>
+    /// The name of the dict for all other named arguments.
+    priv rest: Option<u64>
+    /// The node for the value of an argument that the caller does not give.
+    priv defaults: Map<u64, u64>
+    priv body: u64
+    /// The result for each list of arguments.
+    priv memo: Map<str, Value>
+}
+
+priv struct Partial {
+    priv function: Value
+    priv values: Vec<Value>
+    priv names: Vec<(str, Value)>
+}
+
+/// An expression that runs when the program needs the output.
+@derive(Copy)
+priv struct Output {
+    priv node: u64
+    priv frame: u64
+}
+
+@derive(Copy)
+priv enum Outputs { Value(u64), Statements(u64) }
+
+priv struct Program {
+    priv name: str
+    priv folder: str
+    priv path: str
+    priv globals: u64
+    priv files: Map<str, str>
+    /// The parameters that no expression used yet.
+    priv later: Map<u64, u64>
+    priv params: Vec<u64>
+    priv exports: Map<u64, u64>
+    priv preset: Vec<(str, Value)>
+    priv outputs: Outputs
+}
+
+/// The number of steps that one output can use. A spec that never stops gets an error.
+priv const MAX_STEPS: u64 = 200_000_000
+priv const MAX_DEPTH: u64 = 64
+
+/// Runs the specs. All the specs of one machine share their values.
+pub struct Machine {
+    pub heap: Heap
+    priv code: Code
+    priv frames: Vec<Frame>
+    priv unused: Vec<u64>
+    priv programs: Vec<Program>
+    /// The number of a program for its path and its parameters.
+    priv loaded: Map<str, u64>
+    priv defs: Vec<Def>
+    priv partials: Vec<Partial>
+    priv outputs: Vec<Output>
+    /// The names of the statement `emit`, and their outputs.
+    priv emitted: Vec<(Value, Value)>
+    /// The values of the names that are not in a spec.
+    priv known: Map<u64, Value>
+    priv steps: u64
+    priv depth: u64
+    /// The text of the expression that runs, for the messages.
+    priv text: u64
+}
+
+pub fn Machine.new() -> Machine {
+    let heap = Heap.new()
+    let text = heap.intern("")
+    Machine {
+        heap, code: Code.new(), frames: [], unused: [], programs: [], loaded: Map.new(), defs: [], partials: [], outputs: [],
+        emitted: [], known: Map.new(), steps: 0, depth: 0, text,
+    }
+}
+
+/// The message for an error, with the expression that failed.
+pub fn Machine.explain(m: Machine, message: str) -> str {
+    let text = m.heap.text_at(m.text)
+    if text.is_empty() { message.clone() } else { "$message, in the expression \"$text\"" }
+}
+
+/// A new frame. `close` gives its place to a different frame.
+pub fn Machine.open(mut m: Machine, parent: Option<u64>, program: u64) -> u64 {
+    let at = m.unused.pop() ?? std.u64.MAX
+    if at != std.u64.MAX {
+        m.frames[at].parent = parent
+        m.frames[at].program = program
+        return at
+    }
+    m.frames.push(Frame { values: Map.new(), parent, program })
+    m.frames.len() - 1
+}
+
+pub fn Machine.inner(mut m: Machine, frame: u64) -> u64 { m.open(.Some(frame), m.frames[frame].program) }
+
+pub fn Machine.close(mut m: Machine, frame: u64) {
+    m.frames[frame].values.clear()
+    m.unused.push(frame)
+}
+
+pub fn Machine.set(mut m: Machine, frame: u64, name: u64, value: Value) { m.frames[frame].values.insert(name, value) }
+
+pub fn Machine.spend(mut m: Machine) fails { Error } {
+    m.steps += 1
+    if m.steps > MAX_STEPS { fail .Bad { message: "the spec ran more than $MAX_STEPS steps" } }
+}
+
+/// The value of a name: a variable, a parameter, a function of the library, or a function of this package.
+pub fn Machine.name(mut m: Machine, name: u64, frame: u64) -> Value needs { World } fails { Error, badbloodcad.Error } {
+    let at = frame
+    while true {
+        if m.frames[at].values.lookup(name) is .Some(v) { return v }
+        let .Some(parent) = m.frames[at].parent else { break }
+        at = parent
+    }
+    let program = m.frames[at].program
+    if m.programs[program].later.lookup(name) is .Some(node) { return m.parameter(program, name, node)? }
+    m.known_name(name)?
+}
+
+/// Count the functions and the parameters that wait for each other.
+priv fn Machine.enter(mut m: Machine) fails { Error } {
+    m.depth += 1
+    if m.depth > MAX_DEPTH { fail .Bad { message: "the functions call each other more than $MAX_DEPTH times" } }
+}
+
+/// Run the expression of a parameter at its first use.
+priv fn Machine.parameter(mut m: Machine, program: u64, name: u64, node: u64) -> Value
+    needs { World } fails { Error, badbloodcad.Error } {
+    m.enter()?
+    let globals = m.programs[program].globals
+    let value = m.eval(node, globals)?
+    m.depth -= 1
+    m.set(globals, name, value)
+    value
+}
+
+priv fn Machine.known_name(mut m: Machine, name: u64) -> Value needs { Library } fails { Error } {
+    if m.known.lookup(name) is .Some(v) { return v }
+    let text = m.heap.text_at(name)
+    let value: Value = if Library.find(text, mut m.heap) is .Some(v) { v } else { match text {
+        "pi" => .Number(std.f64.PI)
+        "inf" => .Number(std.f64.INFINITY)
+        "badcad" => .Space(name)
+        _ => if is_builtin(text) { .Builtin(name) } else { fail .Missing { name: text } }
+    } }
+    m.known.insert(name, value)
+    value
+}
+
+/// `a.name`, where `a` is a group of functions or a different spec.
+pub fn Machine.member(mut m: Machine, target: Value, name: u64) -> Value needs { World } fails { Error, badbloodcad.Error } {
+    if target is .Space(space) {
+        let full = m.heap.intern("${m.heap.text_at(space)}.${m.heap.text_at(name)}")
+        return m.known_name(full)?
+    }
+    let .Program(at) = target else { fail .Bad { message: "${target.kind()} has no .${m.heap.text_at(name)}" } }
+    let globals = m.programs[at].globals
+    if m.programs[at].exports.lookup(name) is .Some(node) { return m.eval(node, globals)? }
+    if m.frames[globals].values.lookup(name) is .Some(v) { return v }
+    if m.programs[at].later.lookup(name) is .Some(node) { return m.parameter(at, name, node)? }
+    fail .Bad { message: "the spec ${m.programs[at].name} has no ${m.heap.text_at(name)}" }
+}
+
+/// Run a function. `frame` is the frame of the caller.
+pub fn Machine.call(mut m: Machine, function: Value, args: Arguments, frame: u64) -> Value
+    needs { World } fails { Error, badbloodcad.Error } {
+    match function {
+        .Builtin(at) => {
+            let name = m.heap.text_at(at)
+            if name.starts_with("badcad.") { m.heap.badcad(name, args)? } else { m.builtin(name, args, frame)? }
+        }
+        .Library(at) => Library.call(m.heap.text_at(at), mut m.heap, args)?
+        .Def(at) => m.call_def(at, args)?
+        .Partial(at) => {
+            let values = m.partials[at].values.clone()
+            values.append_copy(args.values)
+            let names = [n.clone() for n in m.partials[at].names if !has_name(args.names, n.0)]
+            for n in args.names { names.push(n.clone()) }
+            m.call(m.partials[at].function, Arguments { values, names }, frame)?
+        }
+        .Output(at) => {
+            let output = m.outputs[at]
+            m.eval(output.node, output.frame)?
+        }
+        _ => fail .Bad { message: "${function.kind()} is not a function" }
+    }
+}
+
+priv fn has_name(names: Vec<(str, Value)>, name: str) -> bool {
+    for (other, _) in names { if other == name { return true } }
+    false
+}
+
+/// Run a function of a spec. The same arguments give the same result, so the function runs only one time for them.
+priv fn Machine.call_def(mut m: Machine, at: u64, args: Arguments) -> Value needs { World } fails { Error, badbloodcad.Error } {
+    let key = m.heap.key(args.values)
+    for (name, value) in args.names { key.push("$name=${m.heap.key([value])}") }
+    if m.defs[at].memo.lookup_str(key) is .Some(v) { return v }
+    let program = m.defs[at].program
+    let frame = m.open(.Some(m.programs[program].globals), program)
+    m.give(at, args, frame)?
+    m.enter()?
+    let flow = m.run(m.defs[at].body, frame)?
+    m.depth -= 1
+    m.close(frame)
+    let value: Value = if flow is .Return(v) { v } else { .Nothing }
+    m.defs[at].memo.insert(key, value)
+    value
+}
+
+/// Put the arguments of a function in its frame.
+priv fn Machine.give(mut m: Machine, at: u64, args: Arguments, frame: u64) needs { World } fails { Error, badbloodcad.Error } {
+    let def = m.heap.text_at(m.defs[at].name)
+    let names = m.defs[at].names.clone()
+    if args.values.len() > names.len() { fail .Bad { message: "$def() takes ${names.len()} arguments" } }
+    let rest: Vec<(Value, Value)> = []
+    for i in 0..args.values.len() { m.set(frame, names[i], args.values[i]) }
+    for (name, value) in args.names {
+        let id = m.heap.intern(name)
+        let is_known = names.contains(id)
+        if m.frames[frame].values.contains(id) || (!is_known && m.defs[at].rest.is_none()) {
+            fail .Bad { message: "$def() got a wrong argument $name" }
+        }
+        if is_known { m.set(frame, id, value) } else { rest.push((.Text(id), value)) }
+    }
+    if m.defs[at].rest is .Some(name) { m.set(frame, name, m.heap.table(rest)) }
+    for name in names {
+        if m.frames[frame].values.contains(name) { continue }
+        let .Some(node) = m.defs[at].defaults.lookup(name) else {
+            fail .Bad { message: "$def() needs the argument ${m.heap.text_at(name)}" }
+        }
+        let value = m.eval(node, frame)?
+        m.set(frame, name, value)
+    }
+}

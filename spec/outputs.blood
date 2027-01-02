@@ -1,0 +1,111 @@
+/// Make the outputs of a spec.
+namespace spec
+
+/// The names of the outputs and their values, in the order of the spec. `solids` makes the solids of a value.
+pub fn Machine.outputs(mut m: Machine, program: u64) -> Vec<(str, Value)> needs { World } fails { Error, badbloodcad.Error } {
+    m.steps = 0
+    m.depth = 0
+    let globals = m.programs[program].globals
+    let pairs: Vec<(Value, Value)> = match m.programs[program].outputs {
+        .Value(node) => {
+            let found = m.eval(node, globals)?
+            m.heap.pairs_of(found, "the outputs")?
+        }
+        .Statements(node) => {
+            let frame = m.inner(globals)
+            m.emitted = []
+            let _ = m.run(node, frame)?
+            m.emitted.clone()
+        }
+    }
+    let out: Vec<(str, Value)> = []
+    for (name, value) in pairs { out.push((m.heap.str_of(name, "the name of an output")?, value)) }
+    out
+}
+
+/// The solids of one output. The value is a solid, a function that makes it, or a list of them.
+pub fn Machine.solids(mut m: Machine, value: Value) -> Vec<badbloodcad.Solid> needs { World } fails { Error, badbloodcad.Error } {
+    m.steps = 0
+    m.depth = 0
+    match value {
+        .Solid(s) => [s]
+        .Items(at) => {
+            let out: Vec<badbloodcad.Solid> = []
+            for v in m.heap.list_at(at) { for s in m.solids(v)? { out.push(s) } }
+            out
+        }
+        .Def(_) | .Output(_) | .Partial(_) | .Library(_) => {
+            let made = m.call(value, Arguments { values: [], names: [] }, 0)?
+            m.solids(made)?
+        }
+        _ => fail .Bad { message: "an output must be a solid, not ${value.kind()}" }
+    }
+}
+
+/// The value of an expression in a spec, for example `WIDTH / 2`.
+pub fn Machine.value(mut m: Machine, program: u64, text: str) -> Value needs { World } fails { Error, badbloodcad.Error } {
+    m.steps = 0
+    m.depth = 0
+    let node = m.code.expression(mut m.heap, text)
+    m.eval(node, m.programs[program].globals)?
+}
+
+/// The names of the outputs and the volume of each output.
+priv fn volumes(mut m: Machine, program: u64) -> str needs { World } fails { Error, badbloodcad.Error } {
+    let out: Vec<str> = []
+    for (name, value) in m.outputs(program)? {
+        let total: f64 = 0.0
+        for s in m.solids(value)? { total += s.volume()? }
+        out.push("$name ${number_text(rounded(total, 6))}")
+    }
+    std.text.join(out, ", ")
+}
+
+test "a spec with no outputs gives the part of make" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        let m = Machine.new()
+        let p = load_text(mut m, EXAMPLE_FOLDER, "cat_slot_box", EXAMPLE)?
+        assert volumes(mut m, p)? == "cat_slot_box__model.step 400.0"
+    }
+}
+
+test "the outputs of a dict have the name of the spec" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        let m = Machine.new()
+        let p = load_text(mut m, "/p", "a", r#"{"name": "a", "outputs": {"{NAME}__x.stl": "badcad.cube(1, 2, 3)", "b.stl": "badcad.cube(1, 1, 1)"}}"#)?
+        assert volumes(mut m, p)? == "a__x.stl 6.0, b.stl 1.0"
+    }
+}
+
+test "a loop can emit many outputs, and each output keeps its own variables" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        let m = Machine.new()
+        let text = r#"{"name": "a", "outputs": [{"for": "i", "in": "(1, 2, 2)", "do": [
+            {"let": {"w": "i * 2"}}, {"emit": "f'{NAME}-{i}.stl'", "make": "badcad.cube(w, 1, 1)", "once": true}]}]}"#
+        let p = load_text(mut m, "/p", "a", text)?
+        assert volumes(mut m, p)? == "a-1.stl 2.0, a-2.stl 4.0"
+    }
+}
+
+test "two outputs with the same name give an error" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        let m = Machine.new()
+        let text = r#"{"name": "a", "outputs": [{"emit": "'x.stl'", "make": "1"}, {"emit": "'x.stl'", "make": "1"}]}"#
+        let p = load_text(mut m, "/p", "a", text)?
+        let found = volumes(mut m, p) catch {
+            Error.Bad { message } => message
+            Error.Missing { .. } | Error.Stop { .. } | badbloodcad.Error { .. } => "a different error"
+        }
+        assert found == "the output x.stl is there two times"
+    }
+}
+
+test "the function outputs gives a dict of functions" {
+    provide { badbloodcad.Kernel.Exact, Library.None, std.sys.MemFs } {
+        let m = Machine.new()
+        let text = r#"{"name": "a", "defs": {"one": {"do": [{"return": "badcad.cube(3, 1, 1)"}]},
+            "outputs": {"do": [{"return": "{'a.stl': one, 'b.stl': (one(), one())}"}]}}}"#
+        let p = load_text(mut m, "/p", "a", text)?
+        assert volumes(mut m, p)? == "a.stl 3.0, b.stl 6.0"
+    }
+}
