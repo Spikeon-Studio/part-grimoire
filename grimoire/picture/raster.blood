@@ -63,7 +63,7 @@ priv fn count(items: Vec<u32>, item: u32) -> u64 {
     n
 }
 
-/// The view of the test scene that the Python version uses for its numbers.
+/// The view of the test scene that version 1 uses for its numbers.
 priv fn test_view() -> View { view_of(scene_points(test_figures(), [test_scene()]), (-50.0, 30.0), size: 60.0) }
 
 test "the raster has the size of the view times the scale" {
@@ -72,28 +72,28 @@ test "the raster has the size of the view times the scale" {
     assert r.width == 84 && r.height == 120
 }
 
-test "the raster of the test scene has the empty pixels of the Python version" {
+test "the raster of the test scene has the empty pixels of version 1" {
     let all = triangles(test_figures(), test_scene())?
     let r = raster(all, test_view(), 2)
     let items = items_of(r, all)
     assert count(items, NOTHING) == 8253
 }
 
-test "the raster of the test scene has the pixels of the large block of the Python version" {
+test "the raster of the test scene has the pixels of the large block of version 1" {
     let all = triangles(test_figures(), test_scene())?
     let r = raster(all, test_view(), 2)
     let items = items_of(r, all)
     assert count(items, 0) == 1577
 }
 
-test "the raster of the test scene has the pixels of the small block of the Python version" {
+test "the raster of the test scene has the pixels of the small block of version 1" {
     let all = triangles(test_figures(), test_scene())?
     let r = raster(all, test_view(), 2)
     let items = items_of(r, all)
     assert count(items, 1) == 250
 }
 
-test "the raster of the test scene has the depths of the Python version" {
+test "the raster of the test scene has the depths of version 1" {
     let all = triangles(test_figures(), test_scene())?
     let r = raster(all, test_view(), 2)
     let sum: f64 = 0.0

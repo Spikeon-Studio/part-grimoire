@@ -23,11 +23,11 @@ pub fn rail(length: f64, series: str) -> badbloodcad.Solid needs { badbloodcad.K
     rail_profile(series)?.extrude(length)?.translate(z: -length)?
 }
 
-test "the area of the rail profile 2020 agrees with the Python version" {
+test "the area of the rail profile 2020 agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } { assert std.f64.abs(rail_profile("2020")?.area()? - 178.76) < 1e-6 }
 }
 
-test "a rail of 50 mm agrees with the Python version" {
+test "a rail of 50 mm agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } { assert is_like(rail(50.0, "2020")?, 8938.0, [-10.0, -10.0, -50.0, 10.0, 10.0, 0.0])? }
 }
 

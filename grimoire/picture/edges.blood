@@ -31,12 +31,12 @@ priv fn is_edge(r: Raster, all: Vec<Triangle>, a: u64, b: u64, step: f64, limit:
 }
 
 /// True for two triangles of one flat face. If the camera sees a face almost from the side, the depth changes much from
-/// one pixel to the next, but there is no edge. The Python version makes such a face black.
+/// one pixel to the next, but there is no edge. Version 1 made such a face black.
 priv fn is_same_plane(p: Triangle, q: Triangle) -> bool {
     dot(p.normal, q.normal) > 1.0 - 1e-9 && std.f64.abs(dot(p.normal, moved(q.a, p.a, -1.0))) < 1e-6
 }
 
-test "the edges of the test scene have the number of pixels of the Python version" {
+test "the edges of the test scene have the number of pixels of version 1" {
     let all = triangles(test_figures(), test_scene())?
     let hit = edges(raster(all, test_view(), 2), all, 6.0 * 0.019793870173564904, 35.0)
     let n: u64 = 0

@@ -1,6 +1,6 @@
 # Plan: a Blood version of part-grimoire
 
-Status: complete. The Blood version is part-grimoire since version 2.0.0. The Python version stays in the history of the repository, and its last release is version 1.3.0. See [the decision](#the-decision) and [the results of step 5](#the-results-of-step-5).
+Status: complete. The Blood version is part-grimoire since version 2.0.0. The Python version stays in the history of the repository, and its last release is version 1.3.0. After version 2.0.0, a later change removed the scripts in `parity/` and all the other Python files. The history of the repository has them. See [the decision](#the-decision) and [the results of step 5](#the-results-of-step-5).
 
 This page is the record of the work. Until step 5 of phase 6, the code of the Blood version was in the folder `blood/`, and the paths in the earlier sections show that. Nobody tested the window of the glass with the Blood version: see [the checks that did not run](#the-checks-that-did-not-run).
 

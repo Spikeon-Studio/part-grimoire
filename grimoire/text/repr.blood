@@ -1,4 +1,4 @@
-/// A value of the rubric in an error message. The text agrees with the Python version.
+/// A value of the rubric in an error message. The text agrees with version 1.
 namespace grimoire
 
 /// A text in single quotes. A text with a single quote gets double quotes.
@@ -46,9 +46,9 @@ test "an integer of the rubric shows its sign and its digits" { assert shown(.In
 
 test "a whole number with a point of the rubric keeps its point" { assert shown(.Float(2.0)) == "2.0" }
 
-test "the value true of the rubric shows as in Python" { assert shown(.Bool(true)) == "True" }
+test "the value true of the rubric shows with a capital letter" { assert shown(.Bool(true)) == "True" }
 
-test "the value false of the rubric shows as in Python" { assert shown(.Bool(false)) == "False" }
+test "the value false of the rubric shows with a capital letter" { assert shown(.Bool(false)) == "False" }
 
 test "a list of the rubric shows its values in brackets" { assert shown(.Array([.Bool(true), .Bool(false)])) == "[True, False]" }
 

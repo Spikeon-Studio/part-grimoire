@@ -104,15 +104,15 @@ priv fn drawn_body() -> Body needs { std.sys.Fs, badbloodcad.Kernel } fails { gr
     provide { grimoire.Files.Of(move files) } { read_body()? }
 }
 
-test "the full body has the area of the Python version" {
+test "the full body has the area of version 1" {
     provide { std.sys.SystemFs, badbloodcad.Kernel.Exact } { assert std.f64.abs(drawn_body()?.full.area()? - 79872.0263472624) < 1e-5 }
 }
 
-test "the treble horn has the area of the Python version" {
+test "the treble horn has the area of version 1" {
     provide { std.sys.SystemFs, badbloodcad.Kernel.Exact } { assert std.f64.abs(drawn_body()?.horn.area()? - 3081.646047667451) < 1e-5 }
 }
 
-test "the plan of each wing piece has the area of the Python version" {
+test "the plan of each wing piece has the area of version 1" {
     provide { std.sys.SystemFs, badbloodcad.Kernel.Exact } {
         let b = drawn_body()?
         assert std.f64.abs(b.plan(.UpperLeft).area()? - 15282.397765) < 1e-5

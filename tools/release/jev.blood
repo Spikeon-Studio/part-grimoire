@@ -1,0 +1,63 @@
+/// Jev, a decision model, reads the commits and selects the level of the release.
+namespace grimoire_tools
+
+pub service Jev {
+    /// The answer to a request. Each is a JSON text.
+    fn ask(request: str) -> str fails { Error };
+}
+
+priv const ENDPOINT: str = "https://openrouter.ai/api/alpha/decisions"
+
+/// The variable with the key for OpenRouter.
+pub const KEY_VARIABLE: str = "OPENROUTER_API_KEY"
+
+/// Jev at OpenRouter. The program `curl` sends the request. It reads the key from its environment, so the key is not in its
+/// arguments, which other programs can see.
+pub layer Jev.OpenRouter: Jev needs { std.sys.Process } {
+    fn ask(request: str) -> str fails { Error } {
+        let r = run_program(".", curl_words(ENDPOINT, request), 60)?
+        if r.code != 0 { fail Error { message: "Jev gave an error: ${std.text.trim("${std.text.trim(r.errors)} ${first_bytes(r.text, 400)}")}" } }
+        r.text
+    }
+}
+
+priv fn curl_words(endpoint: str, request: str) -> Vec<str> {
+    [
+        "curl", "--silent", "--show-error", "--fail-with-body", "--max-time", "30", "--variable", "%$KEY_VARIABLE",
+        "--expand-header", "Authorization: Bearer {{$KEY_VARIABLE:trim}}", "--header", "Content-Type: application/json",
+        "--header", "X-Title: part-grimoire-release", "--data-raw", request.clone(), endpoint.clone(),
+    ]
+}
+
+priv fn first_bytes(text: str, most: u64) -> str { text[..text.floor_char_boundary(std.num.min(text.len(), most))].clone() }
+
+/// Jev with a fixed answer. An empty answer is an error. For the tests.
+pub layer Jev.Test(move answer: str): Jev {
+    fn ask(request: str) -> str fails { Error } {
+        assert request.contains("\"questions\"")
+        if answer.is_empty() { fail Error { message: "HTTP 529" } }
+        answer.clone()
+    }
+}
+
+test "the request goes to OpenRouter as the data of curl" {
+    let words = curl_words("https://a.b", "{}")
+    assert words[0] == "curl"
+    assert words[words.len() - 3..].to_vec() == ["--data-raw", "{}", "https://a.b"]
+}
+
+test "curl reads the key from its environment" {
+    let words = curl_words("https://a.b", "{}")
+    assert words.contains("%OPENROUTER_API_KEY")
+    assert words.contains("Authorization: Bearer {{OPENROUTER_API_KEY:trim}}")
+}
+
+test "the start of a text does not cut a letter" {
+    assert first_bytes("aé", 2) == "a"
+    assert first_bytes("aé", 3) == "aé"
+    assert first_bytes("aé", 9) == "aé"
+}
+
+test "a request without a network or a key is an error" {
+    provide { std.sys.SystemProcess, Jev.OpenRouter } { assert message_of(try Jev.ask("{}")).starts_with("Jev gave an error: curl: ") }
+}

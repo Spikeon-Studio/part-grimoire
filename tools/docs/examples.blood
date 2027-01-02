@@ -1,0 +1,90 @@
+/// The code examples of the plugin. Each one must cast.
+namespace grimoire_tools
+
+/// A chapter from a code example.
+@derive(Eq, Show)
+pub struct Example {
+    pub name: str
+    pub rubric: str
+    pub incantation: str
+    pub code: str
+}
+
+priv const SMALL_RUBRIC: str = "[chapter]\nname = \"example\"\nversion = \"1\"\nincantation = \"example.blood\"\n[page]\noutputs = [\"stl\"]\n"
+
+/// The chapter around a code example that is not a full file.
+priv fn small_chapter(code: str) -> str {
+    "namespace example\n\n$code\npub fn talismans() -> grimoire.Talismans needs { badbloodcad.Kernel } fails { badbloodcad.Error } {\n    grimoire.Talismans.of([(\"a\", badbloodcad.cube(1.0, 1.0, 1.0)?)])\n}\n"
+}
+
+/// The code examples of a page. An example with a namespace is a full file, and the last rubric before it is its rubric.
+pub fn examples_of(file: str, page: str) -> Vec<Example> {
+    let (out, rubric, number): (Vec<Example>, str, u64) = ([], SMALL_RUBRIC, 0)
+    for block in matches_of(page, "(?ms)^```(\\w+)\n(.*?)^```$") {
+        number += 1
+        let text = block[2].clone()
+        if block[1] == "toml" && text.contains("[chapter]") { rubric = text.clone() }
+        if block[1] != "rust" { continue }
+        let name = "$file: example $number"
+        if matches_of(text, "(?m)^namespace ").is_empty() {
+            out.push(Example { name, rubric: SMALL_RUBRIC, incantation: "example.blood", code: small_chapter(text) })
+        } else {
+            let names = groups_of(rubric, "(?m)^incantation = \"(.*)\"")
+            out.push(Example { name, rubric: rubric.clone(), incantation: if names.is_empty() { "example.blood" } else { names[0].clone() }, code: text.clone() })
+        }
+    }
+    out
+}
+
+/// Cast each example, 4 at the same time. The result has the error of each example that does not cast.
+pub fn cast_problems(command: str, examples: Vec<Example>) -> Vec<str> needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    let folder = std.r#test.TempDir.with_prefix("grimoire-examples")?
+    let root = folder.path()
+    defer (move folder).close_quiet()
+    let casts: Vec<std.sys.Command> = []
+    for i in 0..examples.len() {
+        write_file("$root/$i/rubric.toml", std.bytes.of_str(examples[i].rubric)[..])?
+        write_file("$root/$i/${examples[i].incantation}", std.bytes.of_str(examples[i].code)[..])?
+        let c = std.sys.command(command)
+        c.args = ["cast", "$root/$i", "--no-manifest"]
+        c.timeout_ns = 300 * 1_000_000_000
+        casts.push(c)
+    }
+    let out: Vec<str> = []
+    let results = std.sys.run_batch(casts, 4)?
+    for i in 0..results.len() {
+        if results[i].status is .Code { code } && code == 0 { continue }
+        out.push("${examples[i].name} does not cast: ${std.text.trim(results[i].stderr)}")
+    }
+    out
+}
+
+test "a code example without a namespace goes into a small chapter" {
+    let e = examples_of("a.md", "text\n```rust\nfn a() {}\n```\n")
+    assert e.len() == 1
+    assert e[0].name == "a.md: example 1"
+    assert e[0].rubric == SMALL_RUBRIC
+    assert e[0].code.starts_with("namespace example\n\nfn a() {}\n\npub fn talismans()")
+}
+
+test "a code example with a namespace uses the rubric before it" {
+    let e = examples_of("a.md", "```toml\n[chapter]\nincantation = \"b.blood\"\n```\n```toml\n[page]\n```\n```rust\nnamespace b\n```\n")
+    assert e == [Example { name: "a.md: example 3", rubric: "[chapter]\nincantation = \"b.blood\"\n", incantation: "b.blood", code: "namespace b\n" }]
+}
+
+test "a code example with a namespace and no rubric uses the small rubric" {
+    assert examples_of("a.md", "```rust\nnamespace b\n```\n") == [Example { name: "a.md: example 1", rubric: SMALL_RUBRIC, incantation: "example.blood", code: "namespace b\n" }]
+}
+
+test "a small code example does not use the rubric of the page" { assert examples_of("a.md", "```toml\n[chapter]\n```\n```rust\na\n```\n")[0].rubric == SMALL_RUBRIC }
+
+test "a block of a different language is not a code example" { assert examples_of("a.md", "```bash\na\n```\n```text\nb\n```\n").is_empty() }
+
+test "each example gets a cast, and an error is a problem" {
+    provide { Computer } {
+        let script = "[ \"$$1\" = cast ] && [ \"$$3\" = --no-manifest ] && [ -f \"$$2/rubric.toml\" ] || exit 9; grep -q good \"$$2/example.blood\" || { echo bad code >&2; exit 1; }"
+        with_script(script, { program =>
+            assert cast_problems(program, examples_of("a.md", "```rust\ngood\n```\n```rust\nno\n```\n```rust\ngood 2\n```\n"))? == ["a.md: example 2 does not cast: bad code"]
+        })?
+    }
+}

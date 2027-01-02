@@ -1,0 +1,81 @@
+/// Copy and list folders.
+namespace grimoire_tools
+
+/// The names in a folder: first the folders, and then the files. Each group has the sequence of the alphabet.
+pub fn names_in(folder: str) -> Vec<(str, bool)> needs { std.sys.Fs } fails { Error } {
+    let all = try { std.sys.Fs.list(folder)? } catch { e => fail Error { message: "can not read the folder $folder: $e" } }
+    let (out, files): (Vec<(str, bool)>, Vec<(str, bool)>) = ([], [])
+    for e in all { if e.kind == .Dir { out.push((e.name.clone(), true)) } else { files.push((e.name.clone(), false)) } }
+    std.sort.sort_by_key(mut out, { x => x.0.clone() })
+    std.sort.sort_by_key(mut files, { x => x.0.clone() })
+    out.append_move(files)
+    out
+}
+
+/// Copy a folder, but not the files and the folders with the names in `without`.
+pub fn copy_folder(from: str, to: str, without: Vec<str> = []) needs { std.sys.Fs } fails { Error } {
+    for (name, is_folder) in names_in(from)? {
+        if without.contains(name) { continue }
+        if is_folder { copy_folder("$from/$name", "$to/$name", without)? } else { write_file("$to/$name", read_bytes("$from/$name")?[..])? }
+    }
+}
+
+/// The paths of the files in a folder and in its folders.
+pub fn files_in(folder: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<str> = []
+    for (name, is_folder) in names_in(folder)? {
+        if is_folder { for file in files_in("$folder/$name")? { out.push("$name/$file") } } else { out.push(name.clone()) }
+    }
+    out
+}
+
+test "the files of a folder have their paths" {
+    provide { std.sys.MemFs } {
+        write_names(["/a/b", "/a/c/d", "/a/c/e/f"])?
+        assert files_in("/a")? == ["c/e/f", "c/d", "b"]
+    }
+}
+
+/// The names in a folder and in its folders, as a tree.
+pub fn tree_of(folder: str) -> Vec<str> needs { std.sys.Fs } fails { Error } { branch_of(folder, "")? }
+
+priv fn branch_of(folder: str, start: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let (names, out): (Vec<(str, bool)>, Vec<str>) = (names_in(folder)?, [])
+    for i in 0..names.len() {
+        let (is_last, is_folder) = (i + 1 == names.len(), names[i].1)
+        out.push("$start${if is_last { "└── " } else { "├── " }}${names[i].0}${if is_folder { "/" } else { "" }}")
+        if is_folder { out.append_move(branch_of("$folder/${names[i].0}", "$start${if is_last { "    " } else { "│   " }}")?) }
+    }
+    out
+}
+
+/// Write small files. For the tests.
+priv fn write_names(paths: Vec<str>) needs { std.sys.Fs } fails { Error } { for p in paths { write_file(p, std.bytes.of_str(p)[..])? } }
+
+test "the folders are before the files" {
+    provide { std.sys.MemFs } {
+        write_names(["/a/c", "/a/b", "/a/z/x", "/a/y/x"])?
+        assert names_in("/a")? == [("y", true), ("z", true), ("b", false), ("c", false)]
+    }
+}
+
+test "a folder that does not exist is an error" {
+    provide { std.sys.MemFs } { assert message_of(try names_in("/a")).starts_with("can not read the folder /a: ") }
+}
+
+test "a copy has the files of each folder" {
+    provide { std.sys.MemFs } {
+        write_names(["/a/b", "/a/c/d"])?
+        copy_folder("/a", "/n")?
+        assert tree_of("/n")? == ["├── c/", "│   └── d", "└── b"]
+        assert read_file("/n/c/d")? == "/a/c/d"
+    }
+}
+
+test "a copy does not have the names that must stay out" {
+    provide { std.sys.MemFs } {
+        write_names(["/a/b", "/a/c/d", "/a/e/b", "/a/e/f"])?
+        copy_folder("/a", "/n", ["b", "c"])?
+        assert tree_of("/n")? == ["└── e/", "    └── f"]
+    }
+}

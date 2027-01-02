@@ -69,7 +69,7 @@ If you change the part, cast it again. The pictures, the instructions, the costs
 
 The [glossary](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/glossary.md) gives the plain meaning of each term. part-grimoire is a terminal version of the model build pipeline of ExoWorks.
 
-Version 2 uses Blood for the chapters and for part-grimoire itself. Version 1 used Python. If you have a chapter from version 1, see [Chapters from version 1](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/blood.md#chapters-from-version-1).
+Version 2 uses Blood for the chapters and for part-grimoire itself. If you have a chapter from version 1, see [Chapters from version 1](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/blood.md#chapters-from-version-1).
 
 ## Install
 
@@ -316,7 +316,7 @@ The MCP server works without the plugin. Add it to the MCP configuration of the 
 
 If `part-grimoire` is not in the `PATH` of the client, give the full path, for example `/home/<user>/.local/bin/part-grimoire`. The client does not expand `~`.
 
-The plugin is in [`claude/`](https://github.com/Spikeon-Studio/part-grimoire/tree/main/claude). Its references are copies of `docs/`. After a change in `docs/`, run `python3 claude/sync_references.py`.
+The plugin is in [`claude/`](https://github.com/Spikeon-Studio/part-grimoire/tree/main/claude). Its references are copies of `docs/`. After a change in `docs/`, run `scripts/tools.sh references`.
 
 ## Documentation
 
@@ -343,4 +343,4 @@ The plugin is in [`claude/`](https://github.com/Spikeon-Studio/part-grimoire/tre
 
 [Development](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/development.md) tells you how to build part-grimoire and run its tests. [Releases](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/releasing.md) tells you how a merge to `main` makes a release.
 
-PyPI has version 1.3.0, the last version in Python. Version 2 is not on PyPI.
+PyPI has only version 1. Version 2 is not on PyPI.

@@ -40,13 +40,13 @@ pub fn jack(size: Jack = Jack {}) -> badbloodcad.Solid needs { badbloodcad.Kerne
     body.add(sleeve)?.add(hexagon(size.nut, 2.5)?.translate(z: 0.5)?)?
 }
 
-test "a strap button agrees with the Python version" {
+test "a strap button agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(strap_button()?, 1290.232467875, [-7.0, -7.0, 0.0, 7.0, 7.0, 12.0])?
     }
 }
 
-test "a jack agrees with the Python version" {
+test "a jack agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(jack()?, 4342.010771165, [-7.6, -8.082904, -20.0, 7.6, 8.082904, 10.0])?
     }

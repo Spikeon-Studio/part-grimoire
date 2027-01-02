@@ -48,14 +48,14 @@ pub fn panel_hole(p: PanelHole) -> badbloodcad.Solid needs { badbloodcad.Kernel 
 /// A closed position with a diameter of 10 mm in a skin of 3 mm. For the tests.
 priv fn knockout_test() -> Knockout { Knockout { at: (0.0, 0.0, 20.0), axis: UP, d: 10.0, skin: 3.0 } }
 
-test "the groove of a knockout agrees with the Python version" {
+test "the groove of a knockout agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         let k = knockout_test()
         assert is_like(knockout(k)?, 44.434686492, [-5.4, -5.4, 16.0, 5.4, 5.4, 19.4])?
     }
 }
 
-test "the cap of a knockout agrees with the Python version" {
+test "the cap of a knockout agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         let k = knockout_test()
         assert is_like(knockout_cap(k)?, 235.619449019, [-5.0, -5.0, 17.0, 5.0, 5.0, 20.0])?
@@ -91,14 +91,14 @@ test "the ring of a knockout is the difference between the diameters of its groo
 /// A hole with a diameter of 9 mm in a side wall of 4 mm. For the tests.
 priv fn panel_hole_test() -> PanelHole { PanelHole { at: (50.0, 0.0, 10.0), axis: (1.0, 0.0, 0.0), d: 9.0, wall: 4.0 } }
 
-test "a panel hole agrees with the Python version" {
+test "a panel hole agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         let p = panel_hole_test()
         assert is_like(panel_hole(p)?, 381.703507411, [45.0, -4.5, 5.5, 51.0, 4.5, 14.5])?
     }
 }
 
-test "a panel hole with a flat face agrees with the Python version" {
+test "a panel hole with a flat face agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         let p = panel_hole_test()
         assert is_like(panel_hole(PanelHole { spot_d: 14.0, spot: 1.0, ..p })?, 3487.167845485, [45.0, -7.0, 3.0, 70.0, 7.0, 17.0])?

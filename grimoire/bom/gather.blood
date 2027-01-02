@@ -23,7 +23,7 @@ pub fn gather_bom(bound: Bound, rubric: Rubric) -> Bom needs { badbloodcad.Kerne
     Bom { lines }
 }
 
-/// The bill of materials of `test_reagents.py`. For the tests.
+/// A bill of materials for the tests.
 priv fn test_bom() -> Bom needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
     let small = badbloodcad.cube(1.0, 1.0, 1.0)?
     let r = Ritual.new()

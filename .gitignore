@@ -1,12 +1,11 @@
-__pycache__/
 /out/
 # container/run.sh mounts the library here
 /badbloodcad/
 .blood/
 pages/
 *.zip
-.pytest_cache/
 glass/target/
+glass/check/target/
 
 # The large files of the Mantis example. Cast the chapter to make them.
 examples/mantis/output/assembly/mantis.stl

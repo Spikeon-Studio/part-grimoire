@@ -1,0 +1,145 @@
+/// A picture to draw on.
+namespace grimoire_tools
+
+@derive(Copy, Eq, Show)
+pub struct Color {
+    pub r: u8
+    pub g: u8
+    pub b: u8
+}
+
+pub fn rgb(r: u8, g: u8, b: u8) -> Color { Color { r, g, b } }
+
+/// The color as a number for the package `svg`.
+priv fn Color.packed(c: Color) -> u32 { 0xff000000 | c.b.to_u32() << 16 | c.g.to_u32() << 8 | c.r.to_u32() }
+
+pub struct Sheet {
+    priv canvas: svg.Canvas
+    priv work: svg.RasterScratch
+}
+
+/// An empty picture with one color.
+pub fn Sheet.new(width: u64, height: u64, color: Color) -> Sheet fails { Error } {
+    let canvas = try { svg.canvas_try_new(width, height)? } catch { e => fail Error { message: "can not make a picture: ${svg.error_message(e)}" } }
+    svg.canvas_clear(mut canvas, color.packed())
+    Sheet { canvas, work: svg.raster_scratch_new(width, height) }
+}
+
+pub fn Sheet.fill(mut s: Sheet, path: svg.PathBuf, color: Color) { svg.raster_fill_solid(mut s.canvas, path, svg.tf_identity(), .NonZero, color.packed(), mut s.work) }
+
+pub fn Sheet.rectangle(mut s: Sheet, x: f64, y: f64, width: f64, height: f64, color: Color) {
+    let p = svg.path_buf_new(8)
+    p.move_to(x, y)
+    p.line_to(x + width, y)
+    p.line_to(x + width, y + height)
+    p.line_to(x, y + height)
+    p.close()
+    s.fill(p, color)
+}
+
+/// The length of the handles of a curve that is a quarter of a circle with the radius 1.
+priv const QUARTER: f64 = 0.5522847498
+
+pub fn Sheet.disc(mut s: Sheet, x: f64, y: f64, radius: f64, color: Color) {
+    let (p, h) = (svg.path_buf_new(8), radius * QUARTER)
+    p.move_to(x + radius, y)
+    p.cubic_to(x + radius, y + h, x + h, y + radius, x, y + radius)
+    p.cubic_to(x - h, y + radius, x - radius, y + h, x - radius, y)
+    p.cubic_to(x - radius, y - h, x - h, y - radius, x, y - radius)
+    p.cubic_to(x + h, y - radius, x + radius, y - h, x + radius, y)
+    p.close()
+    s.fill(p, color)
+}
+
+/// Draw a line of text. `y` is the top of the line.
+pub fn Sheet.text(mut s: Sheet, font: Font, line: str, x: f64, y: f64, size: f64, color: Color) fails { Error } { s.fill(font.path(line, x, y + font.ascent(size), size)?, color) }
+
+/// Put a picture on this picture. A part of the picture that is outside does not show.
+pub fn Sheet.paste(mut s: Sheet, p: image.Image, x: u64, y: u64) {
+    for i in 0..p.h.to_u64() {
+        for j in 0..p.w.to_u64() {
+            if y + i >= s.canvas.height || x + j >= s.canvas.width { continue }
+            let (from, to) = (4 * (i * p.w.to_u64() + j), 4 * ((y + i) * s.canvas.width + x + j))
+            let alpha = p.pixels[from + 3].to_u64()
+            for k in 0..3u64 { s.canvas.pixels[to + k] = ((p.pixels[from + k].to_u64() * alpha + s.canvas.pixels[to + k].to_u64() * (255 - alpha) + 127) / 255).to_u8() }
+        }
+    }
+}
+
+/// The picture on the sheet.
+pub fn Sheet.picture(s: Sheet) -> image.Image { image.Image { w: s.canvas.width.to_u32(), h: s.canvas.height.to_u32(), pixels: s.canvas.pixels.clone() } }
+
+/// The color of a pixel. For the tests.
+priv fn color_at(p: image.Image, x: u64, y: u64) -> Color {
+    let i = 4 * (y * p.w.to_u64() + x)
+    rgb(p.pixels[i], p.pixels[i + 1], p.pixels[i + 2])
+}
+
+priv const RED: Color = Color { r: 255, g: 0, b: 0 }
+priv const BLUE: Color = Color { r: 0, g: 0, b: 200 }
+
+/// The pixels of a blue sheet with other colors: `#` is red, `.` is blue, and `+` is between them. For the tests.
+priv fn sheet_sketch(s: Sheet) -> str {
+    let (p, out) = (s.picture(), "")
+    for y in 0..p.h.to_u64() {
+        for x in 0..p.w.to_u64() { out.push(if color_at(p, x, y) == RED { "#" } else if color_at(p, x, y) == BLUE { "." } else { "+" }) }
+        out.push("\n")
+    }
+    out
+}
+
+test "a new picture has one color and its size" {
+    let p = Sheet.new(3, 2, rgb(1, 2, 3))?.picture()
+    assert p.w == 3 && p.h == 2
+    assert p.pixels[4..8].to_vec() == [1, 2, 3, 255]
+}
+
+test "a picture that is too large is an error" { assert message_of(try Sheet.new(1000000, 1000000, RED)).starts_with("can not make a picture: ") }
+
+test "a rectangle has its place and its size" {
+    let s = Sheet.new(5, 4, BLUE)?
+    s.rectangle(1.0, 2.0, 3.0, 1.0, RED)
+    assert sheet_sketch(s) == ".....\n.....\n.###.\n.....\n"
+}
+
+test "a disc is round" {
+    let s = Sheet.new(6, 6, BLUE)?
+    s.disc(3.0, 3.0, 2.0, RED)
+    assert sheet_sketch(s) == "......\n.++++.\n.+##+.\n.+##+.\n.++++.\n......\n"
+}
+
+test "a picture covers the sheet at its place" {
+    let s = Sheet.new(4, 3, BLUE)?
+    s.paste(Sheet.new(2, 1, RED)?.picture(), 1, 1)
+    assert sheet_sketch(s) == "....\n.##.\n....\n"
+}
+
+test "the part of a picture outside of the sheet does not show" {
+    let s = Sheet.new(2, 2, BLUE)?
+    s.paste(Sheet.new(2, 2, RED)?.picture(), 1, 1)
+    assert sheet_sketch(s) == "..\n.#\n"
+}
+
+test "a picture with an opacity of one half mixes with the sheet" {
+    let s = Sheet.new(1, 1, BLUE)?
+    s.paste(image.Image { w: 1, h: 1, pixels: [255, 0, 0, 128] }, 0, 0)
+    assert color_at(s.picture(), 0, 0) == rgb(128, 0, 100)
+}
+
+/// The number of pixels with this color in a part of a picture. For the tests.
+priv fn count_of(p: image.Image, color: Color, x: (u64, u64), y: (u64, u64)) -> u64 {
+    let n: u64 = 0
+    for i in x.0..x.1 { for j in y.0..y.1 { if color_at(p, i, j) == color { n += 1 } } }
+    n
+}
+
+test "a line of text starts at its place and below the top of the line" {
+    provide { Computer } {
+        let s = Sheet.new(60, 60, BLUE)?
+        s.text(title_font()?, "n", 20.0, 10.0, 20.0, RED)?
+        let p = s.picture()
+        assert count_of(p, BLUE, (0, 20), (0, 60)) == 1200
+        assert count_of(p, BLUE, (0, 60), (0, 10)) == 600
+        assert count_of(p, RED, (20, 40), (10, 40)) > 20
+    }
+}

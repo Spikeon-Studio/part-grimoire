@@ -1,0 +1,53 @@
+/// A picture with other pictures in one row.
+namespace grimoire_tools
+
+priv const CARD: Color = Color { r: 247, g: 243, b: 234 }
+priv const INK: Color = Color { r: 59, g: 42, b: 23 }
+
+/// The size of a picture that fits into an area. A picture does not become larger.
+priv fn fitted(w: u32, h: u32, most: (u64, u64)) -> (u64, u64) {
+    let part = std.num.min(std.num.min(most.0.to_f64() / w.to_f64(), most.1.to_f64() / h.to_f64()), 1.0)
+    (std.num.max(std.f64.round(w.to_f64() * part).to_u64(), 1), std.num.max(std.f64.round(h.to_f64() * part).to_u64(), 1))
+}
+
+/// Pictures in one row, each with its name below it. `height` is the height for the pictures.
+pub fn row_picture(font: Font, pictures: Vec<(str, image.Image)>, height: u64) -> image.Image fails { Error } {
+    let s = Sheet.new(FIGURE_WIDTH, height + 48, CARD)?
+    let width = (FIGURE_WIDTH - 20) / pictures.len()
+    for i in 0..pictures.len() {
+        let name = pictures[i].0.clone()
+        let (w, h) = fitted(pictures[i].1.w, pictures[i].1.h, (width - 12, height - 12))
+        let small = try { image.resample(pictures[i].1, w.to_u32(), h.to_u32(), .Lanczos)? } catch { e => fail Error { message: "can not change the size of $name: $e" } }
+        let x = 10 + i * width
+        s.paste(small, x + (width - w) / 2, 10 + (height - h) / 2)
+        s.text(font, name, x.to_f64() + (width.to_f64() - font.width(name, 13.0)) / 2.0, (height + 16).to_f64(), 13.0, INK)?
+    }
+    s.picture()
+}
+
+test "a wide picture gets the width of the area" { assert fitted(200, 100, (50, 80)) == (50, 25) }
+
+test "a high picture gets the height of the area" { assert fitted(100, 200, (80, 50)) == (25, 50) }
+
+test "a small picture keeps its size" { assert fitted(10, 20, (80, 50)) == (10, 20) }
+
+test "a very wide picture has one pixel or more" { assert fitted(1000, 1, (10, 10)) == (10, 1) }
+
+test "the pictures are in the middle of their part of the row" {
+    provide { Computer } {
+        let pictures: Vec<(str, image.Image)> = [("a", Sheet.new(100, 50, RED)?.picture()), ("b", Sheet.new(100, 50, BLUE)?.picture())]
+        let p = row_picture(title_font()?, pictures, 200)?
+        assert p.w == 960 && p.h == 248
+        // each part is 470 pixels wide
+        assert count_of(p, RED, (195, 295), (85, 135)) == 5000 && count_of(p, RED, (0, 960), (0, 248)) == 5000
+        assert count_of(p, BLUE, (665, 765), (85, 135)) == 5000
+    }
+}
+
+test "the name of a picture is below it" {
+    provide { Computer } {
+        let p = row_picture(title_font()?, [("nn", Sheet.new(10, 10, RED)?.picture())], 100)?
+        assert count_of(p, CARD, (440, 520), (116, 140)) < 80 * 24
+        assert count_of(p, CARD, (0, 400), (116, 140)) == 400 * 24
+    }
+}

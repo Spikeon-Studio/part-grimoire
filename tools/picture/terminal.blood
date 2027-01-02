@@ -1,0 +1,152 @@
+/// A picture of a terminal window.
+namespace grimoire_tools
+
+/// The width of the figures in the documentation in pixels.
+pub const FIGURE_WIDTH: u64 = 960
+
+priv const MOST_LETTERS: u64 = 100
+priv const LINE: u64 = 21
+priv const SPACE: u64 = 18
+priv const BAR: u64 = 34
+priv const LETTER: f64 = 15.0
+
+priv const PAPER: Color = Color { r: 30, g: 31, b: 34 }
+priv const PLAIN: Color = Color { r: 214, g: 214, b: 214 }
+priv const GOOD: Color = Color { r: 98, g: 197, b: 84 }
+priv const CAUTION: Color = Color { r: 245, g: 191, b: 79 }
+priv const BAD: Color = Color { r: 237, g: 106, b: 94 }
+priv const MESSAGE: Color = Color { r: 237, g: 140, b: 130 }
+priv const PROMPT: Color = Color { r: 170, g: 116, b: 40 }
+priv const COMMAND: Color = Color { r: 240, g: 220, b: 170 }
+
+/// The normal and the bold letters of a terminal. All the letters have the same width.
+pub struct TerminalFonts {
+    pub plain: Font
+    pub bold: Font
+}
+
+/// A part of a line with one color.
+@derive(Eq, Show)
+priv struct Piece {
+    text: str
+    color: Color
+    is_bold: bool
+}
+
+/// The start of a text with this number of letters or less.
+priv fn first_letters(text: str, most: u64) -> str {
+    let (out, n): (str, u64) = ("", 0)
+    for c in text.chars() {
+        if n == most { break }
+        out.push_char(c)
+        n += 1
+    }
+    out
+}
+
+/// The text with the mark `…` at its end if it has more letters than `most`.
+priv fn shorter(text: str, most: u64) -> str { if length_of(text) <= most { text.clone() } else { "${first_letters(text, most - 1)}…" } }
+
+/// The lines that the picture shows.
+priv fn terminal_lines(text: str, most: u64) -> Vec<str> {
+    let all = [shorter(line, MOST_LETTERS) for line in std.text.trim_end(text).split("\n")]
+    if all.len() <= most { return all }
+    let out = all[..most - 1].to_vec()
+    out.push("…")
+    out
+}
+
+/// The colors of a line: a command, a result such as `[ok]`, an error, or a plain text.
+priv fn pieces_of(line: str) -> Vec<Piece> {
+    if line.starts_with("$$ ") { return [Piece { text: "$$ ", color: PROMPT, is_bold: true }, Piece { text: line[2..].clone(), color: COMMAND, is_bold: true }] }
+    for m in matches_of(line, "^(\\s*\\[)(ok|warn|FAIL)(\\s*\\].*)$") {
+        let color = match m[2] {
+            "ok" => GOOD,
+            "warn" => CAUTION,
+            _ => BAD,
+        }
+        return [Piece { text: m[1].clone(), color: PLAIN, is_bold: false }, Piece { text: m[2].clone(), color, is_bold: false }, Piece { text: m[3].clone(), color: PLAIN, is_bold: false }]
+    }
+    [Piece { text: line.clone(), color: if line.starts_with("ERROR") { MESSAGE } else { PLAIN }, is_bold: false }]
+}
+
+/// A terminal window with this text. The picture shows `most` lines or less.
+pub fn terminal_picture(fonts: TerminalFonts, text: str, title: str, most: u64) -> image.Image fails { Error } {
+    let lines = terminal_lines(text, most)
+    let s = Sheet.new(FIGURE_WIDTH, BAR + 2 * SPACE + LINE * lines.len(), PAPER)?
+    s.rectangle(0.0, 0.0, FIGURE_WIDTH.to_f64(), BAR.to_f64(), rgb(46, 47, 51))
+    s.disc(20.0, 17.0, 6.0, BAD)
+    s.disc(40.0, 17.0, 6.0, CAUTION)
+    s.disc(60.0, 17.0, 6.0, GOOD)
+    s.text(fonts.plain, title, (FIGURE_WIDTH.to_f64() - fonts.plain.width(title, LETTER)) / 2.0, 8.0, LETTER, rgb(170, 170, 170))?
+    for i in 0..lines.len() {
+        let x = SPACE.to_f64()
+        for p in pieces_of(lines[i]) {
+            s.text(if p.is_bold { fonts.bold } else { fonts.plain }, p.text, x, (BAR + SPACE + i * LINE).to_f64(), LETTER, p.color)?
+            x += fonts.plain.width(p.text, LETTER)
+        }
+    }
+    s.picture()
+}
+
+test "a short text stays the same" { assert shorter("aéi", 3) == "aéi" }
+
+test "a long text has a mark at its end" { assert shorter("aéiou", 4) == "aéi…" }
+
+test "the picture has each line of a short text" { assert terminal_lines("a\n\n  b  \n\n", 4) == ["a", "", "  b"] }
+
+test "the picture has the start of a long text, and then a mark" { assert terminal_lines("a\nb\nc\nd", 3) == ["a", "b", "…"] }
+
+test "a line can have 100 letters" { assert terminal_lines(std.text.repeat("a", 101), 3) == ["${std.text.repeat("a", 99)}…"] }
+
+/// The text and the color of each part of a line. For the tests.
+priv fn colors_in(line: str) -> Vec<(str, Color)> { [(p.text.clone(), p.color) for p in pieces_of(line)] }
+
+test "a plain line has one color" { assert colors_in("a [ok] b") == [("a [ok] b", PLAIN)] }
+
+test "a command has a mark and a bold text" {
+    assert colors_in("$$ ls -l") == [("$$ ", PROMPT), ("ls -l", COMMAND)]
+    assert pieces_of("$$ ls").all({ p => p.is_bold })
+}
+
+test "the word of a result has the color of the result" {
+    assert colors_in("  [ok] a") == [("  [", PLAIN), ("ok", GOOD), ("] a", PLAIN)]
+    assert colors_in("[warn ] a") == [("[", PLAIN), ("warn", CAUTION), (" ] a", PLAIN)]
+    assert colors_in("[FAIL] a") == [("[", PLAIN), ("FAIL", BAD), ("] a", PLAIN)]
+}
+
+test "an error has its color" { assert colors_in("ERROR: a") == [("ERROR: a", MESSAGE)] }
+
+/// The fonts of a terminal with the font of the titles. For the tests.
+priv fn test_fonts() -> TerminalFonts needs { std.sys.Fs } fails { Error } { TerminalFonts { plain: title_font()?, bold: title_font()? } }
+
+test "the height of the picture comes from the number of lines" {
+    provide { Computer } {
+        let (one, three) = (terminal_picture(test_fonts()?, "a", "t", 9)?, terminal_picture(test_fonts()?, "a\nb\nc", "t", 9)?)
+        assert one.w == 960 && one.h == 91
+        assert three.h - one.h == 42
+    }
+}
+
+test "the picture has the three buttons of a window" {
+    provide { Computer } {
+        let p = terminal_picture(test_fonts()?, "a", "t", 9)?
+        assert color_at(p, 20, 17) == BAD && color_at(p, 40, 17) == CAUTION && color_at(p, 60, 17) == GOOD
+    }
+}
+
+test "the picture has the title in the middle of the bar" {
+    provide { Computer } {
+        let p = terminal_picture(test_fonts()?, "", "n", 9)?
+        assert count_of(p, rgb(46, 47, 51), (100, 460), (0, 34)) == 360 * 34
+        assert count_of(p, rgb(46, 47, 51), (465, 495), (0, 34)) < 30 * 34
+    }
+}
+
+test "the picture has the colors of each line" {
+    provide { Computer } {
+        let p = terminal_picture(test_fonts()?, "$$ nn\n[ok] n", "", 9)?
+        assert count_of(p, COMMAND, (18, 200), (52, 73)) > 0 && count_of(p, GOOD, (18, 200), (52, 73)) == 0
+        assert count_of(p, GOOD, (18, 200), (73, 94)) > 0 && count_of(p, PLAIN, (18, 200), (73, 94)) > 0
+    }
+}

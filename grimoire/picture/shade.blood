@@ -27,7 +27,7 @@ priv fn part(x: f64) -> f64 { std.f64.min(std.f64.max(x, 0.0), 1.0) }
 
 priv fn level(x: f64) -> u8 { (part(x) * 255.0).to_u8() }
 
-test "the faces of the test scene have the light of the Python version" {
+test "the faces of the test scene have the light of version 1" {
     let all = triangles(test_figures(), test_scene())?
     let colors = shade(all, [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0)], camera_axes((-50.0, 30.0)))
     let seen: Vec<(u8, u8, u8)> = []

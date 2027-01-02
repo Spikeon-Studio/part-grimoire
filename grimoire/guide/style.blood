@@ -1,4 +1,4 @@
-/// The style of the guide. The file `guide.css` of the Python version has the same text.
+/// The style of the guide. The file `guide.css` of version 1 has the same text.
 namespace grimoire
 
 priv const GUIDE_STYLE: str = """

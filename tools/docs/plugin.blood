@@ -1,0 +1,176 @@
+/// The files of the Claude Code plugin.
+namespace grimoire_tools
+
+priv const SKILL: str = "claude/skills/grimoire/SKILL.md"
+
+/// The number of characters of a description that claude.ai accepts, at most.
+priv const MOST_DESCRIPTION: u64 = 200
+
+/// The problems of the skill, the marketplace, the server, and the commands of the plugin.
+pub fn plugin_problems(root: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { Error } {
+    let out = skill_problems(read_file("$root/$SKILL")?)
+    let plugin = read_json("$root/claude/.claude-plugin/plugin.json")?
+    for p in marketplace_problems(read_json("$root/.claude-plugin/marketplace.json")?, plugin) { out.push(p.clone()) }
+    let server = std.json.encode(read_json("$root/claude/.mcp.json")?)
+    if server != "{\"mcpServers\":{\"part-grimoire\":{\"command\":\"part-grimoire\",\"args\":[\"mcp\"]}}}" { out.push("claude/.mcp.json: the server must be `part-grimoire mcp`") }
+    let .Ok(version) = try version_of(text_of(plugin, "version")) else {
+        out.push("claude/.claude-plugin/plugin.json: the version is not correct")
+        return out
+    }
+    if version != read_version(root)? { out.push("claude/.claude-plugin/plugin.json: the version is not the version of the command") }
+    for file in listed_files(root, ["claude/commands/*.md"])? { for p in tool_name_problems(file, read_file("$root/$file")?) { out.push(p.clone()) } }
+    out
+}
+
+/// The number of characters in a text.
+priv fn length_of(text: str) -> u64 {
+    let n: u64 = 0
+    for _ in text.chars() { n += 1 }
+    n
+}
+
+/// A skill has only a name and a short description, because claude.ai refuses a skill with other keys.
+priv fn skill_problems(text: str) -> Vec<str> {
+    let parts = text.split("---\n")
+    if parts.len() < 3 || !parts[0].is_empty() { return ["$SKILL: no name and description at the start"] }
+    let out: Vec<str> = []
+    if groups_of(parts[1], "(?m)^([\\w-]+):") != ["name", "description"] { out.push("$SKILL: the keys must be `name` and `description`") }
+    if groups_of(parts[1], "(?m)^name: (.*)$") != ["grimoire"] { out.push("$SKILL: the name must be `grimoire`") }
+    let description = groups_of(parts[1], "(?m)^description: (.*)$")
+    if description.any({ d => length_of(d) > MOST_DESCRIPTION }) { out.push("$SKILL: the description has more than $MOST_DESCRIPTION characters") }
+    out
+}
+
+priv fn marketplace_problems(market: std.json.Value, plugin: std.json.Value) -> Vec<str> {
+    let file = ".claude-plugin/marketplace.json"
+    let .Some(list) = market.get_view("plugins") else { return ["$file: no plugin"] }
+    let .Some(entry) = list.at_view(0) else { return ["$file: no plugin"] }
+    let out: Vec<str> = []
+    if list.len() != 1 { out.push("$file: more than one plugin") }
+    if text_of(entry, "name") != "part-grimoire" || text_of(plugin, "name") != "part-grimoire" { out.push("$file: the name of the plugin must be `part-grimoire`") }
+    if text_of(entry, "source") != "./claude" { out.push("$file: the source must be `./claude`") }
+    out
+}
+
+/// The full name of a tool starts with the name of the plugin and the name of the server.
+priv fn tool_name_problems(file: str, text: str) -> Vec<str> {
+    ["$file: the tool $t must start with `$TOOL_START`" for t in groups_of(text, "\\b(mcp__\\w[\\w-]*)") if !t.starts_with(TOOL_START)]
+}
+
+pub const TOOL_START: str = "mcp__plugin_part-grimoire_part-grimoire__"
+
+pub fn read_json(path: str) -> std.json.Value needs { std.sys.Fs } fails { Error } {
+    let json: Option<std.json.Value> = try std.json.Value.parse(read_file(path)?)
+    json ?? fail Error { message: "$path is not JSON" }
+}
+
+/// The text of a key, or an empty text.
+pub fn text_of(v: std.json.Value, key: str) -> str {
+    let .Some(x) = v.get_view(key) else { return "" }
+    x.as_str() ?? ""
+}
+
+/// The problems of a skill with these lines at its start. For the tests.
+priv fn problems_of_skill(lines: str) -> Vec<str> { skill_problems("---\n$lines\n---\n# Title\n---\nname: x\n") }
+
+test "a skill with a name and a description has no problem" { assert problems_of_skill("name: grimoire\ndescription: Make parts.").is_empty() }
+
+test "a skill with a different key is a problem" {
+    assert problems_of_skill("name: grimoire\ndescription: Make parts.\nallowed-tools: Read") == ["$SKILL: the keys must be `name` and `description`"]
+}
+
+test "a skill with a different name is a problem" { assert problems_of_skill("name: other\ndescription: a") == ["$SKILL: the name must be `grimoire`"] }
+
+test "a description can have 200 characters" { assert problems_of_skill("name: grimoire\ndescription: ${std.text.repeat("é", 200)}").is_empty() }
+
+test "a longer description is a problem" {
+    assert problems_of_skill("name: grimoire\ndescription: ${std.text.repeat("a", 201)}") == ["$SKILL: the description has more than 200 characters"]
+}
+
+test "a skill without a start is a problem" {
+    for text in ["# Title\n", "a\n---\nname: grimoire\n---\n"] { assert skill_problems(text) == ["$SKILL: no name and description at the start"] }
+}
+
+/// The problems of a marketplace with these plugins, for a plugin with this name. For the tests.
+priv fn problems_of_market(plugins: str, name: str = "part-grimoire") -> Vec<str> fails { std.json.Bad } {
+    marketplace_problems(std.json.Value.parse("{\"plugins\":[$plugins]}")?, std.json.Value.parse("{\"name\":\"$name\"}")?)
+}
+
+priv const GOOD_ENTRY: str = "{\"name\":\"part-grimoire\",\"source\":\"./claude\"}"
+
+test "a marketplace with the plugin has no problem" { assert problems_of_market(GOOD_ENTRY)?.is_empty() }
+
+test "a marketplace without a plugin is a problem" {
+    assert problems_of_market("")? == [".claude-plugin/marketplace.json: no plugin"]
+    assert marketplace_problems(std.json.Value.parse("{}")?, std.json.Value.parse("{}")?) == [".claude-plugin/marketplace.json: no plugin"]
+}
+
+test "a marketplace with two plugins is a problem" { assert problems_of_market("$GOOD_ENTRY,$GOOD_ENTRY")? == [".claude-plugin/marketplace.json: more than one plugin"] }
+
+test "the marketplace and the plugin must have the same name" {
+    let want = [".claude-plugin/marketplace.json: the name of the plugin must be `part-grimoire`"]
+    assert problems_of_market(GOOD_ENTRY, "x")? == want
+    assert problems_of_market(GOOD_ENTRY.replace("part-grimoire", "x"))? == want
+}
+
+test "the source of the plugin must be its folder" {
+    assert problems_of_market(GOOD_ENTRY.replace("./claude", "./x"))? == [".claude-plugin/marketplace.json: the source must be `./claude`"]
+}
+
+test "a tool with its full name has no problem" { assert tool_name_problems("a.md", "allowed-tools: Read, ${TOOL_START}cast, ${TOOL_START}read_page\n").is_empty() }
+
+test "a tool without the name of the plugin is a problem" {
+    assert tool_name_problems("a.md", "allowed-tools: mcp__part-grimoire__cast\n") == ["a.md: the tool mcp__part-grimoire__cast must start with `$TOOL_START`"]
+}
+
+/// Write the files of a plugin without a problem. For the tests.
+priv fn write_plugin(root: str) needs { std.sys.Fs } fails { Error } {
+    write_file("$root/$SKILL", std.bytes.of_str("---\nname: grimoire\ndescription: a\n---\n")[..])?
+    write_file("$root/claude/.claude-plugin/plugin.json", std.bytes.of_str("{\n  \"name\": \"part-grimoire\",\n  \"version\": \"0.5.0\"\n}\n")[..])?
+    write_file("$root/.claude-plugin/marketplace.json", std.bytes.of_str("{\"plugins\":[$GOOD_ENTRY]}")[..])?
+    write_file("$root/claude/.mcp.json", std.bytes.of_str("{\n  \"mcpServers\": {\"part-grimoire\": {\"command\": \"part-grimoire\", \"args\": [\"mcp\"]}}\n}\n")[..])?
+    write_file("$root/claude/commands/a.md", std.bytes.of_str("${TOOL_START}cast\n")[..])?
+}
+
+/// The problems of a plugin after a change of one file. For the tests.
+priv fn problems_after(file: str, text: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    with_repository { root =>
+        write_plugin(root)?
+        write_file("$root/$file", std.bytes.of_str(text)[..])?
+        plugin_problems(root)?
+    }?
+}
+
+test "a correct plugin has no problem" { provide { Computer } { assert problems_after("x", "")?.is_empty() } }
+
+test "the plugin must have the version of the command" {
+    provide { Computer } {
+        assert problems_after("claude/.claude-plugin/plugin.json", "{\"name\":\"part-grimoire\",\"version\":\"0.5.1\"}")?
+            == ["claude/.claude-plugin/plugin.json: the version is not the version of the command"]
+    }
+}
+
+test "a plugin without a version is a problem" {
+    provide { Computer } {
+        assert problems_after("claude/.claude-plugin/plugin.json", "{\"name\":\"part-grimoire\"}")? == ["claude/.claude-plugin/plugin.json: the version is not correct"]
+    }
+}
+
+test "the plugin must start the server of the command" {
+    provide { Computer } { assert problems_after("claude/.mcp.json", "{}")? == ["claude/.mcp.json: the server must be `part-grimoire mcp`"] }
+}
+
+test "the check reads the skill, the marketplace, and the commands of the plugin" {
+    provide { Computer } {
+        assert problems_after(SKILL, "")?.len() == 1
+        assert problems_after(".claude-plugin/marketplace.json", "{}")?.len() == 1
+        assert problems_after("claude/commands/b.md", "mcp__x__y")?.len() == 1
+    }
+}
+
+test "a file that is not JSON is an error" {
+    provide { std.sys.MemFs } {
+        write_file("/a.json", std.bytes.of_str("no")[..])?
+        assert message_of(try read_json("/a.json")) == "/a.json is not JSON"
+    }
+}

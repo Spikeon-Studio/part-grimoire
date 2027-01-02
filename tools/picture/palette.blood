@@ -1,0 +1,134 @@
+/// A palette of 256 colors or less for a picture. A PNG file with a palette is much smaller.
+namespace grimoire_tools
+
+priv const MOST_COLORS: u64 = 256
+
+/// A picture as a list of colors, and the number of the color of each pixel. A color has red, green, blue, and the opacity.
+pub struct Indexed {
+    pub width: u32
+    pub height: u32
+    pub colors: Vec<[u8; 4]>
+    pub pixels: Vec<u8>
+}
+
+/// The colors from `start` to `end` of a list of colors. `range` is the largest difference in one channel.
+@derive(Copy)
+priv struct Box4 {
+    start: u64
+    end: u64
+    channel: u64
+    range: u64
+}
+
+/// Change a picture to a palette. If the picture has more than 256 colors, colors that are near to each other become one color.
+pub fn indexed(p: image.Image) -> Indexed {
+    let counts: Map<u32, u64> = Map.new()
+    for i in 0..p.w.to_u64() * p.h.to_u64() {
+        let key = color_key(p, i)
+        counts.insert(key, (counts.get_cloned(key) ?? 0) + 1)
+    }
+    let colors = [([(k >> 24).to_u8(), (k >> 16 & 255).to_u8(), (k >> 8 & 255).to_u8(), (k & 255).to_u8()], counts.get_cloned(k) ?? 0) for k in counts.keys_view()]
+    let boxes = color_boxes(mut colors)
+    let out = Indexed { width: p.w, height: p.h, colors: [], pixels: [] }
+    let numbers: Map<u32, u8> = Map.new()
+    for b in boxes {
+        for i in b.start..b.end { numbers.insert(key_of(colors[i].0), out.colors.len().to_u8()) }
+        out.colors.push(middle_color(colors[b.start..b.end]))
+    }
+    for i in 0..p.w.to_u64() * p.h.to_u64() { out.pixels.push(numbers.get_cloned(color_key(p, i)) ?? 0) }
+    out
+}
+
+/// The color of a pixel as a number. All the pixels that are fully transparent have the same number.
+priv fn color_key(p: image.Image, i: u64) -> u32 {
+    if p.pixels[4 * i + 3] == 0 { return 0 }
+    key_of([p.pixels[4 * i], p.pixels[4 * i + 1], p.pixels[4 * i + 2], p.pixels[4 * i + 3]])
+}
+
+priv fn key_of(c: [u8; 4]) -> u32 { c[0].to_u32() << 24 | c[1].to_u32() << 16 | c[2].to_u32() << 8 | c[3].to_u32() }
+
+/// Divide the colors into 256 groups or less. Each step divides the group with the largest range at the middle of its pixels.
+priv fn color_boxes(mut colors: Vec<([u8; 4], u64)>) -> Vec<Box4> {
+    let out = [box_of(colors, 0, colors.len())]
+    while out.len() < MOST_COLORS {
+        let best: u64 = 0
+        for i in 0..out.len() { if out[i].range > out[best].range { best = i } }
+        let b = out[best]
+        if b.range == 0 { break }
+        std.sort.sort_by_key(mut colors.items.slice_mut(b.start, b.end), { c => c.0[b.channel] })
+        let (all, sum): (u64, u64) = (0, 0)
+        for i in b.start..b.end { all += colors[i].1 }
+        let cut = b.start + 1
+        for i in b.start..b.end - 1 {
+            sum += colors[i].1
+            if 2 * sum > all { break }
+            cut = i + 1
+        }
+        out[best] = box_of(colors, b.start, cut)
+        out.push(box_of(colors, cut, b.end))
+    }
+    out
+}
+
+priv fn box_of(colors: Vec<([u8; 4], u64)>, start: u64, end: u64) -> Box4 {
+    let out = Box4 { start, end, channel: 0, range: 0 }
+    for k in 0..4u64 {
+        let (low, high): (u8, u8) = (255, 0)
+        for i in start..end {
+            low = std.num.min(low, colors[i].0[k])
+            high = std.num.max(high, colors[i].0[k])
+        }
+        if high > low && (high - low).to_u64() > out.range { out = Box4 { start, end, channel: k, range: (high - low).to_u64() } }
+    }
+    out
+}
+
+/// The middle of some colors. A color with more pixels has more effect.
+priv fn middle_color(colors: [([u8; 4], u64)]) -> [u8; 4] {
+    let (sums, all): ([u64; 4], u64) = ([0, 0, 0, 0], 0)
+    for c in colors {
+        for k in 0..4u64 { sums[k] += c.0[k].to_u64() * c.1 }
+        all += c.1
+    }
+    [((sums[0] + all / 2) / all).to_u8(), ((sums[1] + all / 2) / all).to_u8(), ((sums[2] + all / 2) / all).to_u8(), ((sums[3] + all / 2) / all).to_u8()]
+}
+
+/// A picture with one row of pixels. For the tests.
+priv fn row_of(colors: Vec<[u8; 4]>) -> image.Image {
+    let pixels: Vec<u8> = []
+    for c in colors { for k in 0..4u64 { pixels.push(c[k]) } }
+    image.Image { w: colors.len().to_u32(), h: 1, pixels }
+}
+
+/// The colors of the pixels of a picture with a palette. For the tests.
+priv fn colors_of(x: Indexed) -> Vec<[u8; 4]> { [x.colors[i.to_u64()] for i in x.pixels] }
+
+test "a picture with few colors keeps them" {
+    let colors: Vec<[u8; 4]> = [[1, 2, 3, 255], [9, 8, 7, 255], [1, 2, 3, 255], [1, 2, 4, 100]]
+    let x = indexed(row_of(colors))
+    assert colors_of(x) == colors
+    assert x.colors.len() == 3
+}
+
+test "the palette has the size of the picture" {
+    let x = indexed(image.Image { w: 2, h: 3, pixels: Vec.filled(24, 255) })
+    assert x.width == 2 && x.height == 3 && x.pixels.len() == 6
+}
+
+test "all the pixels that are fully transparent have one color" {
+    let x = indexed(row_of([[1, 2, 3, 0], [9, 9, 9, 0]]))
+    assert colors_of(x) == [[0, 0, 0, 0], [0, 0, 0, 0]]
+}
+
+test "a picture with many colors gets 256 colors that are near to them" {
+    let colors: Vec<[u8; 4]> = [[(i % 256).to_u8(), (i / 4).to_u8(), 0, 255] for i in 0..1024u64]
+    let x = indexed(row_of(colors))
+    assert x.colors.len() == 256
+    let got = colors_of(x)
+    for i in 0..colors.len() { for k in 0..4u64 { assert std.num.max(got[i][k], colors[i][k]) - std.num.min(got[i][k], colors[i][k]) < 24 } }
+}
+
+test "the middle of two colors is nearer to the color with more pixels" {
+    let colors: Vec<([u8; 4], u64)> = [([0, 10, 0, 255], 3), ([100, 10, 0, 255], 1)]
+    assert middle_color(colors[..]) == [25, 10, 0, 255]
+}

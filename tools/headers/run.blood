@@ -1,0 +1,78 @@
+/// The command `headers`. It makes the title picture of each page of the documentation.
+namespace grimoire_tools
+
+/// The pages, and their titles.
+priv const HEADERS: [(str, str); 16] = [
+    ("index", "Part Grimoire"),
+    ("getting-started", "Get Started"),
+    ("incantation", "The Incantation"),
+    ("scrying", "Scrying & Cameras"),
+    ("glass", "The Scrying Glass"),
+    ("reagents", "Reagents"),
+    ("fasteners", "Fasteners"),
+    ("shells", "Shells & Outlines"),
+    ("interfaces", "Interfaces"),
+    ("familiar", "The Familiar"),
+    ("guide", "The Guide"),
+    ("page", "The Page"),
+    ("glossary", "Glossary"),
+    ("troubleshooting", "Troubleshooting"),
+    ("rubric", "Rubric Reference"),
+    ("cli", "Command Reference"),
+]
+
+/// The width of a title picture in pixels.
+priv const HEADER_WIDTH: u32 = 1600
+
+/// Make the title pictures again. Without names, the command makes all of them.
+pub fn run_headers(root: str, names: Vec<str>, width: u32 = HEADER_WIDTH) needs { std.sys.Fs, std.sys.Stdio } fails { Error } {
+    let all = [h.0.clone() for h in HEADERS]
+    let wrong = only_in(names, all)
+    if !wrong.is_empty() { fail Error { message: "unknown page ${wrong[0]}: use one of ${std.text.join(all, ", ")}" } }
+    let assets = "$root/docs/assets"
+    let large = read_png("$assets/scroll.png")?
+    let height = std.f64.round(width.to_f64() * large.h.to_f64() / large.w.to_f64()).to_u32()
+    let scroll = try { image.resample(large, width, height, .Lanczos)? } catch { e => fail Error { message: "can not change the size of the scroll: $e" } }
+    let font = Font.of(read_bytes("$assets/fonts/UncialAntiqua-Regular.ttf")?)?
+    for (name, title) in HEADERS {
+        if !names.is_empty() && !names.contains(name) { continue }
+        write_png("$assets/headers/$name.png", title_picture(scroll, font, title)?)?
+        say("docs/assets/headers/$name.png")?
+    }
+}
+
+/// Use a repository that has only the scroll and the font. For the tests.
+priv fn with_scroll<R>(f: (str) -> R from {} fails E) -> R needs { std.sys.Fs, std.sys.Env } fails { Error, std.sys.IoError, E } {
+    let folder = std.r#test.TempDir.with_prefix("grimoire-headers")?
+    let root = folder.path()
+    defer (move folder).close_quiet()
+    write_png("$root/docs/assets/scroll.png", Sheet.new(80, 20, BLUE)?.picture())?
+    write_file("$root/docs/assets/fonts/UncialAntiqua-Regular.ttf", read_bytes("../docs/assets/fonts/UncialAntiqua-Regular.ttf")?[..])?
+    f(root)?
+}
+
+test "the command makes the title picture of each page" {
+    provide { Computer, std.sys.Stdio.Capture } {
+        with_scroll({ root =>
+            run_headers(root, [], 160)?
+            assert names_in("$root/docs/assets/headers")?.len() == 16
+            let p = read_png("$root/docs/assets/headers/cli.png")?
+            assert p.w == 160 && p.h == 40
+        })?
+    }
+}
+
+test "the command makes only the pages with the names" {
+    provide { Computer, std.sys.Stdio.Capture } {
+        with_scroll({ root => run_headers(root, ["page", "cli"], 160)? })?
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == "docs/assets/headers/page.png\ndocs/assets/headers/cli.png\n"
+    }
+}
+
+test "an unknown page is an error" {
+    provide { Computer, std.sys.Stdio.Capture } { assert message_of(try run_headers("/no", ["box"])).starts_with("unknown page box: use one of index, getting-started, ") }
+}
+
+test "each page with a title picture is in the list" {
+    provide { Computer } { assert only_in([n.0.replace(".png", "") for n in names_in("../docs/assets/headers")?], [h.0.clone() for h in HEADERS]).is_empty() }
+}

@@ -1,0 +1,131 @@
+/// The figures of the documentation that come from real commands.
+namespace grimoire_tools
+
+/// The pictures of the page `getting-started`.
+pub fn Studio.getting_started(s: Studio) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error } {
+    let box = "${s.shop.folder}/my-box"
+    s.terminal("term-augur", s.shop.run(["augur"])?, "part-grimoire augur")?
+    let inscribed = s.shop.run(["inscribe", "my-box"])?
+    s.terminal("term-inscribe", "$inscribed$$ ls my-box\n${std.text.join([n.0.clone() for n in names_in(box)?], "  ")}", "part-grimoire inscribe")?
+    // the command scry has the exit code 1 if a reagent has no price
+    s.terminal("term-scry", s.shop.run(["scry", "my-box"], [0, 1])?, "part-grimoire scry")?
+    s.terminal("term-cast", s.shop.run(["cast", "my-box"])?, "part-grimoire cast")?
+    s.terminal("term-recast", s.shop.run(["cast", "my-box"])?, "part-grimoire cast")?
+    s.save("my-box-pictures", row_picture(s.fonts.plain, page_pictures("${s.first_page()?}/images")?, 300)?)?
+    let divined = s.shop.run(["divine", "my-box"])?
+    s.terminal("term-divine", "$divined$$ cat my-box/visions.toml\n${read_file("$box/visions.toml")?}", "part-grimoire divine")?
+}
+
+/// The sigil, the steps, and the unveiling of a page, with their names.
+priv fn page_pictures(folder: str) -> Vec<(str, image.Image)> needs { std.sys.Fs } fails { Error } {
+    let names: Vec<str> = ["thumbnail.png"]
+    for (name, _) in names_in("$folder/steps")? { if name.ends_with(".png") { names.push("steps/$name") } }
+    names.push("exploded.png")
+    [(name.clone(), read_png("$folder/$name")?) for name in names]
+}
+
+/// The pictures of the files in a page.
+pub fn Studio.page_files(s: Studio) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error } {
+    let page = s.first_page()?
+    let pages = try { std.path.parent(page)? } catch { NotFound { .. } => fail Error { message: "$page has no folder" } }
+    s.terminal("term-page-tree", "my-box/pages/\n${std.text.join(tree_of(pages)?, "\n")}", "the page folder", 40)?
+    s.terminal("term-colophon", "$$ cat my-box/pages/my-box/build.json\n${read_file("$page/build.json")?}", "build.json", 40)?
+    s.terminal("term-spell", "$$ unzip -l my-box/pages/my-box.zip\n   Length  Name\n${std.text.join(zip_list("$pages/my-box.zip")?, "\n")}", "the spell", 40)?
+}
+
+/// The size and the name of each file in a zip file.
+priv fn zip_list(path: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let bytes = read_bytes(path)?
+    let archive = try { zip.Archive.from_bytes(bytes[..])? } catch { e => fail Error { message: "can not read $path: $e" } }
+    let out: Vec<str> = []
+    for e in archive.entries() {
+        let size = "${e.uncompressed_size}"
+        out.push("${std.text.repeat(" ", 9 - std.num.min(size.len(), 9))}$size  ${e.path}")
+    }
+    out
+}
+
+/// The errors that the documentation shows: the change of the example `demo`, the picture, and its title.
+priv const MISTAKES: [(str, str, str, str, str); 3] = [
+    ("rubric.toml", "", "\n[scrying]\ncamra = [-35, 20]\n", "term-error-rubric", "a rubric error"),
+    ("demo.blood", "    r.rite(\"screws\", camera: .Some((-40.0, 35.0)))?\n", "", "term-error-incantation", "an incantation error"),
+    ("demo.blood", "badbloodcad.cube(40.0, 40.0, 3.0", "badbloodcad.cube(40.0, 40.0, 3u64", "term-error-compiler", "an error of the compiler"),
+]
+
+/// The pictures of the errors.
+pub fn Studio.errors(s: Studio) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error } {
+    let bad = "${s.shop.folder}/typo"
+    copy_folder("${s.shop.root}/examples/demo", bad, ["pages", "output", "package.blood"])?
+    for (file, old, new, name, title) in MISTAKES {
+        let good = read_file("$bad/$file")?
+        write_file("$bad/$file", std.bytes.of_str(changed(good, old, new)?)[..])?
+        s.terminal(name, s.shop.run(["scry", "typo"], [1, 2])?, title)?
+        write_file("$bad/$file", std.bytes.of_str(good)[..])?
+    }
+}
+
+/// The text with `new` in place of `old`. If `old` is empty, `new` goes to the end.
+priv fn changed(text: str, old: str, new: str) -> str fails { Error } {
+    if old.is_empty() { return "$text$new" }
+    if !text.contains(old) { fail Error { message: "the example demo does not have the text ${std.text.trim(old)}" } }
+    text.replace(old, new)
+}
+
+/// The picture of the lore.
+pub fn Studio.lore(s: Studio) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error } {
+    s.terminal("term-lore", s.shop.run(["lore", "machine"])?, "part-grimoire lore", 18)?
+}
+
+/// The names of the pictures in the output of the tool. For the tests.
+priv fn figure_names() -> Vec<str> needs { std.sys.Stdio.CaptureControl } fails { std.Malformed } { groups_of(std.sys.Stdio.CaptureControl.stdout_text()?, "  (\\S+)\\.png") }
+
+test "the page getting-started has seven pictures" {
+    provide { Computer, std.sys.Stdio.Capture } {
+        with_studio({ s => s.getting_started()? })?
+        assert figure_names()? == ["term-augur", "term-inscribe", "term-scry", "term-cast", "term-recast", "my-box-pictures", "term-divine"]
+    }
+}
+
+test "the pictures of a page have the sigil first and the unveiling last" {
+    provide { Computer } {
+        with_studio({ s =>
+            let all = page_pictures("${s.first_page()?}/images")?
+            assert [p.0.clone() for p in all] == ["thumbnail.png", "steps/01.png", "exploded.png"]
+        })?
+    }
+}
+
+test "the page of the files has three pictures" {
+    provide { Computer, std.sys.Stdio.Capture } {
+        with_studio({ s => s.page_files()? })?
+        assert figure_names()? == ["term-page-tree", "term-colophon", "term-spell"]
+    }
+}
+
+test "the list of a zip file has the size and the name of each file" {
+    provide { Computer } { with_studio({ s => assert zip_list("${s.first_page()?}.zip")? == ["        3  a/b.stl"] })? }
+}
+
+test "a file that is not a zip file is an error" {
+    provide { std.sys.MemFs } {
+        write_names(["/a"])?
+        assert message_of(try zip_list("/a")).starts_with("can not read /a: ")
+    }
+}
+
+test "the change of an example replaces its text" { assert changed("abc", "b", "n")? == "anc" }
+
+test "the change of an example can add text" { assert changed("abc", "", "n")? == "abcn" }
+
+test "the change of an example must find its text" { assert message_of(try changed("abc", " x\n", "n")) == "the example demo does not have the text x" }
+
+test "the example demo has the text for each error" {
+    provide { Computer } { for (file, old, new, _, _) in MISTAKES { assert changed(read_file("../examples/demo/$file")?, old, new)? != "" } }
+}
+
+test "the picture of the lore is short" {
+    provide { Computer, std.sys.Stdio.Capture } {
+        with_studio({ s => s.lore()? })?
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == "  term-lore.png  960x112\n"
+    }
+}

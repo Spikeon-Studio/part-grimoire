@@ -1,0 +1,98 @@
+/// The commits since the last release.
+namespace grimoire_tools
+
+/// The name of the last tag with a version, for example `v1.2.3`. A repository without such a tag has no name.
+pub fn last_tag(root: str) -> Option<str> needs { std.sys.Process } {
+    try output_of(root, ["git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"])
+}
+
+/// The messages of the commits after a tag, with the line `---` after each one. Merge commits are not in the text.
+pub fn commit_log(root: str, tag: str) -> str needs { std.sys.Process } fails { Error } {
+    output_of(root, ["git", "log", "--no-merges", "--format=%s%n%n%b%n---", "$tag..HEAD"])?
+}
+
+/// The files that changed after a tag, and the number of lines in each one.
+pub fn changed_files(root: str, tag: str) -> str needs { std.sys.Process } fails { Error } {
+    output_of(root, ["git", "diff", "--stat", "$tag..HEAD"])?
+}
+
+/// Use a new git repository that has the version files with the version 0.5.0 and no tag. For the tests.
+priv fn with_repository<R>(f: (str) -> R from {} fails E) -> R needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError, E } {
+    let folder = std.r#test.TempDir.with_prefix("grimoire-tools")?
+    let root = folder.path()
+    defer (move folder).close_quiet()
+    write_version_files(root, "0.5.0")?
+    let _ = output_of(root, ["git", "init", "-q", "-b", "main"])?
+    commit(root, "Release 0.5.0")?
+    f(root)?
+}
+
+/// Commit all the files, and a new file with the message. For the tests.
+priv fn commit(root: str, message: str) needs { std.sys.Fs, std.sys.Process } fails { Error } {
+    write_file("$root/change.txt", std.bytes.of_str(message)[..])?
+    let _ = output_of(root, ["git", "add", "."])?
+    let _ = output_of(root, ["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", message.clone()])?
+}
+
+/// Give the last commit a tag. For the tests.
+priv fn tag(root: str, name: str) needs { std.sys.Process } fails { Error } { let _ = output_of(root, ["git", "tag", name.clone()])? }
+
+test "a repository without a tag has no last tag" {
+    provide { Computer } {
+        with_repository { root => assert last_tag(root) is .None }?
+    }
+}
+
+test "the last tag is the newest tag with a version" {
+    provide { Computer } {
+        with_repository { root =>
+            tag(root, "v0.4.0")?
+            commit(root, "Release 0.5.0 again")?
+            tag(root, "v0.5.0")?
+            commit(root, "Fix a bug")?
+            tag(root, "other")?
+            assert last_tag(root) == .Some("v0.5.0")
+        }?
+    }
+}
+
+test "the log has the title and the text of each commit after the tag, the newest first" {
+    provide { Computer } {
+        with_repository { root =>
+            tag(root, "v0.5.0")?
+            commit(root, "Fix a\n\nThe text of a")?
+            commit(root, "Fix b")?
+            assert commit_log(root, "v0.5.0")? == "Fix b\n\n\n---\nFix a\n\nThe text of a\n\n---"
+        }?
+    }
+}
+
+test "the log is empty if there is no commit after the tag" {
+    provide { Computer } {
+        with_repository { root =>
+            tag(root, "v0.5.0")?
+            assert commit_log(root, "v0.5.0")?.is_empty()
+        }?
+    }
+}
+
+test "the changed files have the names and the number of lines" {
+    provide { Computer } {
+        with_repository { root =>
+            tag(root, "v0.5.0")?
+            commit(root, "Fix a")?
+            let text = changed_files(root, "v0.5.0")?
+            assert text.starts_with("change.txt | 2 +-")
+            assert text.contains("1 file changed")
+        }?
+    }
+}
+
+test "a tag that does not exist is an error" {
+    provide { Computer } {
+        with_repository { root =>
+            assert message_of(try commit_log(root, "v9.9.9")).starts_with("git log ")
+            assert message_of(try changed_files(root, "v9.9.9")).starts_with("git diff ")
+        }?
+    }
+}

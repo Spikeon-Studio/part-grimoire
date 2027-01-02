@@ -27,8 +27,8 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
-    # The job waits for the Test workflow. That workflow is slow if it must compile the native libraries.
-    timeout-minutes: 300
+    # The job waits for the Test workflow, which takes about 10 minutes. It takes more time if it must compile the native libraries.
+    timeout-minutes: 120
     steps:
       # The deploy key can bypass the ruleset of main. A push with the
       # deploy key also starts other workflows, for example Publish on a tag.
@@ -53,18 +53,13 @@ jobs:
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/setup-python@v7
-        if: steps.guard.outputs.skip != 'true'
-        with:
-          python-version: "3.12"
-
       - name: Find the next version with Jev
         id: decide
         if: steps.guard.outputs.skip != 'true'
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
-          result=$(python scripts/release.py --apply)
+          result=$(scripts/tools.sh release --apply)
           echo "$result"
           {
             echo "version=$(jq -r '.version // empty' <<<"$result")"

@@ -17,27 +17,27 @@ pub fn Magnet.traps(m: Magnet) -> Vec<Trap> needs { badbloodcad.Kernel } fails {
     [trap_of(m.size.name, magnet_pocket(m), m.at, m.parts()?)?]
 }
 
-test "the hole for a vertical 6x3 magnet agrees with the Python version" {
+test "the hole for a vertical 6x3 magnet agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(install_magnet("6x3", magnet_down())?.cut()?, 142.497264588, [-4.5, -4.5, 6.95, 4.5, 4.5, 11.0])?
     }
 }
 
-test "the hole for a 6x3 magnet with a recess agrees with the Python version" {
+test "the hole for a 6x3 magnet with a recess agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         let m = install_magnet("6x3", InstallMagnet { recess: 0.5, flip: true, ..magnet_down() })?
         assert is_like(m.cut()?, 157.264896661, [-4.5, -4.5, 6.45, 4.5, 4.5, 11.0])?
     }
 }
 
-test "the hole for a horizontal 6x3 magnet agrees with the Python version" {
+test "the hole for a horizontal 6x3 magnet agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         let m = install_magnet("6x3", InstallMagnet { direction: (0.0, 1.0, 0.0), ..magnet_down() })?
         assert is_like(m.cut()?, 149.200863244, [-4.5, -1.0, 5.5, 4.5, 3.05, 14.5])?
     }
 }
 
-test "the hole for an imperial 1/4x1/8 magnet agrees with the Python version" {
+test "the hole for an imperial 1/4x1/8 magnet agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         let i = install_magnet("1/4x1/8", InstallMagnet { at: ORIGIN, system: .Imperial, ..magnet_down() })?
         assert is_like(i.cut()?, 163.496115592, [-4.675, -4.675, -3.225, 4.675, 4.675, 1.0])?
@@ -51,19 +51,19 @@ test "the hole for a magnet is around its point on the face" {
     }
 }
 
-test "the hole for an entrapped magnet agrees with the Python version" {
+test "the hole for an entrapped magnet agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(magnet_entrapped()?.cut()?, 124.320844914, [-3.2, -9.0, 4.8, 3.2, -5.6, 11.2])?
     }
 }
 
-test "the closed pocket of an entrapped magnet agrees with the Python version" {
+test "the closed pocket of an entrapped magnet agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(magnet_entrapped()?.traps()?[0].pocket, 124.320844914, [-3.2, -9.0, 4.8, 3.2, -5.6, 11.2])?
     }
 }
 
-test "the skin around an entrapped magnet agrees with the Python version" {
+test "the skin around an entrapped magnet agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(magnet_entrapped()?.traps()?[0].skin, 90.769642627, [-3.7, -9.5, 4.3, 3.7, -5.1, 11.7])?
     }

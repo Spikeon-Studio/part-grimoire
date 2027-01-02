@@ -52,13 +52,13 @@ test "a pocket of 104 x 64 mm has 4 bosses" {
     }
 }
 
-test "the first boss of a pocket agrees with the Python version" {
+test "the first boss of a pocket agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert distance(boss_list()?[0], (10.0, 28.0)) < 1e-6
     }
 }
 
-test "the second boss of a pocket agrees with the Python version" {
+test "the second boss of a pocket agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert distance(boss_list()?[1], (-48.0, 10.0)) < 1e-6
     }

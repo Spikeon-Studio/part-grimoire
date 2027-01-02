@@ -17,7 +17,7 @@ The version has three parts: `major.minor.revision`.
 
 1. The Test workflow starts after the merge to `main`.
 2. If all the tests are correct, the Release workflow starts.
-3. `scripts/release.py` reads the commits since the last `v*` tag.
+3. `scripts/tools.sh release` reads the commits since the last `v*` tag.
 4. Jev reads the commits and selects the part of the version that increases.
 5. If the level is none, the workflow stops. The next release includes these commits.
 6. The workflow writes the version to `grimoire/version.blood` and `claude/.claude-plugin/plugin.json`. The Claude Code plugin always has the version of the command.
@@ -57,7 +57,7 @@ To use a new version of badbloodcad, write its commit to `container/badbloodcad.
 
 ## PyPI
 
-PyPI has version 1.3.0, the last version in Python. Version 2 is not a Python package, so the workflow sends nothing to PyPI.
+PyPI has only version 1. The workflow sends nothing to PyPI.
 
 ## Setup
 

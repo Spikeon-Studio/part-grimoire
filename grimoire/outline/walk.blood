@@ -76,7 +76,7 @@ priv fn walk_near_ok(shape: badbloodcad.Shape) -> bool needs { badbloodcad.Kerne
     }
 }
 
-test "a walk of 10 mm along the lower side agrees with the Python version" {
+test "a walk of 10 mm along the lower side agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         let a = along_edge(edge_test_plate()?, (0.0, -35.0), [10.0, 0.0])?
         assert distance(a[0].at, (-10.0, -35.0)) < 1e-6
@@ -97,7 +97,7 @@ test "a walk of 0 mm stays at its start" {
     }
 }
 
-test "a walk around a round corner agrees with the Python version" {
+test "a walk around a round corner agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         let b = along_edge(edge_test_plate()?, (50.0, 35.0), [12.0])?
         assert distance(b[0].at, (55.0, 25.85148973)) < 1e-6

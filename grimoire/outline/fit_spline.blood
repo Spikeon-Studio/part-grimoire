@@ -59,7 +59,7 @@ priv fn unit_of(v: (f64, f64)) -> (f64, f64) {
     if n == 0.0 { v } else { (v.0 / n, v.1 / n) }
 }
 
-/// The points of a wave. Python (ezdxf 1.4.3) gives the numbers of the tests for it.
+/// The points of a wave. The library ezdxf 1.4.3 gives the numbers of the tests for it.
 priv fn wave() -> Vec<(f64, f64)> { [(0.0, 0.0), (10.0, 10.0), (20.0, 0.0), (30.0, 10.0)] }
 
 /// The distance of `near` from the lines of the curve through the wave. For the tests.
@@ -79,15 +79,15 @@ test "a curve through fit points has each fit point" {
     for p in wave() { assert wave_gap(.None, .None, p) < 1e-9 }
 }
 
-test "the first side of a curve through fit points has the middle of the Python version" { assert wave_gap(.None, .None, (5.0, 7.5)) <= CURVE_STEP }
+test "the first side of a curve through fit points has the middle of version 1" { assert wave_gap(.None, .None, (5.0, 7.5)) <= CURVE_STEP }
 
-test "the second side of a curve through fit points has the middle of the Python version" { assert wave_gap(.None, .None, (15.0, 5.0)) <= CURVE_STEP }
+test "the second side of a curve through fit points has the middle of version 1" { assert wave_gap(.None, .None, (15.0, 5.0)) <= CURVE_STEP }
 
-test "a start direction of a curve through fit points gives the curve of the Python version" {
+test "a start direction of a curve through fit points gives the curve of version 1" {
     assert wave_gap(.Some((1.0, 0.0)), .Some((0.0, 2.0)), (5.739171474, 4.88214887)) <= CURVE_STEP
 }
 
-test "an end direction of a curve through fit points gives the curve of the Python version" {
+test "an end direction of a curve through fit points gives the curve of version 1" {
     assert wave_gap(.Some((1.0, 0.0)), .Some((0.0, 2.0)), (26.61785113, 2.760828526)) <= CURVE_STEP
 }
 

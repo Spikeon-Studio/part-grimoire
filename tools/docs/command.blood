@@ -1,0 +1,27 @@
+/// A different `part-grimoire`, for the checks that need the program itself.
+namespace grimoire_tools
+
+/// The output of `part-grimoire` with these words. An exit code that is not 0 is an error.
+pub fn grimoire_output(command: str, words: Vec<str>) -> str needs { std.sys.Process } fails { Error } {
+    let all: Vec<str> = [command.clone()]
+    for w in words { all.push(w.clone()) }
+    output_of(".", all)?
+}
+
+/// Use a program that is a shell script with these lines. For the tests.
+priv fn with_script<R>(lines: str, f: (str) -> R from {} fails E) -> R needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError, E } {
+    let folder = std.r#test.TempDir.with_prefix("grimoire-tools")?
+    let root = folder.path()
+    defer (move folder).close_quiet()
+    write_file("$root/program", std.bytes.of_str("#!/bin/sh\n$lines\n")[..])?
+    let _ = output_of(root, ["chmod", "+x", "program"])?
+    f("$root/program")?
+}
+
+test "the command gets its words" {
+    provide { Computer } { with_script("echo \"$$1-$$2\"", { program => assert grimoire_output(program, ["a b", "c"])? == "a b-c" })? }
+}
+
+test "a command with an error is an error" {
+    provide { Computer } { with_script("echo no >&2; exit 2", { program => assert message_of(try grimoire_output(program, ["a"])).ends_with("program a: no") })? }
+}

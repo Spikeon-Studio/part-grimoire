@@ -1,4 +1,4 @@
-/// The version of part-grimoire. `scripts/release.py` writes it, so do not change it by hand.
+/// The version of part-grimoire. The Release workflow writes it, so do not change it by hand.
 namespace grimoire
 
 pub const VERSION: str = "2.2.1"

@@ -100,7 +100,7 @@ priv fn definition_of(t: Tool) -> mcp.Tool fails { mcp.Error } {
     out
 }
 
-test "the list of the tools has the sequence of the Python server" {
+test "the list of the tools has the sequence of version 1" {
     assert [t.name.clone() for t in tools()] == ["show_page", "page_picture", "page_mesh", "augur", "inscribe", "scry", "cast", "divine", "read_page", "view", "lore"]
 }
 

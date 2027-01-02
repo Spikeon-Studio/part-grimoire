@@ -34,47 +34,47 @@ priv fn reagent_volume(model: str) -> f64 needs { badbloodcad.Kernel } fails { E
     reagent_model(test_reagent(model)?)?.volume()?
 }
 
-test "a screw reagent agrees with the Python version" {
+test "a screw reagent agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'screw'\nd = 3\nlength = 8")?, 113.954447002) }
 }
 
-test "a bolt reagent agrees with the Python version" {
+test "a bolt reagent agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'bolt'\nd = 3\nlength = 8")?, 98.450440901) }
 }
 
-test "a nut reagent agrees with the Python version" {
+test "a nut reagent agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'nut'\nd = 3")?, 41.419368292) }
 }
 
-test "an insert reagent agrees with the Python version" {
+test "an insert reagent agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'insert'\nd = 4\nlength = 5")?, 36.285395149) }
 }
 
-test "a washer reagent agrees with the Python version" {
+test "a washer reagent agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'washer'\nd = 3")?, 13.016089603) }
 }
 
-test "a magnet reagent agrees with the Python version" {
+test "a magnet reagent agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'magnet'\nd = 6\nh = 2")?, 56.548667765) }
 }
 
-test "a rod reagent agrees with the Python version" {
+test "a rod reagent agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'rod'\nd = 2\nlength = 30")?, 94.247779608) }
 }
 
-test "a pad reagent agrees with the Python version" {
+test "a pad reagent agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'pad'\nd = 8\nt = 1")?, 50.265482457) }
 }
 
-test "a strap button reagent agrees with the Python version" {
+test "a strap button reagent agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'strap_button'")?, 1290.232467875) }
 }
 
-test "a jack reagent agrees with the Python version" {
+test "a jack reagent agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'jack'")?, 4342.010771165) }
 }
 
-test "an extrusion reagent agrees with the Python version" {
+test "an extrusion reagent agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_near(reagent_volume("kind = 'extrusion'\nlength = 50\nseries = '2020'")?, 8938.0)
     }
@@ -84,7 +84,7 @@ test "a T-nut reagent with no size and no style is a slide-in nut M5" {
     provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 't_nut'")?, 329.379502324) }
 }
 
-test "a rock-in T-nut reagent M3 agrees with the Python version" {
+test "a rock-in T-nut reagent M3 agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_near(reagent_volume("kind = 't_nut'\nsize = 'M3'\nstyle = 'rock_in'")?, 175.229002836)
     }
@@ -94,7 +94,7 @@ test "a hexagon nut reagent can have a number as its size" {
     provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'hex_nut'\nsize = 3")?, 45.908843985) }
 }
 
-test "an imperial square nut reagent agrees with the Python version" {
+test "an imperial square nut reagent agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_near(reagent_volume("kind = 'square_nut'\nsize = '1/4'\nsystem = 'imperial'")?, 437.186489062)
     }
@@ -104,23 +104,23 @@ test "a flat washer reagent can have a size with a small letter" {
     provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'flat_washer'\nsize = 'm3'")?, 15.221016407) }
 }
 
-test "a heat-set insert reagent agrees with the Python version" {
+test "a heat-set insert reagent agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } { assert is_near(reagent_volume("kind = 'heat_set_insert'\nsize = 'M3'")?, 42.236720799) }
 }
 
-test "a machine screw reagent agrees with the Python version" {
+test "a machine screw reagent agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_near(reagent_volume("kind = 'machine_screw'\nsize = 3\nlength = 10")?, 118.521127840)
     }
 }
 
-test "a machine screw reagent with a short thread agrees with the Python version" {
+test "a machine screw reagent with a short thread agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_near(reagent_volume("kind = 'machine_screw'\nsize = 'M4'\nlength = 30\nthread_length = 12")?, 481.568328798)
     }
 }
 
-test "an imperial machine screw reagent agrees with the Python version" {
+test "an imperial machine screw reagent agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         let text = "kind = 'machine_screw'\nsize = '#6'\nlength = '1/2'\nhead = 'countersunk'\nsystem = 'imperial'\nthread_length = 'full'"
         assert is_near(reagent_volume(text)?, 122.338439193)

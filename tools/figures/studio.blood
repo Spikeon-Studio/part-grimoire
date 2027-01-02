@@ -1,0 +1,92 @@
+/// The place where the figures come from: a workshop with a first part, and the folder for the pictures.
+namespace grimoire_tools
+
+/// The folder of the fonts DejaVu Sans Mono. The variable PART_GRIMOIRE_FONTS selects a different one.
+priv const FONTS: str = "/usr/share/fonts/truetype/dejavu"
+
+pub struct Studio {
+    pub shop: Workshop
+    pub fonts: TerminalFonts
+    /// The folder for the pictures.
+    pub out: str
+}
+
+/// The fonts of a terminal from this computer.
+pub fn terminal_fonts() -> TerminalFonts needs { std.sys.Fs, std.sys.Env } fails { Error } {
+    let folder = std.sys.Env.var("PART_GRIMOIRE_FONTS") ?? FONTS
+    TerminalFonts { plain: Font.of(read_bytes("$folder/DejaVuSansMono.ttf")?)?, bold: Font.of(read_bytes("$folder/DejaVuSansMono-Bold.ttf")?)? }
+}
+
+/// Write a picture, and show its name and its size.
+pub fn Studio.save(s: Studio, name: str, p: image.Image) needs { std.sys.Fs, std.sys.Stdio } fails { Error } {
+    write_png("${s.out}/$name.png", p)?
+    say("  $name.png  ${p.w}x${p.h}")?
+}
+
+/// Write a picture of a terminal with this text.
+pub fn Studio.terminal(s: Studio, name: str, text: str, title: str, most: u64 = 34) needs { std.sys.Fs, std.sys.Stdio } fails { Error } {
+    s.save(name, terminal_picture(s.fonts, text, title, most)?)?
+}
+
+/// The folder of the page of the first part. If there is no page, make the part and cast it.
+pub fn Studio.first_page(s: Studio) -> str needs { std.sys.Fs, std.sys.Process } fails { Error } {
+    let (box, page) = ("${s.shop.folder}/my-box", "${s.shop.folder}/my-box/pages/my-box")
+    if !(std.sys.Fs.exists("$box/rubric.toml") ?? false) { let _ = s.shop.run(["inscribe", "my-box"])? }
+    if !(std.sys.Fs.exists(page) ?? false) { let _ = s.shop.run(["cast", "my-box"])? }
+    page
+}
+
+/// A part-grimoire that makes a small part and its page, and shows its words. For the tests.
+priv const STUDIO_SCRIPT: str = "echo \"$$*\"\ncase \"$$1\" in\ninscribe) mkdir \"$$2\" && echo a > \"$$2/rubric.toml\" && echo b > \"$$2/$$2.blood\" ;;\ndivine) echo v > \"$$2/visions.toml\" ;;\ncast) mkdir -p \"$$2/pages/$$2/images/steps\" && cd \"$$2/pages\" && cp \"$$PICTURE\" \"$$2/images/thumbnail.png\" && cp \"$$PICTURE\" \"$$2/images/exploded.png\" && cp \"$$PICTURE\" \"$$2/images/steps/01.png\" && echo '{}' > \"$$2/build.json\" && cp \"$$SPELL\" \"$$2.zip\" ;;\nesac"
+
+/// Use a studio with a small part-grimoire. For the tests.
+priv fn with_studio<R>(f: (Studio) -> R from {} fails E) -> R needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError, E } {
+    let files = std.r#test.TempDir.with_prefix("grimoire-studio")?
+    let folder = files.path()
+    defer (move files).close_quiet()
+    write_png("$folder/picture.png", Sheet.new(20, 10, RED)?.picture())?
+    let spell = zip.Archive.new()
+    try { spell.put("a/b.stl", [1, 2, 3], .Stored)? } catch { e => fail Error { message: "$e" } }
+    write_file("$folder/spell.zip", spell.to_bytes()[..])?
+    with_test_workshop("PICTURE=$folder/picture.png\nSPELL=$folder/spell.zip\n$STUDIO_SCRIPT", { w =>
+        f(Studio { shop: Workshop { root: w.root.clone(), folder: w.folder.clone(), command: w.command.clone(), home: w.home.clone() }, fonts: test_fonts()?, out: "${w.folder}/out" })?
+    })?
+}
+
+test "the tool writes a picture and shows its size" {
+    provide { Computer, std.sys.Stdio.Capture } {
+        let p = with_studio({ s =>
+            s.save("a", Sheet.new(4, 2, RED)?.picture())?
+            read_png("${s.out}/a.png")?
+        })?
+        assert p.w == 4 && p.h == 2
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == "  a.png  4x2\n"
+    }
+}
+
+test "the picture of a terminal has the number of lines that the figure permits" {
+    provide { Computer, std.sys.Stdio.Capture } {
+        with_studio({ s =>
+            s.terminal("a", "1\n2\n3\n4", "t", 2)?
+            s.terminal("b", "1\n2\n3\n4", "t")?
+        })?
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == "  a.png  960x112\n  b.png  960x154\n"
+    }
+}
+
+test "the first part has one cast" {
+    provide { Computer } {
+        with_studio({ s =>
+            let page = s.first_page()?
+            write_file("$page/mark", [1])?
+            assert s.first_page()? == page
+            assert std.sys.Fs.exists("$page/mark") ?? false
+        })?
+    }
+}
+
+test "the fonts come from the folder in the variable" {
+    provide { std.sys.SystemFs, std.sys.Env.Fixed(std.sys.EnvMap.from([("PART_GRIMOIRE_FONTS", "/no")])?) } {
+        assert message_of(try terminal_fonts()).contains("/no/DejaVuSansMono.ttf")
+    }
+}

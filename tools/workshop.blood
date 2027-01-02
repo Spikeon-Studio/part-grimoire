@@ -1,0 +1,61 @@
+/// A temporary folder in which the tools start part-grimoire.
+namespace grimoire_tools
+
+pub struct Workshop {
+    /// The folder of the repository.
+    pub root: str
+    /// The temporary folder.
+    pub folder: str
+    /// The program part-grimoire.
+    pub command: str
+    /// The home folder of the user.
+    pub home: str
+}
+
+/// Use a workshop. `root` can be a relative path.
+pub fn with_workshop<R>(root: str, f: (Workshop) -> R from {} fails E) -> R needs { std.sys.Fs, std.sys.Env } fails { Error, E } {
+    let folder = try { std.r#test.TempDir.with_prefix("grimoire-workshop")? } catch { e => fail Error { message: "can not make a temporary folder: $e" } }
+    let path = folder.path()
+    defer (move folder).close_quiet()
+    let full = try { std.sys.Fs.resolve(root)? } catch { e => fail Error { message: "can not find the folder $root: $e" } }
+    f(Workshop { root: full.clone(), folder: path.clone(), command: "$full/bin/part-grimoire", home: std.sys.Env.var("HOME") ?? "/" })?
+}
+
+/// Start part-grimoire in the folder of the workshop. The result is the command and all its output, as in a terminal. The text has
+/// no path of this computer. An exit code that is not in `good` is an error.
+pub fn Workshop.run(w: Workshop, words: Vec<str>, good: Vec<u64> = [0]) -> str needs { std.sys.Process } fails { Error } {
+    let all: Vec<str> = ["sh", "-c", "exec \"$$@\" 2>&1", "sh", w.command.clone()]
+    for x in words { all.push(x.clone()) }
+    let r = run_program(w.folder, all, 1800)?
+    let text = r.text.replace("${w.folder}/", "").replace("${w.root}/", "").replace(w.home, "~")
+    if !good.contains(r.code) { fail Error { message: "part-grimoire ${std.text.join(words, " ")} has the exit code ${r.code}:\n$text" } }
+    "$$ part-grimoire ${std.text.join(words, " ")}\n$text"
+}
+
+/// Use a workshop with a program that is a shell script with these lines. For the tests.
+priv fn with_test_workshop<R>(lines: str, f: (Workshop) -> R from {} fails E) -> R needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError, E } {
+    with_script(lines, { program =>
+        let root = std.path.parent(program) ?? "/"
+        write_file("$root/bin/part-grimoire", read_bytes(program)?[..])?
+        let _ = output_of(root, ["chmod", "+x", "bin/part-grimoire"])?
+        with_workshop(root, { w => f(w)? })?
+    })?
+}
+
+test "the text of a command starts with the command, and it has the output and the errors in their sequence" {
+    provide { Computer } { with_test_workshop("echo \"a $$1\"; echo b >&2; echo c", { w => assert w.run(["x", "y"])? == "$$ part-grimoire x y\na x\nb\nc\n" })? }
+}
+
+test "a command starts in the folder of the workshop, and the text does not have the path of this folder" {
+    provide { Computer } { with_test_workshop("echo \"$$PWD/a\"", { w => assert w.run(["x"])?.ends_with("\na\n") })? }
+}
+
+test "the text does not have the path of the repository or of the home folder" {
+    provide { Computer } { with_test_workshop("echo \"$$(dirname \"$$0\")/a $$HOME/b\"", { w => assert w.run(["x"])?.ends_with("\nbin/a ~/b\n") })? }
+}
+
+test "an exit code that is not good is an error with the text of the command" {
+    provide { Computer } { with_test_workshop("echo no; exit 1", { w => assert message_of(try w.run(["scry"])) == "part-grimoire scry has the exit code 1:\nno\n" })? }
+}
+
+test "a different exit code can be good" { provide { Computer } { with_test_workshop("exit 1", { w => assert w.run(["scry"], [0, 1])? == "$$ part-grimoire scry\n" })? } }
