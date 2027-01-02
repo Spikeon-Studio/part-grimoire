@@ -1,0 +1,75 @@
+/// The table of the printers in README.md. Each printer has its badge.
+namespace grimoire_tools
+
+priv const BADGES: str = "https://raw.githubusercontent.com/Spikeon-Studio/part-grimoire/badges"
+priv const WORKFLOW: str = "https://github.com/Spikeon-Studio/part-grimoire/actions/workflows/slicers.yml"
+priv const TABLE_START: str = "<!-- printers: scripts/tools.sh writes this table -->"
+priv const TABLE_END: str = "<!-- end of the printers -->"
+
+/// The two cells for a printer: its name and its badge. An empty name gives empty cells.
+priv fn printer_cells(printer: str) -> Vec<str> {
+    if printer.is_empty() { return ["", ""] }
+    let name = model_of(printer)
+    [name, "[![$name](https://img.shields.io/endpoint?url=$BADGES/${slug_of(printer)}.json)]($WORKFLOW)"]
+}
+
+/// The table for README.md. Each slicer has two columns: its label, and the printers below it.
+pub fn printer_table(columns: Vec<(str, Vec<str>)>) -> str {
+    let (titles, lines, longest): (Vec<str>, Vec<str>, u64) = ([], [], 0)
+    for (label, printers) in columns {
+        titles.append_move([label.clone(), "Status"])
+        lines.append_move(["---", "---"])
+        longest = std.num.max(longest, printers.len())
+    }
+    let rows: Vec<Vec<str>> = [titles, lines]
+    for i in 0..longest {
+        let row: Vec<str> = []
+        for (_, printers) in columns { row.append_move(printer_cells(printers.get_cloned(i) ?? "")) }
+        rows.push(row)
+    }
+    std.text.join(["| ${std.text.join(row, " | ")} |" for row in rows], "\n")
+}
+
+/// The start and the end of the table in the text of README.md, without its two marks.
+priv fn place_of_table(text: str) -> (u64, u64) fails { Error } {
+    let from: Option<u64> = try text.find(TABLE_START)
+    let to: Option<u64> = try text.find(TABLE_END)
+    if from is .Some(a) && to is .Some(b) && a < b { return (a + TABLE_START.len(), b) }
+    fail Error { message: "README.md has no place for the table of the printers" }
+}
+
+/// The text of README.md with a new table.
+pub fn with_table(text: str, table: str) -> str fails { Error } {
+    let (from, to) = place_of_table(text)?
+    "${text[..from]}\n\n$table\n\n${text[to..]}"
+}
+
+/// True if the table in the text of README.md has a badge for the printer.
+pub fn has_badge(text: str, printer: str) -> bool fails { Error } {
+    let (from, to) = place_of_table(text)?
+    text[from..to].contains("/${slug_of(printer)}.json)")
+}
+
+test "a slicer with fewer printers has empty cells" {
+    let lines = printer_table([("X", ["A 0.4 nozzle", "B 0.4 nozzle"]), ("Y", ["C 0.4 nozzle"])]).split("\n")
+    assert lines[0] == "| X | Status | Y | Status |"
+    assert lines[1] == "| --- | --- | --- | --- |"
+    assert lines[3].starts_with("| B | ") && lines[3].ends_with(" |  |  |")
+}
+
+test "a badge has the name of its printer and a link to the workflow" {
+    assert printer_cells("Bambu Lab A1 0.4 nozzle") == ["Bambu Lab A1", "[![Bambu Lab A1](https://img.shields.io/endpoint?url=$BADGES/bambu-lab-a1.json)]($WORKFLOW)"]
+}
+
+test "the new table replaces the old table" {
+    assert with_table("a\n$TABLE_START\nold\n$TABLE_END\nb\n", "new")? == "a\n$TABLE_START\n\nnew\n\n$TABLE_END\nb\n"
+}
+
+test "a text without a place for the table is an error" {
+    for text in ["", TABLE_START, "$TABLE_END\n$TABLE_START"] { assert message_of(try with_table(text, "new")) == "README.md has no place for the table of the printers" }
+}
+
+test "the table has a badge only for its printers" {
+    let text = with_table("$TABLE_START$TABLE_END", printer_table([("X", ["A1 mini 0.4 nozzle"])]))?
+    assert has_badge(text, "A1 mini 0.4 nozzle")? && !has_badge(text, "A1 0.4 nozzle")?
+}

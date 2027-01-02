@@ -264,10 +264,10 @@ test "an ELLIPSE of a drawing that looks down goes the other way" {
     assert distance(points[points.len() - 1], (1.0, -2.0)) < 1e-9
 }
 
-/// A spline of degree 3 with 4 control points. Python (ezdxf 1.4.3) gives the numbers of the test for it.
+/// A spline of degree 3 with 4 control points. The library ezdxf 1.4.3 gives the numbers of the test for it.
 priv const CONTROL_SPLINE: str = "0\nSPLINE\n71\n3\n40\n0\n40\n0\n40\n0\n40\n0\n40\n1\n40\n1\n40\n1\n40\n1\n41\n1\n41\n2\n41\n1\n41\n1\n10\n0\n20\n0\n10\n10\n20\n20\n10\n30\n20\n20\n10\n40\n20\n0\n"
 
-test "a SPLINE of a drawing with control points has the middle of the Python version" {
+test "a SPLINE of a drawing with control points has the middle of version 1" {
     let points = one_chain(CONTROL_SPLINE)?.points.clone()
     assert points.any({ p => distance(p, (17.272727273, 16.363636364)) < 1e-6 })
 }

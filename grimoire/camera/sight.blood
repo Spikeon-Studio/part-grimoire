@@ -145,12 +145,12 @@ test "the search has each camera only one time" {
     assert candidates((0.0, 0.0), true, Search { turns: [180.0, -180.0], elevations: [30.0] }) == [(-180.0, 30.0)]
 }
 
-test "the turns of the usual search are the turns of the Python version" {
+test "the turns of the usual search are the turns of version 1" {
     let s = Search {}
     assert s.turns == [0.0, 20.0, -20.0, 45.0, -45.0, 70.0, -70.0, 90.0, -90.0, 135.0, -135.0, 180.0]
 }
 
-test "the elevations of the usual search are the elevations of the Python version" {
+test "the elevations of the usual search are the elevations of version 1" {
     let s = Search {}
     assert s.elevations == [30.0, 15.0, 45.0, 60.0, -20.0, -40.0]
 }

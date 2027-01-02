@@ -40,7 +40,7 @@ pub fn record_text(b: Build, files: Vec<PageFile>) -> str fails { std.json.Bad }
     pretty_json(json_object(out))?
 }
 
-/// The camera of a picture as JSON text. All its numbers have a point, as in the Python version.
+/// The camera of a picture as JSON text. All its numbers have a point, as in version 1.
 priv fn camera_text(v: ViewSpec) -> str {
     let camera = v.camera ?? DEFAULT_CAMERA
     let out: Vec<(str, str)> = [("camera", json_numbers([camera.0, camera.1])), ("zoom", std.json.encode(v.zoom ?? 1.0))]

@@ -20,9 +20,8 @@ pub fn screw(size: Screw) -> badbloodcad.Solid needs { badbloodcad.Kernel } fail
     badbloodcad.cylinder(h: head_h, d: head_d)?.cut(socket)?.add(thread)?
 }
 
-test "the box around a plain screw with the usual head agrees with the Python version" {
+test "the box around a plain screw with the usual head agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
-        // the sizes of `hardware.screw(3, 10)` of Python
         let b = screw(d: 3.0, length: 10.0)?.bounds()?
         for (value, want) in [(b.x0, -2.7f64), (b.x1, 2.7), (b.y0, -2.7), (b.y1, 2.7), (b.z0, -10.0), (b.z1, 3.0)] {
             assert std.f64.abs(value - want) < 1e-6
@@ -30,7 +29,7 @@ test "the box around a plain screw with the usual head agrees with the Python ve
     }
 }
 
-test "the volume of a plain screw with the usual head agrees with the Python version" {
+test "the volume of a plain screw with the usual head agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         let s = screw(d: 3.0, length: 10.0)?
         assert std.f64.abs(s.volume()? - 128.09161394325525) < 1e-6

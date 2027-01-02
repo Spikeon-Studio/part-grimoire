@@ -40,37 +40,37 @@ pub fn rod(d: f64, length: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel 
 /// A rubber pad. It is above the seat.
 pub fn pad(d: f64, t: f64) -> badbloodcad.Solid needs { badbloodcad.Kernel } fails { badbloodcad.Error } { badbloodcad.cylinder(h: t, d: d)? }
 
-test "a plain bolt agrees with the Python version" {
+test "a plain bolt agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(bolt(3.0, 8.0, 0.0, 0.0)?, 98.450440901, [-2.4, -2.771281, -8.0, 2.4, 2.771281, 2.1])?
     }
 }
 
-test "a plain nut agrees with the Python version" {
+test "a plain nut agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(nut(3.0, 0.0, 0.0)?, 41.419368292, [-2.65, -3.059956, -2.4, 2.65, 3.059956, 0.0])?
     }
 }
 
-test "a plain insert agrees with the Python version" {
+test "a plain insert agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(insert(4.0, 5.0, 0.0)?, 36.285395149, [-2.0, -2.0, -5.0, 2.0, 2.0, 0.0])?
     }
 }
 
-test "a plain washer agrees with the Python version" {
+test "a plain washer agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(washer(3.0, 0.0, 0.0)?, 13.016089603, [-3.15, -3.15, -0.54, 3.15, 3.15, 0.0])?
     }
 }
 
-test "a plain rod agrees with the Python version" {
+test "a plain rod agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(rod(2.0, 30.0)?, 94.247779608, [-1.0, -1.0, -30.0, 1.0, 1.0, 0.0])?
     }
 }
 
-test "a rubber pad agrees with the Python version" {
+test "a rubber pad agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(pad(8.0, 1.0)?, 50.265482457, [-4.0, -4.0, 0.0, 4.0, 4.0, 1.0])?
     }

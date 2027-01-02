@@ -1,0 +1,122 @@
+/// The letters of a font.
+namespace grimoire_tools
+
+pub struct Font {
+    priv store: text.font.Store
+    priv id: text.font.FaceId
+}
+
+/// The font in the bytes of a TrueType file.
+pub fn Font.of(move bytes: Vec<u8>) -> Font fails { Error } {
+    let store = text.font.Store.new()
+    let id = try { store.insert(bytes)? } catch { e => fail Error { message: "can not read the font: $e" } }
+    Font { store, id }
+}
+
+priv fn Font.face(f: Font) -> text.font.Face from { f } {
+    // the font is always in the store
+    let assert .Some(face) = f.store.face(f.id)
+    face
+}
+
+/// The size of one unit of the font in pixels.
+priv fn Font.unit(f: Font, size: f64) -> f64 { size / f.face().metrics().units_per_em.to_f64() }
+
+/// The distance in whole pixels from the top of the line down to the line on which the letters stand.
+pub fn Font.ascent(f: Font, size: f64) -> f64 { std.f64.ceil(f.face().metrics().ascent.to_f64() * f.unit(size)) }
+
+/// The letters of a line of text and the place of each one, and the width of the line. `gap` is an additional distance between
+/// two letters.
+priv fn Font.letters(f: Font, line: str, size: f64, gap: f64) -> (Vec<(text.font.GlyphId, f64)>, f64) {
+    let (face, unit) = (f.face(), f.unit(size))
+    let out: Vec<(text.font.GlyphId, f64)> = []
+    let (x, before): (f64, Option<text.font.GlyphId>) = (0.0, .None)
+    for c in line.chars() {
+        let glyph = face.glyph_id(c) ?? text.font.GlyphId.NOTDEF
+        if before is .Some(b) { x += gap + face.kern_advance(b, glyph).to_f64() * unit }
+        out.push((glyph, x))
+        x += face.advance_width(glyph).to_f64() * unit
+        before = .Some(glyph)
+    }
+    (out, x)
+}
+
+/// The width of a line of text in pixels.
+pub fn Font.width(f: Font, line: str, size: f64, gap: f64 = 0.0) -> f64 { f.letters(line, size, gap).1 }
+
+/// The outline of a line of text. The letters stand on the height `y`.
+pub fn Font.path(f: Font, line: str, x: f64, y: f64, size: f64, gap: f64 = 0.0) -> svg.PathBuf fails { Error } {
+    let out = LetterPath { path: svg.path_buf_new(256), x, y, unit: f.unit(size) }
+    let (face, scratch) = (f.face(), text.font.Scratch.new())
+    for (glyph, at) in f.letters(line, size, gap).0 {
+        out.x = x + at
+        try { face.outline_into(glyph, mut scratch, mut out)? } catch { e => fail Error { message: "can not draw the text \"$line\": $e" } }
+    }
+    out.path
+}
+
+/// The outlines of letters as a path in pixels. `x` and `y` are the place of a letter.
+priv struct LetterPath {
+    priv path: svg.PathBuf
+    priv x: f64
+    priv y: f64
+    priv unit: f64
+}
+
+priv fn LetterPath.at(p: LetterPath, x: f32, y: f32) -> (f64, f64) { (p.x + x.to_f64() * p.unit, p.y - y.to_f64() * p.unit) }
+
+impl text.font.OutlineSink for LetterPath {
+    fn move_to(mut sink: LetterPath, x: f32, y: f32) {
+        let (px, py) = sink.at(x, y)
+        sink.path.move_to(px, py)
+    }
+    fn line_to(mut sink: LetterPath, x: f32, y: f32) {
+        let (px, py) = sink.at(x, y)
+        sink.path.line_to(px, py)
+    }
+    fn quad_to(mut sink: LetterPath, cx: f32, cy: f32, x: f32, y: f32) {
+        let ((ax, ay), (px, py)) = (sink.at(cx, cy), sink.at(x, y))
+        sink.path.quad_to(ax, ay, px, py)
+    }
+    fn cubic_to(mut sink: LetterPath, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
+        let ((ax, ay), (bx, by), (px, py)) = (sink.at(c1x, c1y), sink.at(c2x, c2y), sink.at(x, y))
+        sink.path.cubic_to(ax, ay, bx, by, px, py)
+    }
+    fn close(mut sink: LetterPath) { sink.path.close() }
+}
+
+/// The font of the titles in the documentation. For the tests.
+priv fn title_font() -> Font needs { std.sys.Fs } fails { Error } { Font.of(read_bytes("../docs/assets/fonts/UncialAntiqua-Regular.ttf")?)? }
+
+test "a longer line of text is wider" { provide { Computer } { assert title_font()?.width("nn", 20.0) == 2.0 * title_font()?.width("n", 20.0) } }
+
+test "a larger size is wider" { provide { Computer } { assert title_font()?.width("n", 40.0) == 2.0 * title_font()?.width("n", 20.0) } }
+
+test "the gap is only between two letters" { provide { Computer } { assert std.f64.abs(title_font()?.width("nnn", 20.0, 3.0) - title_font()?.width("nnn", 20.0) - 6.0) < 1e-9 } }
+
+test "an empty line of text has no width" { provide { Computer } { assert title_font()?.width("", 20.0, 3.0) == 0.0 } }
+
+test "the top of a line is a whole number of pixels above its letters" {
+    provide { Computer } {
+        let a = title_font()?.ascent(20.0)
+        assert a > 14.0 && a < 24.0 && a == std.f64.round(a)
+    }
+}
+
+test "the outline of a letter is at its place" {
+    provide { Computer } {
+        let box = svg.path_bbox(title_font()?.path("n", 100.0, 50.0, 20.0)?)
+        assert box.min_x >= 100.0 && box.min_x < 103.0 && box.max_x < 120.0
+        assert box.min_y > 30.0 && box.max_y > 49.0 && box.max_y < 52.0
+    }
+}
+
+test "the second letter starts after the first letter and the gap" {
+    provide { Computer } {
+        let f = title_font()?
+        let (one, two) = (svg.path_bbox(f.path("n", 0.0, 50.0, 20.0)?), svg.path_bbox(f.path("nn", 0.0, 50.0, 20.0, 5.0)?))
+        assert std.f64.abs(two.max_x - one.max_x - f.width("n", 20.0) - 5.0) < 0.01
+    }
+}
+
+test "a file that is not a font is an error" { assert message_of(try Font.of([1, 2, 3])).starts_with("can not read the font: ") }

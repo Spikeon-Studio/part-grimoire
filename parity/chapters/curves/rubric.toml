@@ -1,7 +1,0 @@
-[chapter]
-name = "curves"
-version = "0.1"
-incantation = "curves.blood"
-
-[page]
-outputs = ["stl", "step", "glyphs", "bound", "sigil", "illuminations", "reagents", "text"]

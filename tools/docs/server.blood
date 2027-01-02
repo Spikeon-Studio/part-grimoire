@@ -1,0 +1,79 @@
+/// The tools of the MCP server. The skill and the commands of the plugin name them.
+namespace grimoire_tools
+
+priv const MESSAGES: str = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"check\",\"version\":\"1\"}}}
+{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}
+{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}"
+
+/// The tools that are not the same in the server and in the plugin.
+pub fn server_problems(root: str, command: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { Error } {
+    let tools = server_tools(command)?
+    let out = skill_tool_problems(tools, read_file("$root/claude/skills/grimoire/SKILL.md")?)
+    for file in listed_files(root, ["claude/commands/*.md"])? {
+        let used = groups_of(read_file("$root/$file")?, "\\b$TOOL_START(\\w+)")
+        for t in only_in(used, tools) { out.push("$file: the server has no tool $t") }
+    }
+    out
+}
+
+/// The skill has one row in a table for each tool.
+priv fn skill_tool_problems(tools: Vec<str>, skill: str) -> Vec<str> {
+    let file = "claude/skills/grimoire/SKILL.md"
+    let rows = groups_of(skill, "(?m)^\\| `(\\w+)` \\|")
+    let out = ["$file: no row for the tool $t" for t in only_in(tools, rows)]
+    for t in only_in(rows, tools) { out.push("$file: the server has no tool $t") }
+    out
+}
+
+/// The names of the tools that the server shows to a model.
+priv fn server_tools(command: str) -> Vec<str> needs { std.sys.Process } fails { Error } {
+    let lines = output_of(".", ["sh", "-c", "printf '%s\\n' \"$$2\" | \"$$1\" mcp", "sh", command.clone(), MESSAGES])?.lines()
+    if lines.is_empty() { fail Error { message: "the server of $command gave no answer" } }
+    tools_in(lines[lines.len() - 1])?
+}
+
+/// The names in the answer to `tools/list`. Only the viewer uses a tool with the visibility `app`.
+priv fn tools_in(answer: str) -> Vec<str> fails { Error } {
+    let bad = Error { message: "the server gave an answer without tools" }
+    let json: Option<std.json.Value> = try std.json.Value.parse(answer)
+    let .Some(all) = json else { fail bad }
+    let .Some(result) = all.get_view("result") else { fail bad }
+    let .Some(tools) = result.get_view("tools") else { fail bad }
+    let out: Vec<str> = []
+    for i in 0..tools.len() {
+        let .Some(tool) = tools.at_view(i) else { fail bad }
+        if !std.json.encode(tool).contains("\"visibility\":[\"app\"]") { out.push(text_of(tool, "name")) }
+    }
+    out
+}
+
+priv const ANSWER: str = "{\"result\":{\"tools\":[{\"name\":\"cast\"},{\"name\":\"page\",\"_meta\":{\"ui\":{\"visibility\":[\"app\"]}}},{\"name\":\"show\",\"_meta\":{\"ui\":{\"visibility\":[\"app\",\"model\"]}}}]}}"
+
+test "the tools of the server are the tools for a model" { assert tools_in(ANSWER)? == ["cast", "show"] }
+
+test "an answer without tools is an error" {
+    for text in ["no", "{}", "{\"result\":{}}"] { assert message_of(try tools_in(text)) == "the server gave an answer without tools" }
+}
+
+test "a skill with one row for each tool has no problem" { assert skill_tool_problems(["cast", "view"], "| `view` | a |\n| `cast` | b |\n").is_empty() }
+
+test "a tool without a row in the skill is a problem" { assert skill_tool_problems(["cast"], "text `cast`") == ["claude/skills/grimoire/SKILL.md: no row for the tool cast"] }
+
+test "a row in the skill without a tool is a problem" { assert skill_tool_problems([], "| `cast` | a |") == ["claude/skills/grimoire/SKILL.md: the server has no tool cast"] }
+
+test "a command of the plugin can use only the tools of the server" {
+    provide { Computer } {
+        let script = "[ \"$$1\" = mcp ] && [ \"$$(wc -l)\" = 3 ] && echo first && echo '{\"result\":{\"tools\":[{\"name\":\"cast\"}]}}'"
+        with_script(script, { program =>
+            with_repository { root =>
+                write_file("$root/claude/skills/grimoire/SKILL.md", std.bytes.of_str("| `cast` | a |\n")[..])?
+                write_file("$root/claude/commands/a.md", std.bytes.of_str("${TOOL_START}cast, ${TOOL_START}old\n")[..])?
+                assert server_problems(root, program)? == ["claude/commands/a.md: the server has no tool old"]
+            }?
+        })?
+    }
+}
+
+test "a server without an answer is an error" {
+    provide { Computer } { with_script("true", { program => assert message_of(try server_tools(program)).ends_with("gave no answer") })? }
+}

@@ -19,9 +19,7 @@ pub fn slicer_settings(presets: Presets, order: PrintOrder) -> SlicerSettings fa
     if changes.text_of("wall_generator") != .Some(WALLS) {
         fail Error { message: "[manifestation.settings] wall_generator = ${shown_json(changes.get("wall_generator"))}: each print file uses 'arachne'; remove the key from the rubric" }
     }
-    // the print files of the rubric keep the settings that they had before part-grimoire could read `include`
-    let has_includes = !order.filaments.is_empty()
-    let machine = if has_includes { presets.full("machine", order.printer)? } else { presets.flat("machine", order.printer)? }
+    let machine = presets.flat("machine", order.printer)?
     machine.set_text("from", "system")
     let process = presets.flat("process", presets.pick("process", order.process, order.printer)?)?
     let changed: Vec<str> = []
@@ -181,15 +179,15 @@ test "a list of booleans is not a change to a system preset with the same list" 
 
 test "a list of booleans is a change to a system preset with a different list" { assert settings_named("[\"1\", \"1\"]", "[true, false]")? == "enable_support" }
 
-/// The value of a key from a template in the settings of the printer, for an order with these filaments. For the tests.
-priv fn settings_template(filaments: Vec<OrderFilament>) -> Option<str> fails { Error } {
-    let order = PrintOrder { printer: "Printer C", process: "P", filament: "F", filaments: filaments.clone(), ..test_order() }
+/// The settings for a printer, a process, and a filament that get a value from a template. For the tests.
+priv fn settings_templates() -> SlicerSettings fails { Error } {
     let p = presets_templates("")
     p.add("process", "P", std.bytes.of_str("{\"name\": \"P\"}")[..])
-    p.add("filament", "F", std.bytes.of_str("{\"name\": \"F\"}")[..])
-    slicer_settings(p, order)?.machine.text_of("gcode")
+    p.add("filament", "hot", std.bytes.of_str("{\"name\": \"Hot\", \"filament_flush_temp\": [\"250\"]}")[..])
+    p.add("filament", "F", std.bytes.of_str("{\"name\": \"F\", \"include\": [\"Hot\"]}")[..])
+    slicer_settings(p, PrintOrder { printer: "Printer C", process: "P", filament: "F", ..test_order() })?
 }
 
-test "an order from the function `prints` has the templates of the printer" { assert settings_template([OrderFilament { name: "a", profile: "F", color: "#000000", settings: Fields.new() }])? == .Some("first") }
+test "the machine settings have the G-code from the template of the printer" { assert settings_templates()?.machine.text_of("gcode") == .Some("first") }
 
-test "an order from the rubric does not have the templates of the printer" { assert settings_template([])? is .None }
+test "the filament settings have the values from the template of the filament" { assert settings_templates()?.filament.texts_of("filament_flush_temp") == ["250"] }

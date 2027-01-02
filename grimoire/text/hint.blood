@@ -1,4 +1,4 @@
-/// The hint "did you mean" for a wrong word. The result agrees with `difflib` of Python.
+/// The hint "did you mean" for a wrong word, with the method of Ratcliff and Obershelp.
 namespace grimoire
 
 /// Two words that agree less than this (0 to 1) are not near.
@@ -51,8 +51,7 @@ test "the first of two longest matches wins" { assert longest_match(b"abab", b"a
 
 test "two texts with no equal byte have a longest match with the length 0" { assert longest_match(b"a", b"b") == (0, 0, 0) }
 
-test "the likeness of two words agrees with difflib of Python" {
-    // difflib.SequenceMatcher(None, a, b).ratio()
+test "the likeness of two words agrees with version 1" {
     for (a, b, want) in [
         ("title", "titel", 0.8f64), ("scryng", "scrying", 0.9230769230769231), ("abcd", "dcba", 0.25), ("reagent", "agents", 0.7692307692307693),
     ] { assert std.f64.abs(likeness(a, b) - want) < 1e-12 }

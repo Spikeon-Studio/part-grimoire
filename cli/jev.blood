@@ -21,9 +21,9 @@ priv fn start_jev(order: grimoire.JevOrder, script: str, folder: str) -> grimoir
         std.sys.IoError { .. } => fail grimoire.Error { message: "can not write the pictures for Jev to $folder" }
         std.Malformed { .. } => fail grimoire.Error { message: "wrong pictures for Jev" }
     }
-    let words: Vec<str> = if script.ends_with(".py") { ["python3", script.clone()] } else { [script.clone()] }
+    let words: Vec<str> = [script.clone()]
     for w in ["batch", "--states", "@$folder/states.json", "--questions", "@$folder/questions.json", "--out", "$folder/out.jsonl"] { words.push(w.clone()) }
-    let r = run_words(words, "", JEV_SECONDS)?
+    let r = try { run_words(words, "", JEV_SECONDS)? } catch { grimoire.Error { message } => return no_choice("no answer ($message)") }
     let answers: Option<str> = try grimoire.read_text("$folder/out.jsonl")
     if !r.is_good() || answers is .None { return no_choice("no answer (${last_text(r)})") }
     let .Some((picture, score)) = best_answer(answers ?? "", order.pictures.len()) else { return no_choice("no usable answer") }
@@ -179,6 +179,18 @@ test "a script of Jev that does not exist gives a note with its path" {
     provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
         let t = jev_trial("", jev_order())?
         assert t.answer.note == "${t.folder}/jev does not exist; the best fit camera stays"
+    }
+}
+
+test "a script of Jev that is not executable gives a note with its path" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Env.Test } {
+        let folder = work_folder("/tmp")
+        write_test_file("$folder/jev", "#!/bin/sh\n")?
+        std.sys.Env.TestControl.set("PART_GRIMOIRE_JEV", "$folder/jev")
+        let a = run_jev(jev_order(), "$folder/w")?
+        remove_folder(folder)?
+        assert a.picture is .None
+        assert a.note.starts_with("no answer ($folder/jev: ")
     }
 }
 

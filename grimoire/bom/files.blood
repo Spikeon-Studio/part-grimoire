@@ -37,18 +37,17 @@ pub fn Bom.json(b: Bom) -> str fails { std.json.Bad } {
     pretty_json(std.json.encode(file))?
 }
 
-/// The JSON text with two spaces for each level, as Python writes it.
+/// The JSON text with two spaces for each level.
 priv fn pretty_json(text: str) -> str fails { std.json.Bad } {
     "${std.json.format_pretty_with(text, std.json.PrettyOptions { indent: 2, escape_non_ascii: true })?}\n"
 }
 
-test "the file bom.json agrees with `json.dumps` of Python" {
+test "the file bom.json has the text of version 1" {
     let line = BomLine {
         name: "M3 é", is_printed: false, qty: 4, used_in: ["a", "b"], unit_price: .Some(0.0625), pack: 100, url: "u", grams: .None,
     }
     let part = BomLine { name: "p", is_printed: true, qty: 1, used_in: ["start"], unit_price: .Some(3.0), pack: 1, url: "", grams: .Some(2.25) }
     let json = Bom { lines: [part, line, test_line("x", false, 1, .None)] }.json()?
-    // json.dumps(…, indent=2) of Python
     assert json == """
         {
           "lines": [

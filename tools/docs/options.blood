@@ -1,0 +1,92 @@
+/// The options in the command page. The option `--help` of each command shows the correct options.
+namespace grimoire_tools
+
+/// The commands and the options that are not the same in the program and in the command page.
+pub fn option_problems(command: str, page: str) -> Vec<str> needs { std.sys.Process } fails { Error } {
+    let names = command_names(grimoire_output(command, ["--help"])?)
+    if names.is_empty() { fail Error { message: "$command --help shows no commands" } }
+    let out: Vec<str> = []
+    for name in names {
+        let want = options_of_help(grimoire_output(command, [name.clone(), "--help"])?)
+        for p in section_problems(name, want, section_of(page, name)) { out.push(p.clone()) }
+    }
+    out
+}
+
+priv fn section_problems(name: str, want: Vec<str>, section: Option<str>) -> Vec<str> {
+    let .Some(text) = section else { return ["docs/cli.md: no title for the command $name"] }
+    let have = options_of_section(text)
+    let out = ["docs/cli.md: $name has the option --$o, but the page does not show it" for o in only_in(want, have)]
+    for o in only_in(have, want) { out.push("docs/cli.md: $name does not have the option --$o") }
+    out
+}
+
+/// The names in the list of commands of a help text.
+priv fn command_names(help: str) -> Vec<str> {
+    let parts = help.split("Commands:")
+    if parts.len() < 2 { return [] }
+    [n.clone() for n in groups_of(parts[1].split("Options:")[0], "(?m)^  (\\w+)(?: |$)") if n != "help"]
+}
+
+/// The options in a help text. A description can name an option of a different command, so only the start of a line counts.
+priv fn options_of_help(help: str) -> Vec<str> { [o.clone() for o in groups_of(help, "(?m)^ +(?:-\\w, )?--([\\w-]+)") if o != "help"] }
+
+/// The options in the tables of a section.
+priv fn options_of_section(section: str) -> Vec<str> {
+    [o.clone() for o in groups_of(section, "(?m)^\\| (?:`-\\w[^`|]*`, )?`(?:-\\w, )?--([\\w-]+)") if o != "help"]
+}
+
+/// The text below the title of a command.
+priv fn section_of(page: str, name: str) -> Option<str> {
+    for part in "\n$page".split("\n## ") {
+        let end = part.find("\n") ?? part.len()
+        if groups_of(part[..end], "^(?:The command )?`?(?:part-grimoire )?([\\w-]+)`?$") == [name.clone()] { return .Some(part[end..].clone()) }
+    }
+    .None
+}
+
+priv const HELP: str = "About\n\nUsage: x\n\nCommands:\n  cast    Make it\n  gaze\n  help  Show this\n\nOptions:\n  -h, --help  Help\n"
+
+test "the help text has the names of the commands" { assert command_names(HELP) == ["cast", "gaze"] }
+
+test "a help text without a list has no commands" { assert command_names("Usage: x\n\nOptions:\n  cast x\n").is_empty() }
+
+test "the help text has the options at the start of a line" {
+    assert options_of_help("Options:\n      --force  Use it after --no-manifest\n  -p, --printer <P>\n          --more\n  -h, --help\n") == ["force", "printer", "more"]
+}
+
+test "the page has the options in the first column of a table" {
+    assert options_of_section("| `--force` | as `--old` |\n| `-p`, `--printer P` | x |\n| `-o, --output` |\n| `--help` |\ntext `--no`\n") == ["force", "printer", "output"]
+}
+
+test "the title of a command can have different forms" {
+    for title in ["cast", "`cast`", "`part-grimoire cast`", "The command `cast`"] { assert section_of("# A\n\n## $title\na\n## gaze\nb\n", "cast") == .Some("\na") }
+}
+
+test "a page without the title has no section" { assert section_of("# cast\n## The cast of a page\n### cast\n", "cast") is .None }
+
+test "a section with the same options has no problem" { assert section_problems("cast", ["a", "b"], .Some("| `--b` |\n| `--a` |")).is_empty() }
+
+test "a command without a title is a problem" { assert section_problems("cast", [], .None) == ["docs/cli.md: no title for the command cast"] }
+
+test "an option that the page does not show is a problem" {
+    assert section_problems("cast", ["a"], .Some("")) == ["docs/cli.md: cast has the option --a, but the page does not show it"]
+}
+
+test "an option that the command does not have is a problem" { assert section_problems("cast", [], .Some("| `--a` |")) == ["docs/cli.md: cast does not have the option --a"] }
+
+/// A program with the command `cast`, which has the option `--force`. For the tests.
+priv const CAST_SCRIPT: str = "if [ $$1 = cast ]; then printf 'Usage: x\\n  --force\\n'; else printf 'Commands:\\n  cast  a\\n'; fi"
+
+test "the check reads the options of each command from the program" {
+    provide { Computer } {
+        with_script(CAST_SCRIPT, { program =>
+            assert option_problems(program, "## cast\n| `--force` |\n")?.is_empty()
+            assert option_problems(program, "## cast\n")? == ["docs/cli.md: cast has the option --force, but the page does not show it"]
+        })?
+    }
+}
+
+test "a program without commands is an error" {
+    provide { Computer } { with_script("echo a", { program => assert message_of(try option_problems(program, "")).ends_with("program --help shows no commands") })? }
+}

@@ -84,6 +84,7 @@ If the program of the chapter does not stop, the cast stops it after 600 seconds
 | `… because the slicer arranges only the main bodies` | Give the positions with `plates` in the function `prints`. |
 | `the setting … is only for a complete part` | Put the setting in `settings` of the `PrintPart`, and not of a body or a modifier. |
 | `Bambu Studio did not stop in 900 s` | Increase `[manifestation] timeout`. |
+| The printer does not load the filament from the AMS at the start of the print | Version 2.1.0 and the earlier versions did not write the start G-code of the Bambu Lab printers. Read `part-grimoire` in `build.json` of the page. If it is 2.1.0 or earlier, update part-grimoire and cast the chapter again. |
 | `permission denied` from Docker | Your user is not in the `docker` group. Do the steps of [Docker after the installation](https://docs.docker.com/engine/install/linux-postinstall/). |
 
 ## The spell is already cast

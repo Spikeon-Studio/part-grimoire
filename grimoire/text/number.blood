@@ -1,13 +1,13 @@
-/// Numbers in the text of a page. The digits agree with the Python version.
+/// Numbers in the text of a page. The digits agree with version 1.
 namespace grimoire
 
-/// The number with `digits` digits after the point. A number in the middle goes to the even digit, as in Python.
+/// The number with `digits` digits after the point. A number in the middle goes to the even digit.
 pub fn fixed(value: f64, digits: u64) -> str { std.text.fmt_f64_fixed_ties_even(value, digits) }
 
 /// The number with a maximum of `digits` digits after the point.
 priv fn rounded(value: f64, digits: u64) -> f64 { std.num.parse_f64(fixed(value, digits)) ?? value }
 
-/// The number with 6 digits and no zeros at the end, as `f'{value:g}'` of Python: `3`, `2.5`, `1e+06`.
+/// The number with 6 digits and no zeros at the end: `3`, `2.5`, `1e+06`.
 priv fn general(value: f64) -> str {
     if value == 0.0 { return "0" }
     // the exponent of the number after it goes to 6 digits
@@ -35,16 +35,14 @@ priv fn no_zeros(text: str) -> str {
 
 pub fn dollars(value: f64) -> str { "$$${fixed(value, 2)}" }
 
-test "a fixed number with 2 digits agrees with Python" {
-    // f'{value:.2f}' of Python
+test "a fixed number can have 2 digits" {
     for (value, text) in [
         (0.125f64, "0.12"), (0.375, "0.38"), (2.675, "2.67"), (1.005, "1.00"), (0.4708931827481097, "0.47"),
         (6.99, "6.99"), (0.0, "0.00"), (-0.625, "-0.62"), (1234567.891, "1234567.89"), (0.0699, "0.07"),
     ] { assert fixed(value, 2) == text }
 }
 
-test "a fixed number with 1 digit agrees with Python" {
-    // f'{value:.1f}' of Python
+test "a fixed number can have 1 digit" {
     for (value, text) in [(0.25f64, "0.2"), (0.35, "0.3"), (0.75, "0.8"), (23.544659, "23.5"), (39.96, "40.0")] {
         assert fixed(value, 1) == text
     }
@@ -53,7 +51,6 @@ test "a fixed number with 1 digit agrees with Python" {
 test "the general text of zero is 0" { assert general(0.0) == "0" }
 
 test "the general text of a number has no zeros at its end" {
-    // f'{value:g}' of Python
     for (value, text) in [(3.0f64, "3"), (2.5, "2.5"), (-30.0, "-30"), (86.5, "86.5"), (250.0, "250"), (0.35, "0.35"), (-0.5, "-0.5"), (1.05, "1.05")] {
         assert general(value) == text
     }

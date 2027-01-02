@@ -88,7 +88,7 @@ test "a press-fit hole with no direction is an error" {
     }
 }
 
-test "the area of a hole with ribs in the mesh kernel agrees with the Python version" {
+test "the area of a hole with ribs in the mesh kernel agrees with version 1" {
     provide { badbloodcad.Kernel.Mesh } { assert std.f64.abs(with_ribs(6.0, 3.1)?.area()? - 29.549950737) < 1e-6 }
 }
 

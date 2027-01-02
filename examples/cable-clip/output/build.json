@@ -4,10 +4,10 @@
   "variant": {
     "cable": 6
   },
-  "build_hash": "a2f55b55191b394ba9b1d9626d0cb887aa059f64aa5b2a3e174469bb91ba26b5",
+  "build_hash": "9deafa6ab5a697a5cb8db60fa7f046fd544c8ff71b027486ca707d8a0173b7d3",
   "author": "part-grimoire examples",
   "license": "CC0-1.0",
-  "part-grimoire": "2.0.0",
+  "part-grimoire": "2.1.0",
   "auto": "off",
   "cameras": {
     "sigil": {
@@ -55,9 +55,9 @@
   },
   "warnings": [],
   "slice": {
-    "seconds": 861.0,
-    "time": "0 h 14 min",
-    "grams": 4.05,
+    "seconds": 1206.0,
+    "time": "0 h 20 min",
+    "grams": 4.06,
     "plates": 1,
     "each": [
       {
@@ -65,33 +65,33 @@
           "latch.stl",
           "base.stl"
         ],
-        "seconds": 861.0,
-        "time": "0 h 14 min",
-        "grams": 4.05
+        "seconds": 1206.0,
+        "time": "0 h 20 min",
+        "grams": 4.06
       }
     ]
   },
   "files": {
     "parts/base.stl": "9a8b91313788fb0efd2737e63749a9b3",
-    "parts/base.step": "334047a679ddbdee2aa1acba96ae0020",
+    "parts/base.step": "78f4a45a3876df1f717fe86c57d10a79",
     "parts/latch.stl": "e929a987f8464c432af89bd9bcfec53b",
-    "parts/latch.step": "1c0299169d947e222fda7ef3dacc6c4c",
+    "parts/latch.step": "2de9e1ddfa3665a851865bf77e400673",
     "outlines/base.dxf": "7abeafb8827ee7ad04f597a687b8c17f",
     "outlines/latch.dxf": "27c5c6c7fb1af62bd968f9b6b74dc53b",
     "assembly/cable-clip.stl": "20fd70dfbb7f0819645918b74c61a6d3",
-    "assembly/cable-clip.3mf": "dec888d22dc573a2cb8f6558339ce8bb",
-    "assembly/cable-clip.step": "d67f8bd86d362b0525d05fba19464256",
+    "assembly/cable-clip.3mf": "e074a14e4acf0f01eaa14daa91bce4c2",
+    "assembly/cable-clip.step": "81250661a3a22f8c3758879521dd02ce",
     "images/thumbnail.png": "bf87bdabad12434683846817f2fc5b98",
     "images/parts/base.png": "b6f917545c3113695bac60478bf743bb",
     "images/parts/latch.png": "940c5e9a7aba5aa16e94b975e6235a83",
     "images/steps/01-magnet.png": "0be1835e80c5c0276cfd8107370eeb77",
     "images/steps/02-latch.png": "1a3333c026acd764d96031f756c89196",
     "images/exploded.png": "4f2054d5d605debcf8e1b90965f8f83b",
-    "print/cable-clip.3mf": "592c24ccd19f5b18ed9d5c515254fe74",
-    "print/cable-clip.gcode.3mf": "c4db22f6505958cae14326edb448b6c9",
+    "print/cable-clip.3mf": "e0c2c1cd1f430d1ffe9a059ea87373ba",
+    "print/cable-clip.gcode.3mf": "4124a80b9f8feef86bc68c16d39d17d8",
     "bom.csv": "4e6c18bb18f6854201a7e7d645e1e101",
     "bom.json": "4b6d52c76f904042800a624624d77a4b",
     "bom.md": "a8fe7a07dd2d71c557444a64fb5c1a92",
-    "README.md": "599bcdede0e654d9d1aa5df426cf0b47"
+    "README.md": "ffb5f2db88cb732697ac50fb029cee8e"
   }
 }

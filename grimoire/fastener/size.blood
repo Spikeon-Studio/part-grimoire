@@ -105,7 +105,7 @@ priv fn weighted_sum(s: Size) -> f64 {
     sum
 }
 
-/// Compare all the numbers of a system with the sums of the Python version. For the tests.
+/// Compare all the numbers of a system with the sums of version 1. For the tests.
 priv fn has_sums(sizes: Vec<Size>, want: Vec<f64>) -> bool {
     sizes.len() == want.len() && [i for i in 0..want.len()].all({ i => std.f64.abs(weighted_sum(sizes[i]) - want[i]) < 1e-3 })
 }

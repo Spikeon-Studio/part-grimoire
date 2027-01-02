@@ -1,0 +1,99 @@
+/// The command `samples`. It makes the sample page of each example from a real cast.
+namespace grimoire_tools
+
+/// The examples, and the page of each one that the repository keeps.
+priv const SAMPLES: [(str, str); 4] = [("cable-clip", "cable-clip--cable-6"), ("demo", "demo"), ("mantis", "mantis"), ("sensor-box", "sensor-box")]
+
+/// Cast the examples again, and write their folders `output`. Without names, the command makes all of them. A folder also gets the
+/// text of `scry` and `cast`, and the READMEs of the examples show it. The command names each old file that the new page does not have.
+pub fn run_samples(root: str, names: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Error } {
+    let all = [s.0.clone() for s in SAMPLES]
+    let wrong = only_in(names, all)
+    if !wrong.is_empty() { fail Error { message: "unknown example ${wrong[0]}: use one of ${std.text.join(all, ", ")}" } }
+    for (name, page) in SAMPLES {
+        if !names.is_empty() && !names.contains(name) { continue }
+        let old = with_workshop(root, { w => make_sample(w, name, page)? })?
+        say("examples/$name/output")?
+        for file in old { say("  the new page does not have the old file $file")? }
+    }
+}
+
+/// Write the page of an example. The result is the list of the files that were there before, and that the new page does not have.
+priv fn make_sample(w: Workshop, name: str, page: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { Error } {
+    copy_folder("${w.root}/examples/$name", "${w.folder}/$name", ["output", "pages", "package.blood", "README.md"])?
+    // the command scry has the exit code 1 if a reagent has no price
+    let scry = w.run(["scry", name.clone()], [0, 1])?
+    let cast = w.run(["cast", name.clone()])?
+    let (new, out) = ("${w.folder}/$name/pages/$page", "${w.root}/examples/$name/output")
+    write_file("$new/terminal/scry.txt", std.bytes.of_str(scry)[..])?
+    write_file("$new/terminal/cast.txt", std.bytes.of_str(cast)[..])?
+    let before: Vec<str> = if std.sys.Fs.exists(out) ?? false { files_in(out)? } else { [] }
+    copy_folder(new, out)?
+    only_in(before, files_in(new)?)
+}
+
+/// A program that casts an example: the page has the names of the files that it read. For the tests.
+priv const SAMPLE_SCRIPT: str = "echo \"$$1 $$2\"\n[ \"$$1\" = scry ] && exit 1\nmkdir -p \"$$2/pages/$$2\" && ls \"$$2\" > \"$$2/pages/$$2/names\""
+
+/// Use a workshop with the example `demo`, which has an old page. For the tests.
+priv fn with_demo<R>(script: str, f: (Workshop) -> R from {} fails E) -> R needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError, E } {
+    with_test_workshop(script, { w =>
+        write_names(["${w.root}/examples/demo/rubric.toml", "${w.root}/examples/demo/README.md", "${w.root}/examples/demo/output/old"])?
+        f(w)?
+    })?
+}
+
+/// The result and the output of the command for an example. For the tests.
+priv fn samples_output(script: str, names: Vec<str>) -> (Result<(), Error>, str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    with_demo(script, { w =>
+        provide { std.sys.Stdio.Capture } {
+            let result = try run_samples(w.root, names)
+            (result, std.sys.Stdio.CaptureControl.stdout_text() ?? "")
+        }
+    })?
+}
+
+test "the command shows the folder of the sample and each old file" {
+    provide { Computer } {
+        let (result, text) = samples_output(SAMPLE_SCRIPT, ["demo"])?
+        assert result.is_ok()
+        assert text == "examples/demo/output\n  the new page does not have the old file old\n"
+    }
+}
+
+test "the sample has the page of a new cast and the text of the commands" {
+    provide { Computer } {
+        with_demo(SAMPLE_SCRIPT, { w =>
+            assert make_sample(w, "demo", "demo")? == ["old"]
+            assert files_in("${w.root}/examples/demo/output")? == ["terminal/cast.txt", "terminal/scry.txt", "names", "old"]
+            assert read_file("${w.root}/examples/demo/output/terminal/scry.txt")? == "$$ part-grimoire scry demo\nscry demo\n"
+            assert read_file("${w.root}/examples/demo/output/terminal/cast.txt")? == "$$ part-grimoire cast demo\ncast demo\n"
+        })?
+    }
+}
+
+test "the cast gets only the input files of the example" {
+    provide { Computer } {
+        with_demo(SAMPLE_SCRIPT, { w =>
+            let _ = make_sample(w, "demo", "demo")?
+            assert read_file("${w.root}/examples/demo/output/names")? == "pages\nrubric.toml\n"
+        })?
+    }
+}
+
+test "a cast with an error does not change the sample" {
+    provide { Computer } {
+        with_demo("exit 1", { w =>
+            assert message_of(try make_sample(w, "demo", "demo")).starts_with("part-grimoire cast demo has the exit code 1")
+            assert files_in("${w.root}/examples/demo/output")? == ["old"]
+        })?
+    }
+}
+
+test "the command without names makes all the examples" {
+    provide { Computer } { assert message_of(samples_output(SAMPLE_SCRIPT, [])?.0).contains("/examples/cable-clip: ") }
+}
+
+test "an unknown example is an error" {
+    provide { Computer } { assert message_of(samples_output("", ["demo", "box"])?.0) == "unknown example box: use one of cable-clip, demo, mantis, sensor-box" }
+}

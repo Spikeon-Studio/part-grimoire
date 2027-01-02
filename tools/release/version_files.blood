@@ -1,0 +1,95 @@
+/// The two files that have the version: the code of the command, and the manifest of the Claude Code plugin.
+namespace grimoire_tools
+
+/// The path of each file, and the text before the version.
+priv const VERSION_FILES: [(str, str); 2] = [
+    ("grimoire/version.blood", "pub const VERSION: str = \""),
+    ("claude/.claude-plugin/plugin.json", "  \"version\": \""),
+]
+
+/// A version with three numbers. A `v` at its start has no effect.
+pub fn version_of(text: str) -> semver.Version fails { Error } {
+    let number = if text.starts_with("v") { text[1..].clone() } else { text.clone() }
+    let v: Option<semver.Version> = try semver.Version.parse(number)
+    if v is .Some(version) && !version.is_prerelease() && !version.has_build() { return version.clone() }
+    fail Error { message: "'$text' is not major.minor.revision" }
+}
+
+/// The version of the command.
+pub fn read_version(root: str) -> semver.Version needs { std.sys.Fs } fails { Error } {
+    let (file, start) = VERSION_FILES[0]
+    let (from, to) = place_of_value(read_file("$root/$file")?, file, start)?
+    version_of(read_file("$root/$file")?[from..to])?
+}
+
+/// Write the version to the two files.
+pub fn write_version(root: str, version: semver.Version) needs { std.sys.Fs } fails { Error } {
+    for (file, start) in VERSION_FILES {
+        let text = read_file("$root/$file")?
+        let (from, to) = place_of_value(text, file, start)?
+        write_file("$root/$file", std.bytes.of_str("${text[..from]}${version.to_str()}${text[to..]}")[..])?
+    }
+}
+
+/// The start and the end of the value in the line that starts with `start`. The value ends before the next `"`.
+priv fn place_of_value(text: str, file: str, start: str) -> (u64, u64) fails { Error } {
+    let lines = "\n$text"
+    let at: Option<u64> = try lines.find("\n$start")
+    if at is .Some(line) {
+        let from = line + start.len()
+        let to: Option<u64> = try text.find_from("\"", from)
+        if to is .Some(end) { return (from, end) }
+    }
+    fail Error { message: "$file has no line with the version" }
+}
+
+/// Write the two files with a version. For the tests.
+priv fn write_version_files(root: str, version: str) needs { std.sys.Fs } fails { Error } {
+    write_file("$root/${VERSION_FILES[0].0}", std.bytes.of_str("/// The text \"1.1.1\".\nnamespace grimoire\n\npub const VERSION: str = \"$version\"\n")[..])?
+    write_file("$root/${VERSION_FILES[1].0}", std.bytes.of_str("{\n  \"name\": \"x\",\n  \"version\": \"$version\",\n  \"keywords\": []\n}\n")[..])?
+}
+
+test "a version has three numbers" {
+    let v = version_of("1.22.3")?
+    assert v.major == 1
+    assert v.minor == 22
+    assert v.patch == 3
+}
+
+test "the name of a tag is a version" { assert version_of("v1.2.3")?.to_str() == "1.2.3" }
+
+test "a text that does not have three numbers is not a version" {
+    for text in ["1.2", "1.2.3.4", "1.2.x", "", "vv1.2.3"] { assert message_of(try version_of(text)) == "'$text' is not major.minor.revision" }
+}
+
+test "a version can not have a name for a test release or a build" {
+    for text in ["1.2.3-rc.1", "1.2.3+5"] { assert message_of(try version_of(text)) == "'$text' is not major.minor.revision" }
+}
+
+test "the version comes from the code of the command" {
+    provide { std.sys.MemFs } {
+        write_version_files("/r", "0.5.0")?
+        assert read_version("/r")?.to_str() == "0.5.0"
+    }
+}
+
+test "a new version is in the two files, and the other text stays the same" {
+    provide { std.sys.MemFs } {
+        write_version_files("/new", "12.0.1")?
+        write_version_files("/r", "0.5.0")?
+        write_version("/r", semver.Version.new(12, 0, 1))?
+        for (file, _) in VERSION_FILES { assert read_file("/r/$file")? == read_file("/new/$file")? }
+    }
+}
+
+test "a file without the line for the version is an error" {
+    provide { std.sys.MemFs } {
+        write_version_files("/r", "0.5.0")?
+        write_file("/r/grimoire/version.blood", std.bytes.of_str("// pub const VERSION: str = \"1.0.0\"\n")[..])?
+        assert message_of(try read_version("/r")) == "grimoire/version.blood has no line with the version"
+    }
+}
+
+test "a version in a line that does not end is an error" {
+    assert message_of(try place_of_value("a = \"1", "f", "a = \"")) == "f has no line with the version"
+}

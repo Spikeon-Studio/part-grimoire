@@ -51,7 +51,7 @@ priv fn explode_distance(rubric: Rubric, box: badbloodcad.Bounds) -> f64 {
     std.f64.max(10.0, rounded(0.35 * span, 1))
 }
 
-/// The ritual of `test_ritual.py`: a base, a top, and a pin. For the tests.
+/// A ritual with two rites: a base, a top, and a pin. For the tests.
 priv fn two_rites() -> Bound needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
     let r = Ritual.new()
     r.rite("one")?

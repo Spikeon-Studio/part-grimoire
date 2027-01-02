@@ -1,0 +1,41 @@
+/// The program for work on part-grimoire itself: the releases, the documentation and its pictures, and the check of the slicers.
+/// It is not in the archive that a user installs. `scripts/tools.sh` builds it and starts it.
+namespace grimoire_tools
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live } {
+        try {
+            match cli.parse<Command>(std.os.args())? {
+                .Release(r) => exit_code(try run_release(".", r.apply)),
+                .Check(c) => exit_code(try run_check(".", c.with)),
+                .References => exit_code(try run_references(".")),
+                .Samples(s) => exit_code(try run_samples(".", s.names)),
+                .Figures(f) => exit_code(try run_figures(".", f.names)),
+                .Headers(h) => exit_code(try run_headers(".", h.names)),
+                .Slicers(s) => exit_code(try run_slicers(".", s.slicer, s.printer, s.part)),
+                .Badges(b) => exit_code(try run_badges(b.results, b.badges)),
+                .Printers => exit_code(try run_printers(".")),
+            }
+        } catch {
+            u => cli.report(u)
+        }
+    }
+}
+
+/// Show the error of a command. The result is the exit code.
+priv fn exit_code(result: Result<(), Error>) -> u8 needs { std.sys.Stdio } {
+    if result is .Err(e) {
+        std.sys.Stdio.eprintln("ERROR: ${e.message}")
+        return 1
+    }
+    0
+}
+
+/// The exit code and the errors of a command with this result. For the tests.
+priv fn end_of(result: Result<(), Error>) -> (u8, str) fails { std.Malformed } {
+    provide { std.sys.Stdio.Capture } { (exit_code(result), std.sys.Stdio.CaptureControl.stderr_text()?) }
+}
+
+test "a command without an error has the exit code 0 and shows no error" { assert end_of(.Ok(()))? == (0, "") }
+
+test "a command with an error has the exit code 1 and shows the error" { assert end_of(.Err(Error { message: "bad" }))? == (1, "ERROR: bad\n") }

@@ -175,7 +175,7 @@ test "a rubric has all the 13 outputs if [page] does not select them" {
     assert r.outputs.len() == 13
 }
 
-/// The error for a rubric with these tables after `[chapter]`. The cases are the cases of `test_bad_rubrics` of Python.
+/// The error for a rubric with these tables after `[chapter]`. For the tests.
 priv fn rubric_error(tables: str) -> str { error_message(try test_rubric(tables)) }
 
 test "a rubric with an unknown table is an error" {

@@ -47,10 +47,10 @@ When the work is complete, run all the checks one time. The tests that start the
 container/run.sh 'blood check && blood lint && blood test --all-reaching --timeout=200'
 ```
 
-The Python files of this repository are tools for the release and for the documentation. They have their own tests:
+The tools for the releases, the documentation, and the pictures are a different program, in `tools/`. They have their own tests:
 
 ```bash
-python3 -m pytest tests
+container/run.sh 'cd tools && blood check && blood lint && blood test --all-reaching'
 ```
 
 To run the tests of an example chapter, give the name of its package. The file `package.blood` in its folder gives this name, and `workspace.blood` lists the folder:
@@ -59,77 +59,59 @@ To run the tests of an example chapter, give the name of its package. The file `
 container/run.sh 'blood test demo'
 ```
 
-### Find code without a test
+### Test the window of the glass
 
-badbloodcad has a tool that puts small errors in copies of the code. It lists the errors that no test finds:
-
-```bash
-TEST_SECONDS=100 WORKERS=5 ROOT=. PACKAGES=grimoire,cli python3 ../badbloodcad/tools/gaps.py errors 60
-```
-
-The same tool lists the parameters that no test examines. The last argument selects a folder:
+`glass/check` sends each request of the glass to the oracle. It uses the Rust code of the glass, but it opens no window. Give it a new copy of the chapter `demo`, without the folder `pages`:
 
 ```bash
-NEAR=1 ROOT=. PACKAGES=grimoire,cli python3 ../badbloodcad/tools/gaps.py parameters 9999 grimoire/bom/
+git archive HEAD examples/demo | tar -x -C out && PATH="$PWD/bin:$PATH" cargo run --release --manifest-path glass/check/Cargo.toml -- out/examples/demo
 ```
 
 ## Open the print files in the slicers
 
-`scripts/check_slicers.py` makes a print file for each printer, slices it with the command line of the slicer, and opens it in the window of the slicer. The window is on a hidden display, with an empty home folder and without a network. A dialog is an error. The script needs the Flatpak of the slicer, and the packages `xvfb`, `x11-utils`, and `imagemagick`:
+`scripts/tools.sh slicers` makes a print file for each printer, slices it with the command line of the slicer, and opens it in the window of the slicer. The window is on a hidden display, with an empty home folder and without a network. A dialog is an error. Before you start the tool, install the Flatpak of the slicer, and the packages `xvfb`, `x11-utils`, and `imagemagick`:
 
 ```bash
-python3 scripts/check_slicers.py check bambu --printer "Bambu Lab P1S 0.4 nozzle"
+scripts/tools.sh slicers bambu --printer "Bambu Lab P1S 0.4 nozzle"
 ```
 
-Without `--printer`, the script examines all the printers with a 0.4 mm nozzle. The pictures of the windows and the print files go to `out/slicers`. For the other slicer, write `anycubic`.
+Without `--printer`, the tool examines all the printers with a 0.4 mm nozzle. The pictures of the windows and the print files go to `out/slicers`. For the other slicer, write `anycubic`.
 
-The Slicers workflow runs this script after a change of the code for the slicers, and each week. On `main`, it writes the result of each printer to the branch `badges`. The table in `README.md` shows these results. If a slicer gets a new printer, the workflow shows a warning. Then write the table again:
+The Slicers workflow starts this tool after a change of the code for the slicers, and each week. On `main`, it writes the result of each printer to the branch `badges`. The table in `README.md` shows these results.
+
+The workflow has four jobs for each slicer, and each job examines some of the printers. To examine one part on your computer, write `--part 2/4`. The job `Build` puts the compiler and the compiled code into a cache, and the other jobs use this cache. The slicer also has a cache. A new version of the slicer gets a new cache.
+
+If a slicer gets a new printer, the workflow shows a warning. Then write the table again:
 
 ```bash
-python3 scripts/check_slicers.py table
+scripts/tools.sh printers
 ```
-
-## The comparison with version 1
-
-Version 1 was a Python program. Version 1.3.0 is its last release. These scripts compare this version with it. They get version 1.3.0 from the history of this repository.
-
-`PYTHON` is a Python that has the packages of version 1.3.0, and `BADCAD` is the folder of the [badcad](https://github.com/spikeon/badcad) repository:
-
-```bash
-PYTHON=python3 BADCAD=../badcad parity/run.sh
-```
-
-The script compares the functions, and then the pages of fourteen chapters. It also makes incorrect pages, and it stops if the comparison accepts one of them. The first run takes about 5 minutes.
-
-To compare your own chapters, give the folder of each Python chapter and of its Blood chapter:
-
-```bash
-PYTHON=python3 BADCAD=../badcad parity/run.sh <folder of the Python chapter> <folder of the Blood chapter>
-```
-
-The other checks:
-
-| Script | What it examines |
-| --- | --- |
-| `parity/api.py` | The functions, the rubric keys, and the kinds of reagents. `parity/api.txt` has a reason for each difference |
-| `parity/server.py` | The answers of the two MCP servers, for the chapter `demo` or `cables` |
-| `parity/oracle.py` | The answers of the two oracles, for the chapter `demo`, `sizes`, or `cables` |
-| `parity/jev.py` | The requests to Jev, with a script that takes its position |
-| `parity/mistakes.py` | The mistakes that each version finds |
-| `parity/plugin.py` | The Claude plugin and the documentation: the links, the tools, the options, and each code example |
-| `parity/glass` | The Rust library of the scrying glass with the command |
-
-`parity/plugin.py` needs no Python packages. Run it after a change in `docs/`.
 
 ## Change the documentation
 
-The Claude plugin has a copy of the pages in `docs/`. After a change in a page, make the copy again:
+`scripts/tools.sh` builds the tools in `tools/` and starts one of them. The Claude plugin has a copy of the pages in `docs/`. After a change in a page, make the copy again:
 
 ```bash
-python3 claude/sync_references.py
+scripts/tools.sh references
 ```
 
-The pictures come from two scripts. `scripts/make_samples.py` casts the examples again. `scripts/make_figures.py` makes the pictures of the terminal.
+Then examine the pages: the links, the code, the options, and the copy. The second command also compares them with the command of this checkout, and it casts each code example:
+
+```bash
+scripts/tools.sh check
+```
+
+```bash
+scripts/tools.sh check --with "$PWD/bin/part-grimoire"
+```
+
+These commands make the pictures again. Each one also takes names, for example `scripts/tools.sh samples demo`:
+
+| Command | What it makes |
+| --- | --- |
+| `scripts/tools.sh samples` | The folder `output` of each example, from a new cast |
+| `scripts/tools.sh figures` | The figures of the terminal and of the first part, from real commands |
+| `scripts/tools.sh headers` | The title picture of each page |
 
 To test a change of the plugin, start Claude Code with the folders of this checkout:
 
@@ -149,8 +131,8 @@ PATH="$PWD/bin:$PATH" claude --plugin-dir claude
 | `docs` | The documentation |
 | `examples` | The example chapters. `roll-holder` needs the STEP files of Multiboard, which are not in this repository |
 | `glass` | The scrying glass, a window in Rust |
-| `parity` | The comparison with version 1 |
-| `scripts` | The release, the archive, the pictures, and the check of the slicers |
+| `scripts` | The start of the tools, and the script that makes the archive of a release |
+| `tools` | The tools for the releases, the documentation, and the pictures, and the check of the slicers |
 
 ## How a cast runs a chapter
 

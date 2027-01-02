@@ -26,8 +26,8 @@ The cast also writes the instructions. This is part of the page text that it wro
 > | Property | Value |
 > | --- | --- |
 > | Overall size | 26.0 × 14.0 × 19.8 mm |
-> | Print time (Bambu Lab P1S 0.4 nozzle) | 0 h 14 min |
-> | Filament from the slicer | 4.0 g |
+> | Print time (Bambu Lab P1S 0.4 nozzle) | 0 h 20 min |
+> | Filament from the slicer | 4.1 g |
 > | Cost of the parts | $0.42 |
 >
 > **Bill of materials**
@@ -69,7 +69,7 @@ If you change the part, cast it again. The pictures, the instructions, the costs
 
 The [glossary](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/glossary.md) gives the plain meaning of each term. part-grimoire is a terminal version of the model build pipeline of ExoWorks.
 
-Version 2 uses Blood for the chapters and for part-grimoire itself. Version 1 used Python. If you have a chapter from version 1, see [Chapters from version 1](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/blood.md#chapters-from-version-1).
+Version 2 uses Blood for the chapters and for part-grimoire itself. If you have a chapter from version 1, see [Chapters from version 1](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/blood.md#chapters-from-version-1).
 
 ## Install
 
@@ -134,7 +134,7 @@ part-grimoire augur
 
 part-grimoire makes print files for these printers. After each change of the code for the slicers, and each week, [a workflow](https://github.com/Spikeon-Studio/part-grimoire/actions/workflows/slicers.yml) makes a print file for each printer with a 0.4 mm nozzle. It slices the file, and it opens the file in the window of the slicer. A badge says `passing` if the slicer shows no error and no dialog. The workflow does not print the file.
 
-<!-- printers: scripts/check_slicers.py writes this table -->
+<!-- printers: scripts/tools.sh writes this table -->
 
 | Bambu Studio | Status | Anycubic Slicer Next | Status |
 | --- | --- | --- | --- |
@@ -186,7 +186,7 @@ My Box v1.0 → my-box/pages/my-box
 [5/11] the bound form — 0.4 s
 [6/11] sigil and illuminations — 0.3 s  scrying soft
 [7/11] rites (exploded views) — 0.8 s  2 rites
-[8/11] manifestation with the familiar (Bambu Studio) — 3.0 s  docker, 0 h 21 min, 11.9 g
+[8/11] manifestation with the familiar (Bambu Studio) — 3.0 s  docker, 0 h 26 min, 11.9 g
 [9/11] reagents (BOM) — 0.0 s  $1.15
 [10/11] page text and colophon — 0.2 s
 [11/11] the spell (zip of the page) — 0.1 s  my-box.zip
@@ -343,7 +343,7 @@ The MCP server works without the plugin. Add it to the MCP configuration of the 
 
 If `part-grimoire` is not in the `PATH` of the client, give the full path, for example `/home/<user>/.local/bin/part-grimoire`. The client does not expand `~`.
 
-The plugin is in [`claude/`](https://github.com/Spikeon-Studio/part-grimoire/tree/main/claude). Its references are copies of `docs/`. After a change in `docs/`, run `python3 claude/sync_references.py`.
+The plugin is in [`claude/`](https://github.com/Spikeon-Studio/part-grimoire/tree/main/claude). Its references are copies of `docs/`. After a change in `docs/`, run `scripts/tools.sh references`.
 
 ## Documentation
 
@@ -370,4 +370,4 @@ The plugin is in [`claude/`](https://github.com/Spikeon-Studio/part-grimoire/tre
 
 [Development](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/development.md) tells you how to build part-grimoire and run its tests. [Releases](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/releasing.md) tells you how a merge to `main` makes a release.
 
-PyPI has version 1.3.0, the last version in Python. Version 2 is not on PyPI.
+PyPI has only version 1. Version 2 is not on PyPI.

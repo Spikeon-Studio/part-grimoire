@@ -1,0 +1,109 @@
+/// The chapter and the cast for a check: the example `demo` with a different printer.
+namespace grimoire_tools
+
+/// The folders of a check. The paths are absolute.
+pub struct CheckPlace {
+    /// The folder of the repository.
+    pub root: str
+    /// The folder for the files of the check.
+    pub out: str
+    pub slicer: Slicer
+}
+
+/// The names of the three profiles for a print file.
+priv struct PrintProfiles {
+    pub printer: str
+    pub process: str
+    pub filament: str
+}
+
+/// Write the settings of part-grimoire for the check. It uses the Flatpak of each slicer.
+pub fn CheckPlace.write_settings(c: CheckPlace) needs { std.sys.Fs } fails { Error } {
+    write_file("${c.out}/config/part-grimoire/settings.toml", std.bytes.of_str("[familiar]\nbackend = \"flatpak\"\n\n[familiar.anycubic]\nbackend = \"flatpak\"\n")[..])?
+}
+
+/// Start the part-grimoire of this repository with the settings of the check. The result is its output.
+priv fn CheckPlace.grimoire(c: CheckPlace, words: Vec<str>, seconds: u64) -> str needs { std.sys.Process } fails { Error } {
+    let r = run_program(c.root, words_of(["env", "XDG_CONFIG_HOME=${c.out}/config", "${c.root}/bin/part-grimoire"], words), seconds)?
+    if r.code != 0 { fail Error { message: "part-grimoire ${words[0]} failed: ${end_of_text("${r.errors}${r.text}", 1500)}" } }
+    r.text
+}
+
+/// The names of the profiles of one kind. An empty `printer` gives the profiles of all printers.
+priv fn CheckPlace.profiles(c: CheckPlace, kind: str, printer: str = "") -> Vec<str> needs { std.sys.Process } fails { Error } {
+    let text = c.grimoire(["lore", kind.clone(), "--familiar", c.slicer.key.clone(), "--printer", printer.clone()], 120)?
+    [n.clone() for n in std.text.trim(text).split("\n") if !n.is_empty()]
+}
+
+/// The profiles of the printers that the tool examines.
+pub fn CheckPlace.printers(c: CheckPlace) -> Vec<str> needs { std.sys.Process } fails { Error } { [p.clone() for p in c.profiles("machine")? if is_examined(p)] }
+
+/// Cast the example for this printer. The result is the path of the print file. `folder` gets the chapter.
+pub fn CheckPlace.cast(c: CheckPlace, printer: str, folder: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error } {
+    copy_folder("${c.root}/examples/demo", folder, ["output", "pages", "package.blood"])?
+    let p = PrintProfiles {
+        printer: printer.clone(),
+        process: select_profile(c.profiles("process", printer)?, ["0.20mm Standard"])?,
+        filament: select_profile(c.profiles("filament", printer)?, c.slicer.filaments)?,
+    }
+    let rubric = rubric_for(read_file("$folder/rubric.toml")?, c.slicer.key, p)
+    write_file("$folder/rubric.toml", std.bytes.of_str(rubric)[..])?
+    let _ = c.grimoire(["cast", folder.clone(), "--force"], 900)?
+    "$folder/pages/demo/print/demo.3mf"
+}
+
+/// The rubric of the example with these print settings. The page has only the files that the check needs.
+priv fn rubric_for(rubric: str, slicer: str, p: PrintProfiles) -> str {
+    let start = rubric.split("[manifestation]")[0].clone()
+    "$start[manifestation]\nfamiliar = \"$slicer\"\nprinter = \"${p.printer}\"\nprocess = \"${p.process}\"\nfilament = \"${p.filament}\"\n\n[page]\noutputs = [\"stl\", \"manifestation\"]\n"
+}
+
+/// A part-grimoire with three profiles of each kind. Its cast copies the rubric to the print file. For the tests.
+priv const CHECK_SCRIPT: str = """
+[ -f "$$XDG_CONFIG_HOME/part-grimoire/settings.toml" ] || exit 7
+case "$$1 $$2" in
+"lore machine") printf 'P 0.2 nozzle\nP 0.4 nozzle\nQ 0.4 nozzle\n' ;;
+"lore process") printf '0.08mm Fine %s\n0.20mm Standard %s\n' "$$6" "$$6" ;;
+"lore filament") printf 'PETG\nGeneric PLA %s\n' "$$6" ;;
+*) [ "$$3" = --force ] && mkdir -p "$$2/pages/demo/print" && cp "$$2/rubric.toml" "$$2/pages/demo/print/demo.3mf" ;;
+esac
+"""
+
+/// Use the folders of a check with the part-grimoire of this script. For the tests.
+priv fn with_check<R>(script: str, f: (CheckPlace) -> R from {} fails E) -> R needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError, E } {
+    with_test_workshop(script, { w =>
+        write_file("${w.root}/examples/demo/rubric.toml", std.bytes.of_str("name = \"demo\"\n\n[manifestation]\nprinter = \"old\"\n")[..])?
+        write_file("${w.root}/examples/demo/output/old", [1])?
+        let c = CheckPlace { root: w.root.clone(), out: "${w.folder}/out", slicer: slicer_of("bambu")? }
+        c.write_settings()?
+        f(c)?
+    })?
+}
+
+test "the printers of a check are those with a nozzle of 0.4 mm" {
+    provide { Computer } { with_check(CHECK_SCRIPT, { c => assert c.printers()? == ["P 0.4 nozzle", "Q 0.4 nozzle"] })? }
+}
+
+test "the cast of a check has the printer, and profiles for the printer" {
+    provide { Computer } {
+        with_check(CHECK_SCRIPT, { c =>
+            let rubric = read_file(c.cast("Q 0.4 nozzle", "${c.out}/q/demo")?)?
+            assert rubric.starts_with("name = \"demo\"\n\n[manifestation]\nfamiliar = \"bambu\"\nprinter = \"Q 0.4 nozzle\"\n")
+            assert rubric.contains("process = \"0.20mm Standard Q 0.4 nozzle\"\nfilament = \"Generic PLA Q 0.4 nozzle\"\n")
+            assert !rubric.contains("old")
+        })?
+    }
+}
+
+test "the chapter of a check has no old page" {
+    provide { Computer } {
+        with_check(CHECK_SCRIPT, { c =>
+            let _ = c.cast("Q 0.4 nozzle", "${c.out}/q/demo")?
+            assert !(std.sys.Fs.exists("${c.out}/q/demo/output") ?? true)
+        })?
+    }
+}
+
+test "a part-grimoire with an error is an error with its words" {
+    provide { Computer } { with_check("echo no; echo bad >&2; exit 3", { c => assert message_of(try c.printers()) == "part-grimoire lore failed: bad\nno\n" })? }
+}

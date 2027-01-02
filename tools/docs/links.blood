@@ -1,0 +1,116 @@
+/// The links of the Markdown pages.
+namespace grimoire_tools
+
+/// The address of a file of this repository on GitHub.
+pub const REPOSITORY: str = "https://github.com/Spikeon-Studio/part-grimoire/blob/main"
+
+/// The files that git keeps, and the new files that git does not ignore. Each pattern is a pattern of git. A file that is not
+/// in the folder, because you removed it after the last commit, is not in the list.
+pub fn listed_files(root: str, patterns: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { Error } {
+    let words: Vec<str> = ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--"]
+    for p in patterns { words.push(p.clone()) }
+    let out = [f.clone() for f in output_of(root, words)?.split("\u{0}") if !f.is_empty() && (std.sys.Fs.exists("$root/$f") ?? false)]
+    out.sort()
+    out
+}
+
+/// The links of a page that do not work: the file does not exist, or the page has no such title. The check does not examine
+/// other websites. A file that git ignores can be absent, for example a large output file of an example.
+pub fn link_problems(root: str, page: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { Error } {
+    let text = read_file("$root/$page")?
+    let out: Vec<str> = []
+    for groups in matches_of(text, "\\]\\(([^)]+)\\)|src=\"([^\"]+)\"") {
+        let link = if groups[1].is_empty() { groups[2].clone() } else { groups[1].clone() }
+        if has_error(root, page, link)? { out.push("$page: the link $link does not work") }
+    }
+    out
+}
+
+priv fn has_error(root: str, page: str, link: str) -> bool needs { std.sys.Fs, std.sys.Process } fails { Error } {
+    let is_own = link.starts_with("$REPOSITORY/")
+    if !is_own && ["http://", "https://", "mailto:"].any({ start => link.starts_with(start) }) { return false }
+    let words = link.split("#")
+    let name = if is_own { words[0][REPOSITORY.len() + 1..].clone() } else { words[0].clone() }
+    let folder = if is_own { "" } else { std.path.parent(page) ?? "" }
+    let file = if name.is_empty() { page.clone() } else { std.path.normalize(std.path.join(folder, name)) }
+    if !(std.sys.Fs.exists("$root/$file") ?? false) { return !is_ignored(root, file)? }
+    words.len() > 1 && file.ends_with(".md") && !anchors_of(read_file("$root/$file")?).contains(words[1])
+}
+
+priv fn is_ignored(root: str, file: str) -> bool needs { std.sys.Process } fails { Error } { run_program(root, ["git", "check-ignore", "-q", file.clone()])?.code == 0 }
+
+test "the list of the files has no file that you removed after the last commit" {
+    provide { Computer } {
+        let files = with_repository { root =>
+            for name in ["a.md", "b.md"] { write_file("$root/$name", std.bytes.of_str("x\n")[..])? }
+            let _ = output_of(root, ["git", "add", "a.md", "b.md"])?
+            let _ = output_of(root, ["rm", "b.md"])?
+            listed_files(root, ["*.md"])?
+        }?
+        assert files.contains("a.md")
+        assert !files.contains("b.md")
+    }
+}
+
+/// The problems of the page `docs/a.md` with this text, in a repository that has `docs/b.md` with the title "One two" and that
+/// ignores `big.step`. For the tests.
+priv fn problems_of_page(text: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    with_repository { root =>
+        write_file("$root/.gitignore", std.bytes.of_str("big.step\n")[..])?
+        write_file("$root/docs/b.md", std.bytes.of_str("# One two\n")[..])?
+        write_file("$root/docs/a.md", std.bytes.of_str(text)[..])?
+        link_problems(root, "docs/a.md")?
+    }?
+}
+
+/// True if the page `docs/a.md` has no problem with this link.
+priv fn works(link: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } { problems_of_page("# A title\n[x]($link)\n")?.is_empty() }
+
+test "a link to a file in the same folder works" { provide { Computer } { assert works("b.md")? } }
+
+test "a link to a file in a different folder works" { provide { Computer } { assert works("../grimoire/version.blood")? } }
+
+test "a link to a file that does not exist does not work" {
+    provide { Computer } { assert problems_of_page("a [x](c.md) b")? == ["docs/a.md: the link c.md does not work"] }
+}
+
+test "a link to a title of a different page works" { provide { Computer } { assert works("b.md#one-two")? } }
+
+test "a link to a title that does not exist does not work" { provide { Computer } { assert !works("b.md#two")? } }
+
+test "a link to a title of the same page works" { provide { Computer } { assert works("#a-title")? } }
+
+test "a link to a title that the same page does not have does not work" { provide { Computer } { assert !works("#b")? } }
+
+test "a picture that does not exist does not work" {
+    provide { Computer } { assert problems_of_page("<img src=\"b.png\">")? == ["docs/a.md: the link b.png does not work"] }
+}
+
+test "a file that git ignores can be absent" { provide { Computer } { assert works("big.step")? } }
+
+test "the check does not examine a different website" {
+    provide { Computer } { for link in ["http://a.b/c", "https://a.b/c#d", "mailto:a@b.c"] { assert works(link)? } }
+}
+
+test "the check examines a link to this repository on GitHub" {
+    provide { Computer } {
+        assert works("$REPOSITORY/docs/b.md#one-two")?
+        assert !works("$REPOSITORY/docs/c.md")?
+        assert !works("$REPOSITORY/docs/b.md#two")?
+    }
+}
+
+test "the page can have many links, and each bad link is a problem" {
+    provide { Computer } { assert problems_of_page("[a](b.md) [b](x) [c](y)")?.len() == 2 }
+}
+
+test "the list of files has the new files and no ignored files" {
+    provide { Computer } {
+        with_repository { root =>
+            write_file("$root/.gitignore", std.bytes.of_str("c.md\n")[..])?
+            for name in ["b.md", "a/é.md", "c.md", "d.txt"] { write_file("$root/$name", [1])? }
+            assert listed_files(root, ["*.md"])? == ["a/é.md", "b.md"]
+            assert listed_files(root, ["*.md", "change.txt"])? == ["a/é.md", "b.md", "change.txt"]
+        }?
+    }
+}

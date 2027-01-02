@@ -1,0 +1,73 @@
+/// Programs that operate at the same time as the tool.
+namespace grimoire_tools
+
+/// Start a program, and do not wait for its end. `output` is the place for its output.
+pub fn start_program(words: Vec<str>, output: std.sys.Stream) -> std.sys.IoChild needs { std.sys.Process } fails { Error } {
+    let c = std.sys.command(words[0])
+    c.args = words[1..].to_vec()
+    let how = std.sys.SpawnOptions.piped()
+    how.stdin = .Null
+    how.stdout = output.clone()
+    how.stderr = .Null
+    how.own_group = true
+    try { std.sys.spawn_io(c, how)? } catch { e => fail Error { message: "can not run ${words[0]}: $e" } }
+}
+
+/// Ask a program to stop. After 5 seconds, stop it and its programs in all cases.
+pub fn stop_program(move c: std.sys.IoChild) needs { std.sys.Process } {
+    // the program can stop before the signal
+    std.sys.Process.kill(c.pid().to_u64(), 15) ?? ()
+    let _ = c.wait_within(5_000_000_000) ?? .None
+    c.abort()
+}
+
+/// Use the first line of a program that stays in operation, and then stop the program.
+pub fn with_first_line<R>(words: Vec<str>, seconds: u64, f: (str) -> R from {} fails E) -> R needs { std.sys.Process } fails { Error, E } {
+    let server = start_program(words, .Capture)?
+    let line: Option<str> = try first_line(mut server, seconds)
+    defer stop_program(move server)
+    let .Some(text) = line else { fail Error { message: "${words[0]} did not start" } }
+    f(text)?
+}
+
+priv fn first_line(mut c: std.sys.IoChild, seconds: u64) -> str fails { std.sys.IoError, std.Malformed, NotFound } {
+    let bytes = std.bytes.Bytes.new()
+    loop {
+        // the function gives 0 at the end of the output
+        if c.read_stdout_within(mut bytes, seconds * 1_000_000_000)? == 0 { fail NotFound {} }
+        let text = bytes.to_str()?
+        if text.contains("\n") { return text[..text.find("\n")?].clone() }
+    }
+}
+
+test "the function gets the first line of a program that does not stop" {
+    provide { Computer } { assert with_first_line(["sh", "-c", "printf 9; printf '9\\nx\\n'; sleep 60"], 20, { line => line.clone() })? == "99" }
+}
+
+test "the program stops after the function" {
+    provide { Computer } {
+        let pid = with_first_line(["sh", "-c", "echo $$$$; exec sleep 60"], 20, { line => std.num.parse_u64(line) ?? 0 })?
+        assert pid > 0 && (try std.sys.Process.kill(pid, 0)) is .Err(_)
+    }
+}
+
+test "a program that does not obey the first signal stops too" {
+    provide { Computer } {
+        let c = start_program(["sh", "-c", "trap '' TERM; while :; do sleep 1; done"], .Null)?
+        let pid = c.pid().to_u64()
+        stop_program(move c)
+        assert (try std.sys.Process.kill(pid, 0)) is .Err(_)
+    }
+}
+
+test "a program without a first line is an error" {
+    provide { Computer } { assert message_of(try with_first_line(["sh", "-c", "printf 9"], 20, { line => line.clone() })) == "sh did not start" }
+}
+
+test "a program that shows no line before the limit is an error" {
+    provide { Computer } { assert message_of(try with_first_line(["sleep", "60"], 1, { line => line.clone() })) == "sleep did not start" }
+}
+
+test "a background program that does not exist is an error" {
+    provide { Computer } { assert message_of(try with_first_line(["no-such-program"], 1, { line => line.clone() })).starts_with("can not run no-such-program: ") }
+}

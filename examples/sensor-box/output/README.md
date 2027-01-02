@@ -16,7 +16,7 @@ Get the [assembly guide](guide/assembly-guide.pdf) to print.
 | Printed parts | 2 |
 | Filament (PLA, solid volume, 100 % infill) | 39.3 g |
 | Cost of the parts | $1.06 |
-| Print time (Bambu Lab P1S 0.4 nozzle) | 0 h 49 min |
+| Print time (Bambu Lab P1S 0.4 nozzle) | 0 h 54 min |
 | Filament from the slicer | 31.3 g |
 
 > These parts have no price: M2x6 screw, Sensor board.
@@ -126,4 +126,4 @@ The numbers are in the bill of materials.
 | [README.md](README.md) | the page text (documentation) |
 | [build.json](build.json) | the build record: build hash, cameras, warnings, and file checksums |
 
-Made by part-grimoire. Build hash: `2450309bb4ba`.
+Made by part-grimoire. Build hash: `110983e885fb`.

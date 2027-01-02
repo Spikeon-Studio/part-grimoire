@@ -17,25 +17,25 @@ priv fn mark(d: f64, is_plus: bool, depth: f64, z0: f64) -> badbloodcad.Solid ne
     if is_plus { minus.add(prism(rectangle(width, arm), depth + 1.0, z0)?)? } else { minus }
 }
 
-test "the positive half of a magnet with its positive pole below agrees with the Python version" {
+test "the positive half of a magnet with its positive pole below agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(magnet_halves(6.0, 3.0, true)?.0, 41.841260823, [-3.0, -3.0, -3.0, 3.0, 3.0, -1.5])?
     }
 }
 
-test "the negative half of a magnet with its positive pole below agrees with the Python version" {
+test "the negative half of a magnet with its positive pole below agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(magnet_halves(6.0, 3.0, true)?.1, 42.087500823, [-3.0, -3.0, -1.5, 3.0, 3.0, 0.0])?
     }
 }
 
-test "the positive half of a magnet with its positive pole above agrees with the Python version" {
+test "the positive half of a magnet with its positive pole above agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(magnet_halves(6.0, 3.0, false)?.0, 41.841260823, [-3.0, -3.0, -1.5, 3.0, 3.0, 0.0])?
     }
 }
 
-test "the negative half of a magnet with its positive pole above agrees with the Python version" {
+test "the negative half of a magnet with its positive pole above agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(magnet_halves(6.0, 3.0, false)?.1, 42.087500823, [-3.0, -3.0, -3.0, 3.0, 3.0, -1.5])?
     }

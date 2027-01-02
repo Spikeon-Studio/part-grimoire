@@ -2,10 +2,10 @@
   "name": "demo",
   "version": "1.0",
   "variant": {},
-  "build_hash": "ce0109ae23e5eb0f29e35c816972b5815ff7e4935505d527dff7a4766d24609f",
+  "build_hash": "4d58afe03c41a184a7b4cc1989a06b129e15d3a9167ed9cc2b89a4e0f56f8bf2",
   "author": "",
   "license": "",
-  "part-grimoire": "2.0.0",
+  "part-grimoire": "2.1.0",
   "auto": "off",
   "cameras": {
     "sigil": {
@@ -46,9 +46,9 @@
   },
   "warnings": [],
   "slice": {
-    "seconds": 1170.0,
-    "time": "0 h 20 min",
-    "grams": 12.22,
+    "seconds": 1506.0,
+    "time": "0 h 25 min",
+    "grams": 12.23,
     "plates": 1,
     "each": [
       {
@@ -56,32 +56,32 @@
           "base.stl",
           "cap.stl"
         ],
-        "seconds": 1170.0,
-        "time": "0 h 20 min",
-        "grams": 12.22
+        "seconds": 1506.0,
+        "time": "0 h 25 min",
+        "grams": 12.23
       }
     ]
   },
   "files": {
     "parts/base.stl": "11c591405287f597213530c3fd4fe46d",
-    "parts/base.step": "8ebc4d098bfcc8110b25a1b52772f599",
+    "parts/base.step": "f2f212d13df21dd6219694d28a84ccbd",
     "parts/cap.stl": "05b5308feea56be3722717042fe176d2",
-    "parts/cap.step": "dd379c3a7a83d4edcc6c6fd018149854",
+    "parts/cap.step": "26c3b870ab53e17f869af05ca4368cc0",
     "outlines/base.dxf": "326786adf8938ada7fda6c88c4c5af1c",
     "outlines/cap.dxf": "57feebf80b1f9565bc4e8d4512a5b7ba",
     "assembly/demo.stl": "6e24f4af2482e08713d6390f148d4121",
     "assembly/demo.3mf": "8a90977b2789eaf5e4aad084d27298c5",
-    "assembly/demo.step": "98479562d2dc28bb5c7abfd6e9b12e77",
+    "assembly/demo.step": "91d21f27a7f050f7aac448414fd5382d",
     "images/thumbnail.png": "95129f2718fa4f1533a2d166649f80dc",
     "images/parts/base.png": "0aead44bf08505341aabd7412e55a545",
     "images/parts/cap.png": "bc8d5a81cdb8240c19010f37d1d13e74",
     "images/steps/01-screws.png": "7d47426cc85eb88cea3876d284c339e9",
     "images/exploded.png": "bbdb96cc6be6cae5029dcd503a2c79b6",
-    "print/demo.3mf": "77d5f45137fcaa9fd5118b9966ec6f6e",
-    "print/demo.gcode.3mf": "5be4b959a0c8fe9233586cbb32fc755c",
+    "print/demo.3mf": "e653a3a1ea3a476c83424049a1252491",
+    "print/demo.gcode.3mf": "112ecee8dd5ae1354cef9f4fa7284dce",
     "bom.csv": "6ecdd5774f14fc60cbc8891f784a0152",
     "bom.json": "da15993efba4c367bf0f714926867fce",
     "bom.md": "e004201c04f65ed6ae9e9b8ae41fa64a",
-    "README.md": "3f517945ffe32eb35a71b6c73bfecd68"
+    "README.md": "8c6d80a67aae2130355b13f5ff3ff4f7"
   }
 }

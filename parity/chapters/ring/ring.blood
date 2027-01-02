@@ -1,7 +1,0 @@
-/// A ring for the mesh engine, with no ritual. The Python file has the same part.
-namespace ring
-
-pub fn talismans() -> grimoire.Talismans needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
-    let hole = badbloodcad.cylinder(h: 10.0, d: 10.0, segments: 48)?.translate(z: -1.0)?
-    grimoire.Talismans.of([("ring", badbloodcad.conic(h: 4.0, d1: 20.0, d2: 30.0, segments: 48)?.cut(hole)?)])
-}

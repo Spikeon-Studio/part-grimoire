@@ -1,0 +1,114 @@
+/// The commands `slicers` and `printers`.
+namespace grimoire_tools
+
+/// Examine the print file of each printer. Each printer gets a folder with its files, and a badge in the folder `results`.
+/// Without names, the command examines all the printers. `part` selects some of them: `2/4` is the second one of four parts.
+pub fn run_slicers(root: str, key: str, names: Vec<str>, part: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Error } {
+    let c = check_place(root, key)?
+    c.write_settings()?
+    let label = std.text.trim("${c.slicer.label} ${version_of_flatpak(c.slicer.app)}").clone()
+    let (readme, printers) = (read_file("$root/README.md")?, part_of(if names.is_empty() { c.printers()? } else { names.clone() }, part)?)
+    let wrong: u64 = 0
+    for p in printers {
+        if !has_badge(readme, p)? { say("::warning::README.md has no badge for the ${model_of(p)}. Run `scripts/tools.sh printers`.")? }
+        let clock = std.time.Timer.start()
+        let result: Result<(), Error> = try c.examine(p)
+        write_badge("${c.out}/results/${slug_of(p)}.json", result_badge(label, result.is_ok()))?
+        if result is .Err(e) {
+            wrong += 1
+            say("FAIL  $p: ${e.message}")?
+        } else {
+            say("ok    $p (${clock.elapsed_ms() / 1000} s)")?
+        }
+    }
+    if wrong > 0 { fail Error { message: "$label does not accept the print files of $wrong printers" } }
+}
+
+/// Write the table of the printers in README.md again.
+pub fn run_printers(root: str) needs { std.sys.Fs, std.sys.Process } fails { Error } {
+    let columns: Vec<(str, Vec<str>)> = []
+    for s in slicers() {
+        let c = check_place(root, s.key)?
+        c.write_settings()?
+        columns.push((s.label.clone(), c.printers()?))
+    }
+    write_file("$root/README.md", std.bytes.of_str(with_table(read_file("$root/README.md")?, printer_table(columns))?)[..])?
+}
+
+priv fn check_place(root: str, key: str) -> CheckPlace needs { std.sys.Fs } fails { Error } {
+    let full = try { std.sys.Fs.resolve(root)? } catch { e => fail Error { message: "can not find the folder $root: $e" } }
+    CheckPlace { root: full.clone(), out: "$full/out/slicers", slicer: slicer_of(key)? }
+}
+
+/// Cast the example for a printer, and examine the print file.
+priv fn CheckPlace.examine(c: CheckPlace, printer: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { Error } {
+    let folder = "${c.out}/${slug_of(printer)}"
+    try { if std.sys.Fs.exists(folder)? { std.sys.Fs.remove_tree(folder)? } } catch { e => fail Error { message: "can not remove $folder: $e" } }
+    let project = c.cast(printer, "$folder/demo")?
+    check_settings(project, printer)?
+    with_bench(c.slicer, printer, folder, { b => slice_project(b, project, folder)? })?
+    with_bench(c.slicer, printer, folder, { b => open_project(b, project, "$folder/window.png")? })?
+}
+
+/// The version of a Flatpak, or an empty text if it is not installed.
+priv fn version_of_flatpak(app: str) -> str needs { std.sys.Process } {
+    let info: Option<str> = try output_of("/", ["env", "LC_ALL=C", "flatpak", "info", app.clone()])
+    groups_of(info ?? "", "(?m)^ *Version: *([0-9.]+)").get_cloned(0) ?? ""
+}
+
+/// The items of one part. An empty text is all the items.
+priv fn part_of(all: Vec<str>, part: str) -> Vec<str> fails { Error } {
+    if part.is_empty() { return all.clone() }
+    let m = matches_of(part, "^([0-9]{1,3})/([0-9]{1,3})$$")
+    let (k, n): (u64, u64) = if m.is_empty() { (0, 0) } else { (std.num.parse_u64(m[0][1]) ?? 0, std.num.parse_u64(m[0][2]) ?? 0) }
+    if k < 1 || k > n { fail Error { message: "'$part' is not a part: write for example 2/4" } }
+    [all[i].clone() for i in 0..all.len() if i % n == k - 1]
+}
+
+test "without a part the tool examines all the printers" { assert part_of(["a", "b"], "")? == ["a", "b"] }
+
+test "the parts have all the printers one time" {
+    let all: Vec<str> = ["a", "b", "c", "d", "e"]
+    assert part_of(all, "1/3")? == ["a", "d"]
+    assert part_of(all, "2/3")? == ["b", "e"]
+    assert part_of(all, "3/3")? == ["c"]
+}
+
+test "a wrong part is an error" { for p in ["0/4", "5/4", "1", "a/b", "1/0"] { assert message_of(try part_of([], p)) == "'$p' is not a part: write for example 2/4" } }
+
+test "a Flatpak that is not installed has no version" { provide { Computer } { assert version_of_flatpak("no.such.App").is_empty() } }
+
+test "the command slicers writes a badge for each printer, and an incorrect print file is an error" {
+    provide { Computer, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        with_check(CHECK_SCRIPT, { c =>
+            write_file("${c.root}/README.md", std.bytes.of_str("$TABLE_START/p.json)$TABLE_END")[..])?
+            assert message_of(try run_slicers(c.root, "bambu", [], "")).ends_with(" does not accept the print files of 2 printers")
+            assert files_in("${c.root}/out/slicers/results")? == ["p.json", "q.json"]
+        })?
+        let text = std.sys.Stdio.CaptureControl.stdout_text()?
+        assert text.contains("FAIL  P 0.4 nozzle: the print file has no settings\n")
+        assert groups_of(text, "no badge for the (\\w+)") == ["Q"]
+    }
+}
+
+test "the command slicers examines only the printers with these names" {
+    provide { Computer, std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        with_check(CHECK_SCRIPT, { c =>
+            write_file("${c.root}/README.md", std.bytes.of_str("$TABLE_START$TABLE_END")[..])?
+            assert message_of(try run_slicers(c.root, "anycubic", ["Q 0.4 nozzle"], "1/1")).starts_with("Anycubic Slicer Next")
+            assert files_in("${c.root}/out/slicers/results")? == ["q.json"]
+        })?
+    }
+}
+
+test "the command printers writes a column for each slicer" {
+    provide { Computer } {
+        with_check(CHECK_SCRIPT, { c =>
+            write_file("${c.root}/README.md", std.bytes.of_str("a\n$TABLE_START$TABLE_END")[..])?
+            run_printers(c.root)?
+            let text = read_file("${c.root}/README.md")?
+            assert text.contains("| Bambu Studio | Status | Anycubic Slicer Next | Status |\n")
+            assert text.contains("/p.json)") && text.contains("/q.json)")
+        })?
+    }
+}

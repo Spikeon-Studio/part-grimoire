@@ -46,49 +46,49 @@ pub fn nut_name(size: Size, shape: NutShape, thread: Thread) -> str {
 pub fn washer_name(size: Size) -> str { "${size.name} washer" }
 pub fn insert_name(size: Size, thread: Thread) -> str { "${thread_label(size, thread)} heat-set insert" }
 
-test "an M3 hex nut agrees with the Python version" {
+test "an M3 hex nut agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(machine_nut(System.Metric.size("M3")?, .Hex)?, 45.908843985, [-2.75, -3.175426, -2.4, 2.75, 3.175426, 0.0])?
     }
 }
 
-test "an imperial 1/4 hex nut agrees with the Python version" {
+test "an imperial 1/4 hex nut agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(machine_nut(System.Imperial.size("1/4")?, .Hex)?, 418.170153336, [-5.556, -6.415516, -5.556, 5.556, 6.415516, 0.0])?
     }
 }
 
-test "an M3 square nut agrees with the Python version" {
+test "an M3 square nut agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(machine_nut(System.Metric.size("M3")?, .Square)?, 41.726549753, [-2.75, -2.75, -1.8, 2.75, 2.75, 0.0])?
     }
 }
 
-test "an imperial 1/4 square nut agrees with the Python version" {
+test "an imperial 1/4 square nut agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(machine_nut(System.Imperial.size("1/4")?, .Square)?, 437.186489062, [-5.556, -5.556, -4.762, 5.556, 5.556, 0.0])?
     }
 }
 
-test "an M3 washer agrees with the Python version" {
+test "an M3 washer agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(flat_washer(System.Metric.size("M3")?)?, 15.221016407, [-3.5, -3.5, -0.5, 3.5, 3.5, 0.0])?
     }
 }
 
-test "an imperial 1/4 washer agrees with the Python version" {
+test "an imperial 1/4 washer agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(flat_washer(System.Imperial.size("1/4")?)?, 260.737417895, [-7.9375, -7.9375, -1.651, 7.9375, 7.9375, 0.0])?
     }
 }
 
-test "an M3 insert agrees with the Python version" {
+test "an M3 insert agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(heat_set_insert(System.Metric.size("M3")?)?, 42.236720799, [-2.3, -2.3, -5.7, 2.3, 2.3, 0.0])?
     }
 }
 
-test "an imperial 1/4 insert agrees with the Python version" {
+test "an imperial 1/4 insert agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(heat_set_insert(System.Imperial.size("1/4")?)?, 209.731099458, [-4.5085, -4.5085, -7.62, 4.5085, 4.5085, 0.0])?
     }

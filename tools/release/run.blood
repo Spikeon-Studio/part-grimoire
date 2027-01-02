@@ -1,0 +1,41 @@
+/// The command `release`.
+namespace grimoire_tools
+
+/// Print the decision for the repository as JSON. With `apply`, also write the new version to the version files.
+pub fn run_release(root: str, apply: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } fails { Error } {
+    let key = std.sys.Env.var(KEY_VARIABLE) ?? ""
+    let d = provide { Jev.OpenRouter } { decide(root, !std.text.trim(key).is_empty())? }
+    if apply && d.level != .Some("manual") && d.version is .Some(v) { write_version(root, version_of(v)?)? }
+    try { std.sys.Stdio.write_out("${std.json.encode(d)}\n")? } catch { e => fail Error { message: "can not write the decision: $e" } }
+}
+
+/// The output of the command after a commit with this message, and the version in the files after it. There is no key for Jev.
+/// For the tests.
+priv fn released(message: str, apply: bool) -> (str, str) needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError, std.Malformed } {
+    with_repository { root =>
+        tag(root, "v0.5.0")?
+        commit(root, message)?
+        provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+            std.sys.Env.TestControl.set(KEY_VARIABLE, " ")
+            run_release(root, apply)?
+            (std.sys.Stdio.CaptureControl.stdout_text()?, read_version(root)?.to_str())
+        }
+    }?
+}
+
+test "the command prints the decision as one line of JSON" {
+    provide { Computer } {
+        assert released("Fix a\n\nRelease-Level: minor", false)?.0
+            == "{\"version\":\"0.6.0\",\"previous\":\"v0.5.0\",\"level\":\"minor\",\"source\":\"commit message\",\"confidence\":1.0}\n"
+    }
+}
+
+test "no release has the version null" { provide { Computer } { assert released("Fix a\n\nRelease-Level: none", false)?.0.starts_with("{\"version\":null,\"previous\":\"v0.5.0\",\"level\":\"none\",") } }
+
+test "a key with only spaces is no key" { provide { Computer } { assert released("Fix a", false)?.0.contains("\"source\":\"default (no OPENROUTER_API_KEY)\"") } }
+
+test "the command without --apply does not change the version files" { provide { Computer } { assert released("Fix a", false)?.1 == "0.5.0" } }
+
+test "the command with --apply writes the new version" { provide { Computer } { assert released("Fix a", true)?.1 == "0.5.1" } }
+
+test "the command with --apply does not change the files if there is no release" { provide { Computer } { assert released("Fix a\n\nRelease-Level: none", true)?.1 == "0.5.0" } }

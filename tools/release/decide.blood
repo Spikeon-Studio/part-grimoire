@@ -1,0 +1,130 @@
+/// Select the next version after a merge to `main`.
+namespace grimoire_tools
+
+/// The decision. `version` is `.None` if there is no release. `source` says what set the level.
+@derive(std.Json, Eq, Show)
+pub struct Decision {
+    pub version: Option<str>
+    pub previous: Option<str>
+    pub level: Option<str>
+    pub source: str
+    pub confidence: f64
+}
+
+/// Select the next version from the commits after the last tag. A change always gets a release, so the level is `revision`
+/// if Jev can not answer. `has_key` is false if there is no key for Jev.
+pub fn decide(root: str, has_key: bool) -> Decision needs { std.sys.Fs, std.sys.Process, Jev } fails { Error } {
+    let version = read_version(root)?
+    let .Some(tag) = last_tag(root) else { return by_hand(version, .None) }
+    if version.cmp_precedence(version_of(tag)?) == .Greater { return by_hand(version, .Some(tag.clone())) }
+    let log = commit_log(root, tag)?
+    if log.is_empty() { return Decision { version: .None, previous: .Some(tag.clone()), level: .None, source: "no commits since the last tag", confidence: 1.0 } }
+    if asked_level(log) is .Some(level) { return decision(version, tag, level, "commit message", 1.0) }
+    if !has_key { return decision(version, tag, .Revision, "default (no $KEY_VARIABLE)", 0.0) }
+    let files = changed_files(root, tag)?
+    try {
+        let (level, confidence) = level_of_answer(Jev.ask(level_request(log, files))?)?
+        decision(version, tag, level, "jev", std.f64.round(confidence * 1000.0) / 1000.0)
+    } catch { e => decision(version, tag, .Revision, "default (${e.message})", 0.0) }
+}
+
+/// A person changed the version in the release commit: keep that version.
+priv fn by_hand(version: semver.Version, move previous: Option<str>) -> Decision {
+    Decision { version: .Some(version.to_str()), previous, level: .Some("manual"), source: VERSION_FILES[0].0, confidence: 1.0 }
+}
+
+/// The level `None` gives no version and no release.
+priv fn decision(version: semver.Version, tag: str, level: Level, source: str, confidence: f64) -> Decision {
+    let next: Option<str> = if level == .None { .None } else { .Some(next_version(version, level).to_str()) }
+    Decision { version: next, previous: .Some(tag.clone()), level: .Some(level.name()), source: source.clone(), confidence }
+}
+
+/// The decision for a repository with the version 0.5.0, the tag v0.5.0, and then a commit with this message. An empty message
+/// makes no commit. `answer` is the answer of Jev. For the tests.
+priv fn decision_after(message: str, answer: str, has_key: bool = true) -> Decision needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    with_repository { root =>
+        tag(root, "v0.5.0")?
+        if !message.is_empty() { commit(root, message)? }
+        provide { Jev.Test(answer.clone()) } { decide(root, has_key)? }
+    }?
+}
+
+test "no commits after the tag give no release" {
+    provide { Computer } {
+        assert decision_after("", "")? == Decision { version: .None, previous: .Some("v0.5.0"), level: .None, source: "no commits since the last tag", confidence: 1.0 }
+    }
+}
+
+test "a commit message sets the level, and Jev gets no request" {
+    provide { Computer } {
+        assert decision_after("Remove the old keys\n\nRelease-Level: major", "")?
+            == Decision { version: .Some("1.0.0"), previous: .Some("v0.5.0"), level: .Some("major"), source: "commit message", confidence: 1.0 }
+    }
+}
+
+test "a commit message can skip the release" {
+    provide { Computer } {
+        let d = decision_after("Fix the docs\n\nRelease-Level: none", "")?
+        assert d.version is .None
+        assert d.level == .Some("none")
+    }
+}
+
+test "Jev selects the level if no commit message sets it" {
+    provide { Computer } {
+        assert decision_after("Add a command", jev_answer(0.0, 0.1, 0.9, 0.0))?
+            == Decision { version: .Some("0.6.0"), previous: .Some("v0.5.0"), level: .Some("minor"), source: "jev", confidence: 0.9 }
+    }
+}
+
+test "the confidence of Jev has three digits" { provide { Computer } { assert decision_after("Fix", jev_answer(0.0, 0.87654, 0.0, 0.0))?.confidence == 0.877 } }
+
+test "Jev can select no release" {
+    provide { Computer } {
+        let d = decision_after("Fix a typo", jev_answer(0.9, 0.1, 0.0, 0.0))?
+        assert d.version is .None
+        assert d.source == "jev"
+    }
+}
+
+test "without a key the level is revision" {
+    provide { Computer } {
+        assert decision_after("Add a command", jev_answer(0.0, 0.0, 0.0, 1.0), false)?
+            == Decision { version: .Some("0.5.1"), previous: .Some("v0.5.0"), level: .Some("revision"), source: "default (no OPENROUTER_API_KEY)", confidence: 0.0 }
+    }
+}
+
+test "an error of Jev gives a revision" {
+    provide { Computer } {
+        let d = decision_after("Add a command", "")?
+        assert d.version == .Some("0.5.1")
+        assert d.source == "default (HTTP 529)"
+    }
+}
+
+test "an answer of Jev that the tool can not read gives a revision" {
+    provide { Computer } {
+        let d = decision_after("Add a command", "no")?
+        assert d.version == .Some("0.5.1")
+        assert d.source == "default (Jev gave an answer that the tool can not read)"
+    }
+}
+
+test "a repository without a tag keeps its version" {
+    provide { Computer } {
+        let d = with_repository { root => provide { Jev.Test("") } { decide(root, true)? } }?
+        assert d == Decision { version: .Some("0.5.0"), previous: .None, level: .Some("manual"), source: "grimoire/version.blood", confidence: 1.0 }
+    }
+}
+
+test "a version that a person increased stays the same" {
+    provide { Computer } {
+        let d = with_repository { root =>
+            tag(root, "v0.5.0")?
+            write_version(root, semver.Version.new(0, 7, 0))?
+            commit(root, "Release 0.7.0\n\nRelease-Level: major")?
+            provide { Jev.Test("") } { decide(root, true)? }
+        }?
+        assert d == Decision { version: .Some("0.7.0"), previous: .Some("v0.5.0"), level: .Some("manual"), source: "grimoire/version.blood", confidence: 1.0 }
+    }
+}
