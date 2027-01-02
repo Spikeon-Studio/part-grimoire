@@ -85,8 +85,8 @@ test "a metric head has a diameter, a height, and a key" {
     assert (h.d, h.h, h.key) == (1.0, 2.0, 3.0)
 }
 
-test "the sums of the numbers of the metric sizes agree with the Python version" {
+test "the sums of the numbers of the metric sizes agree with version 1" {
     assert has_sums(metric_sizes(), [923.35, 1156.45, 1354.7, 1798.8, 2144.55, 2637.65, 3298.0])
 }
 
-test "the sum of the metric lengths agrees with the Python version" { assert total_length(.Metric)? == 990.5 }
+test "the sum of the metric lengths agrees with version 1" { assert total_length(.Metric)? == 990.5 }

@@ -1,0 +1,31 @@
+/// Find the parts of a text with a regular expression.
+namespace grimoire_tools
+
+/// Each match of a pattern in the text. A match has the text of each group, and the group 0 is the full match. A group
+/// without a text is empty. The pattern is a constant of this program, so a wrong pattern stops the program.
+pub fn matches_of(text: str, pattern: str) -> Vec<Vec<str>> {
+    let m: Result<regex.Matcher, regex.Refused> = try regex.Matcher.compile(pattern, regex.CompileOptions { budget: .Runtime })
+    let assert .Ok(matcher) = m
+    [[c.text(text, i) ?? "" for i in 0..c.len()] for c in matcher.captures_all(text)]
+}
+
+/// The text of one group of each match.
+pub fn groups_of(text: str, pattern: str, group: u64 = 1) -> Vec<str> { [m[group].clone() for m in matches_of(text, pattern)] }
+
+/// The items of `a` that are not in `b`.
+pub fn only_in(a: Vec<str>, b: Vec<str>) -> Vec<str> { [x.clone() for x in a if !b.contains(x)] }
+
+test "each match has its groups" { assert matches_of("a=1, b=2", "([a-z])=([0-9])") == [["a=1", "a", "1"], ["b=2", "b", "2"]] }
+
+test "a group without a text is empty" { assert matches_of("a", "(a)|(b)") == [["a", "a", ""]] }
+
+test "a text without the pattern has no match" { assert matches_of("abc", "x").is_empty() }
+
+test "the groups of the matches have the usual group 1" { assert groups_of("a=1, b=2", "([a-z])=([0-9])") == ["a", "b"] }
+
+test "the groups of the matches can be a different group" { assert groups_of("a=1, b=2", "([a-z])=([0-9])", 2) == ["1", "2"] }
+
+test "the difference of two lists has the items that are only in the first list" {
+    assert only_in(["a", "b", "c"], ["b", "d"]) == ["a", "c"]
+    assert only_in([], ["b"]).is_empty()
+}

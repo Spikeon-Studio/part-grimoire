@@ -1,0 +1,125 @@
+/// The commands `check` and `references`.
+namespace grimoire_tools
+
+/// Examine the documentation and the plugin. With a command, such as `part-grimoire`, also compare them with that program, and
+/// cast each code example.
+pub fn run_check(root: str, command: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Error } {
+    let pages = listed_files(root, ["*.md"])?
+    let problems = file_problems(root, pages)?
+    let examples: Vec<Example> = []
+    if !command.is_empty() {
+        for file in pages { if file.starts_with("claude/") { examples.append_move(examples_of(file, read_file("$root/$file")?)) } }
+        for p in program_problems(root, command, examples)? { problems.push(p.clone()) }
+    }
+    for p in problems { std.sys.Stdio.eprintln(p) }
+    if !problems.is_empty() { fail Error { message: "${problems.len()} problems" } }
+    say("${pages.len()} pages and ${examples.len()} code examples are correct")?
+}
+
+/// The problems in the files of the repository.
+priv fn file_problems(root: str, pages: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { Error } {
+    let out: Vec<str> = []
+    for page in pages { out.append_move(link_problems(root, page)?) }
+    out.append_move(index_problems(root)?)
+    out.append_move(rubric_problems(root)?)
+    out.append_move(reference_problems(root)?)
+    out.append_move(plugin_problems(root)?)
+    out
+}
+
+/// The differences between the documentation and the program.
+priv fn program_problems(root: str, command: str, examples: Vec<Example>) -> Vec<str> needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Error } {
+    let out = server_problems(root, command)?
+    out.append_move(option_problems(command, read_file("$root/docs/cli.md")?)?)
+    try { out.append_move(cast_problems(command, examples)?) } catch {
+        Error { message } => fail Error { message }
+        std.sys.IoError { kind, .. } => fail Error { message: "can not cast the code examples: $kind" }
+    }
+    out
+}
+
+/// Write the references of the skill, and print the name of each file that changed.
+pub fn run_references(root: str) needs { std.sys.Fs, std.sys.Stdio } fails { Error } { for file in write_references(root)? { say(file)? } }
+
+/// Print one line.
+pub fn say(line: str) needs { std.sys.Stdio } fails { Error } {
+    try { std.sys.Stdio.write_out("$line\n")? } catch { e => fail Error { message: "can not write the output: $e" } }
+}
+
+/// Write the files of a repository that has no problem, and then this page. For the tests.
+priv fn write_documentation(root: str, page: str) needs { std.sys.Fs } fails { Error } {
+    write_plugin(root)?
+    write_reference_pages(root)?
+    let links = ["[x]($name.md)" for name in REFERENCE_PAGES]
+    write_file("$root/docs/index.md", std.bytes.of_str("${std.text.join(links, "\n")}\n")[..])?
+    write_file("$root/docs/rubric.md", std.bytes.of_str("## [one]\n## [two]\n| `a` |\n| `b` |\n")[..])?
+    write_file("$root/grimoire/rubric/keys.blood", std.bytes.of_str(KEYS_CODE)[..])?
+    write_file("$root/README.md", std.bytes.of_str(page)[..])?
+    let _ = write_references(root)?
+}
+
+/// The result, the output, and the errors of the command `check` for a repository with this page. For the tests.
+priv fn checked(page: str, command: str = "") -> (Result<(), Error>, str, str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError, std.Malformed } {
+    with_repository { root =>
+        write_documentation(root, page)?
+        provide { std.sys.Stdio.Capture } {
+            let result = try run_check(root, command)
+            (result, std.sys.Stdio.CaptureControl.stdout_text()?, std.sys.Stdio.CaptureControl.stderr_text()?)
+        }
+    }?
+}
+
+test "the check of a correct repository shows the number of pages" {
+    provide { Computer } {
+        let (result, text, errors) = checked("# A\n")?
+        assert result.is_ok()
+        // each page of the skill and its copy, the index, the rubric pages of the repository, and the README
+        assert text == "${REFERENCE_PAGES.len() * 2 + 4} pages and 0 code examples are correct\n"
+        assert errors.is_empty()
+    }
+}
+
+test "the check shows each problem, and the number of problems is the error" {
+    provide { Computer } {
+        let (result, text, errors) = checked("[a](a.md) [b](b.md)\n")?
+        assert message_of(result) == "2 problems"
+        assert text.is_empty()
+        assert errors == "README.md: the link a.md does not work\nREADME.md: the link b.md does not work\n"
+    }
+}
+
+test "the check finds a problem of each part of the documentation" {
+    provide { Computer } {
+        with_repository { root =>
+            write_documentation(root, "")?
+            write_file("$root/docs/new.md", [1])?
+            write_file("$root/docs/rubric.md", [1])?
+            write_file("$root/claude/.mcp.json", std.bytes.of_str("{}")[..])?
+            let problems = file_problems(root, ["README.md"])?
+            for start in ["docs/index.md: ", "docs/rubric.md: ", "claude/skills/grimoire/references/rubric.md: ", "claude/.mcp.json: "] {
+                assert problems.any({ p => p.starts_with(start) })
+            }
+        }?
+    }
+}
+
+test "the check with a command compares the pages with that program" {
+    provide { Computer } {
+        let script = "case $$1 in mcp) echo '{\"result\":{\"tools\":[{\"name\":\"cast\"}]}}';; --help) printf 'Commands:\\n  cast  a\\n';; esac"
+        with_script(script, { program =>
+            let (result, _, errors) = checked("", program)?
+            assert message_of(result) == "2 problems"
+            assert errors == "claude/skills/grimoire/SKILL.md: no row for the tool cast\ndocs/cli.md: no title for the command cast\n"
+        })?
+    }
+}
+
+test "the command references prints the name of each file that changed" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        write_reference_pages("/r")?
+        run_references("/r")?
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.starts_with("claude/skills/grimoire/references/getting-started.md\nclaude/")
+        run_references("/r")?
+        assert std.sys.Stdio.CaptureControl.stdout_text()?.lines().len() == REFERENCE_PAGES.len()
+    }
+}

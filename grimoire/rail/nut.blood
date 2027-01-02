@@ -73,27 +73,27 @@ priv fn nut_body(style: NutStyle, s: RailSeries, long: f64, h: f64) -> badbloodc
 /// The name of a nut in the bill of materials: `M5 slide-in T-nut, 2020`.
 pub fn t_nut_name(style: NutStyle, size: str, series: str) -> str fails { Error } { "$size ${style_name(style)}, ${rail_series(series)?.name}" }
 
-test "a slide-in T-nut M5 agrees with the Python version" {
+test "a slide-in T-nut M5 agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } { assert is_like(t_nut(.SlideIn, "M5", "2020")?, 329.379502324, [-5.3, -5.0, -5.1, 5.3, 5.0, -0.2])? }
 }
 
-test "a slide-in T-nut M3 agrees with the Python version" {
+test "a slide-in T-nut M3 agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } { assert is_like(t_nut(.SlideIn, "M3", "2020")?, 373.867595891, [-5.3, -5.0, -5.1, 5.3, 5.0, -0.2])? }
 }
 
-test "a drop-in T-nut M5 agrees with the Python version" {
+test "a drop-in T-nut M5 agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } { assert is_like(t_nut(.DropIn, "M5", "2020")?, 322.673428062, [-5.3, -5.0, -5.1, 5.3, 5.0, -0.2])? }
 }
 
-test "a drop-in T-nut M3 agrees with the Python version" {
+test "a drop-in T-nut M3 agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } { assert is_like(t_nut(.DropIn, "M3", "2020")?, 367.161521630, [-5.3, -5.0, -5.1, 5.3, 5.0, -0.2])? }
 }
 
-test "a rock-in T-nut M5 agrees with the Python version" {
+test "a rock-in T-nut M5 agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } { assert is_like(t_nut(.RockIn, "M5", "2020")?, 130.740909268, [-5.209091, -3.0, -5.1, 5.209091, 3.0, -0.2])? }
 }
 
-test "a rock-in T-nut M3 agrees with the Python version" {
+test "a rock-in T-nut M3 agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } { assert is_like(t_nut(.RockIn, "M3", "2020")?, 175.229002836, [-5.209091, -3.0, -5.1, 5.209091, 3.0, -0.2])? }
 }
 

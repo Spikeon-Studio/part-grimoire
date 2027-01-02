@@ -1,0 +1,69 @@
+/// The pages that must have an entry for each page or each key: the index, and the page of the rubric.
+namespace grimoire_tools
+
+/// The pages in `docs/` that the index does not name.
+pub fn index_problems(root: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { Error } {
+    let text = read_file("$root/docs/index.md")?
+    let out: Vec<str> = []
+    for file in listed_files(root, ["docs/*.md"])? {
+        let name = file["docs/".len()..].clone()
+        if name != "index.md" && !name.contains("/") && !text.contains("]($name)") { out.push("docs/index.md: no link to $name") }
+    }
+    out
+}
+
+/// The tables and the keys in the code of the rubric that the page of the rubric does not have.
+pub fn rubric_problems(root: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    missing_keys(read_file("$root/grimoire/rubric/keys.blood")?, read_file("$root/docs/rubric.md")?)?
+}
+
+priv fn missing_keys(code: str, page: str) -> Vec<str> fails { Error } {
+    let product = code.split("\ntest \"")[0].clone()
+    let lists = groups_of(product, "(?s)fn table_names.*?\\[(.*?)\\]\n")
+    let tables = if lists.is_empty() { [] } else { groups_of(lists[0], "\"(\\w+)\"") }
+    let keys = ["${m[1]}${m[2]}" for m in matches_of(product, "name: \"(\\w+)\"|\\(\"(\\w+)\", \\.")]
+    // without this check, a different layout of the code gives two empty lists and no problem
+    if tables.is_empty() || keys.is_empty() { fail Error { message: "can not find the tables and the keys in grimoire/rubric/keys.blood" } }
+    let out = ["docs/rubric.md: no title for the table $t" for t in tables if matches_of(page, "(?m)^## \\[$t\\b").is_empty()]
+    // the code has `jev` only to refuse it with a clear message
+    for k in keys {
+        let problem = "docs/rubric.md: no row for the key $k"
+        if k != "jev" && !page.contains("| `$k` |") && !out.contains(problem) { out.push(problem) }
+    }
+    out
+}
+
+test "the index must have a link to each page of its folder" {
+    provide { Computer } {
+        with_repository { root =>
+            for name in ["a.md", "b.md", "plans/c.md", "d.png"] { write_file("$root/docs/$name", [1])? }
+            write_file("$root/docs/index.md", std.bytes.of_str("- [a](a.md)\n- b.md\n")[..])?
+            assert index_problems(root)? == ["docs/index.md: no link to b.md"]
+        }?
+    }
+}
+
+/// The code of the rubric with the tables `one` and `two` and the keys `a`, `b`, and `jev`. For the tests.
+priv const KEYS_CODE: str = "fn table_names() -> Vec<str> {\n    [\"one\", \"two\"]\n}\nKey { name: \"a\" }\nkeys([(\"b\", .Text), (\"jev\", .Text)])\n\ntest \"x\" { Key { name: \"z\" } }\n"
+
+test "a page with each table and each key has no problem" { assert missing_keys(KEYS_CODE, "## [one]\n| `a` | x |\n## [two.<key>]\n| `b` | x |\n")?.is_empty() }
+
+test "a table without a title is a problem" { assert missing_keys(KEYS_CODE, "## [one]\n| `a` |\n| `b` |\n## [twos]\n")? == ["docs/rubric.md: no title for the table two"] }
+
+test "a key without a row is one problem, also if two tables have it" {
+    assert missing_keys("${KEYS_CODE.replace("\n\ntest", "\n(\"b\", .Text)\n\ntest")}", "## [one]\n## [two]\n| `a` |\n b")? == ["docs/rubric.md: no row for the key b"]
+}
+
+test "code without tables or keys is an error" {
+    for code in ["", "fn table_names() {\n    [\"one\"]\n}", "Key { name: \"a\" }"] {
+        assert message_of(try missing_keys(code, "")) == "can not find the tables and the keys in grimoire/rubric/keys.blood"
+    }
+}
+
+test "the check of the rubric reads the code and the page of the repository" {
+    provide { std.sys.MemFs } {
+        write_file("/r/grimoire/rubric/keys.blood", std.bytes.of_str(KEYS_CODE)[..])?
+        write_file("/r/docs/rubric.md", std.bytes.of_str("## [one]\n## [two]\n| `a` |\n")[..])?
+        assert rubric_problems("/r")? == ["docs/rubric.md: no row for the key b"]
+    }
+}

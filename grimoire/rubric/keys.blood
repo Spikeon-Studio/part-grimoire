@@ -114,50 +114,50 @@ test "a key from a list of names and kinds is not needed, and it has no choices"
     assert !all[1].needed && all[1].choices.is_empty()
 }
 
-/// The names of the keys in the order of the alphabet, as `sorted(SCHEMA[table])`, `VIEW_KEYS`, and `RITE_KEYS` of rubric.py.
+/// The names of the keys in the order of the alphabet.
 priv fn keys_text(list: Vec<Key>) -> str {
     let names = [k.name.clone() for k in list]
     names.sort()
     std.text.join(names, " ")
 }
 
-test "the keys of [chapter] agree with the Python version" {
+test "the keys of [chapter] agree with version 1" {
     assert keys_text(chapter_keys()) == "author description engine incantation license name title url version"
 }
 
-test "the keys of [materia] agree with the Python version" { assert keys_text(materia_keys()) == "density name price_per_kg" }
+test "the keys of [materia] agree with version 1" { assert keys_text(materia_keys()) == "density name price_per_kg" }
 
-test "the keys of [scrying] agree with the Python version" {
+test "the keys of [scrying] agree with version 1" {
     let want = "auto background camera candidates center crease_angle dash edge_color explode jev line_color line_width lines margin renderer sigil_size size supersample zoom"
     assert keys_text(scrying_keys()) == want
 }
 
-test "the keys of [page] agree with the Python version" { assert keys_text(page_keys()) == "folder numbers outputs" }
+test "the keys of [page] agree with version 1" { assert keys_text(page_keys()) == "folder numbers outputs" }
 
-test "the keys of [guide] agree with the Python version" {
+test "the keys of [guide] agree with version 1" {
     assert keys_text(guide_keys()) == "checks checks_text cover enabled facts material notes pages paper subtitle tools"
 }
 
-test "the keys of a page of the guide agree with the Python version" { assert keys_text(guide_page_keys()) == "blocks place title" }
+test "the keys of a page of the guide agree with version 1" { assert keys_text(guide_page_keys()) == "blocks place title" }
 
-test "the keys of a block of the guide agree with the Python version" { assert keys_text(guide_block_keys()) == "beside figure text" }
+test "the keys of a block of the guide agree with version 1" { assert keys_text(guide_block_keys()) == "beside figure text" }
 
-test "the keys of a part of the guide agree with the Python version" { assert keys_text(part_keys()) == "fastener label row same_as" }
+test "the keys of a part of the guide agree with version 1" { assert keys_text(part_keys()) == "fastener label row same_as" }
 
 test "a page of the guide needs a title" { assert [k.name.clone() for k in guide_page_keys() if k.needed] == ["title"] }
 
-test "the keys of [glyphs] agree with the Python version" { assert keys_text(glyph_keys()) == "bed_lift" }
+test "the keys of [glyphs] agree with version 1" { assert keys_text(glyph_keys()) == "bed_lift" }
 
-test "the keys of [manifestation] agree with the Python version" {
+test "the keys of [manifestation] agree with version 1" {
     let want = "arrange bed_type enabled familiar filament gap orient plates printer process settings slice timeout tincture"
     assert keys_text(manifestation_keys()) == want
 }
 
-test "the keys of a view agree with the Python version" { assert keys_text(view_keys()) == "camera center zoom" }
+test "the keys of a view agree with version 1" { assert keys_text(view_keys()) == "camera center zoom" }
 
-test "the keys of the view `unveiling` agree with the Python version" { assert keys_text(unveiling_keys()) == "camera center explode zoom" }
+test "the keys of the view `unveiling` agree with version 1" { assert keys_text(unveiling_keys()) == "camera center explode zoom" }
 
-test "the keys of a rite agree with the Python version" { assert keys_text(rite_keys()) == "after camera cautions center explode hide items text title warnings zoom" }
+test "the keys of a rite agree with version 1" { assert keys_text(rite_keys()) == "after camera cautions center explode hide items text title warnings zoom" }
 
 test "the rubric can have 11 tables" { assert table_names().len() == 11 }
 

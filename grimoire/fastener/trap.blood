@@ -98,21 +98,21 @@ priv fn fastener_trap_imperial() -> Fastener fails { Error } {
     install("#6", at: ORIGIN, direction: (0.0, 1.0, 0.0), length: 0.5, end: .Nut { shape: .Square, entrapped: true }, system: .Imperial, spin: 20.0)?
 }
 
-test "the hole for a horizontal #6 screw with an entrapped nut agrees with the Python version" {
+test "the hole for a horizontal #6 screw with an entrapped nut agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         let f = fastener_trap_imperial()?
         assert is_like(f.cut()?, 422.588174660, [-5.343461, -1.0, -5.343461, 5.343461, 13.7, 5.343461])?
     }
 }
 
-test "the closed pocket of a horizontal #6 nut agrees with the Python version" {
+test "the closed pocket of a horizontal #6 nut agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         let t = fastener_trap_imperial()?.traps()?[0]
         assert is_like(t.pocket, 291.124185977, [-5.343461, 9.731, -5.343461, 5.343461, 12.9, 5.343461])?
     }
 }
 
-test "the skin of the closed pocket of a horizontal #6 nut agrees with the Python version" {
+test "the skin of the closed pocket of a horizontal #6 nut agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         let t = fastener_trap_imperial()?.traps()?[0]
         assert is_like(t.skin, 189.241415811, [-5.984317, 9.231, -5.984317, 5.984317, 13.4, 5.984317])?

@@ -108,6 +108,6 @@ test "the cast skips a folder with a name that starts with a point" { assert is_
 
 test "the cast skips the folder of the pages" { assert is_skipped("out", "out") }
 
-test "the cast skips a folder of the Python version" { assert is_skipped("venv", "pages") }
+test "the cast skips a folder of version 1" { assert is_skipped("venv", "pages") }
 
 test "the cast does not skip a different folder" { assert !is_skipped("parts", "pages") }

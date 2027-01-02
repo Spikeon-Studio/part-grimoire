@@ -41,7 +41,7 @@ test "the center of the options is in the middle of the picture for a camera at 
     assert is_at(project(v, (1.0, 2.0, 3.0)), (v.width.to_f64() / 2.0, v.height.to_f64() / 2.0))
 }
 
-test "a point of the test scene has the place of the Python version" {
+test "a point of the test scene has the place of version 1" {
     let v = test_view()
     assert is_at(project(v, (1.0, 2.0, 3.0)), (13.32516713, 51.32573516))
 }

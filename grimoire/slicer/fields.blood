@@ -74,7 +74,7 @@ pub fn Fields.text(f: Fields) -> str {
 /// True if two values are the same.
 priv fn is_same(a: Option<std.json.Value>, b: std.json.Value) -> bool { a is .Some(v) && v.encode() == b.encode() }
 
-/// A value in an error message, as in the Python version.
+/// A value in an error message, as in version 1.
 priv fn shown_json(value: Option<std.json.Value>) -> str {
     match value {
         .None => "None",

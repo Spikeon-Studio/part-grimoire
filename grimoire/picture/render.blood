@@ -61,13 +61,13 @@ test "a picture has the size of its view" {
     assert p.width == 42 && p.height == 60
 }
 
-test "the colors of the test scene have the sums of the Python version" {
+test "the colors of the test scene have the sums of version 1" {
     let p = draw(test_figures(), test_scene(), test_view(), Style { lines: false })?
     let sums = render_color_sums(p)
     assert sums == [72113, 18739, 12427, 128887]
 }
 
-test "the test scene with its line has the sum of the alpha values of the Python version" {
+test "the test scene with its line has the sum of the alpha values of version 1" {
     let sums = render_color_sums(draw(test_figures(), test_scene(), test_view(), Style {})?)
     assert sums[3] == 143648
 }

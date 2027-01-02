@@ -143,14 +143,14 @@ priv fn edge_test_plate() -> badbloodcad.Shape needs { badbloodcad.Kernel } fail
     badbloodcad.square(100.0, 60.0, center: true)?.offset(5.0, join: .Round)?
 }
 
-test "an edge point on a round corner agrees with the Python version" {
+test "an edge point on a round corner agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         let e = edge_point(edge_test_plate()?, (54.0, 34.0))?
         assert distance(e.at, (53.53553391, 33.53553391)) < 1e-6
     }
 }
 
-test "the normal on a round corner agrees with the Python version" {
+test "the normal on a round corner agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         let e = edge_point(edge_test_plate()?, (54.0, 34.0))?
         assert distance(e.normal, (0.73727733, 0.67559022)) < 1e-6

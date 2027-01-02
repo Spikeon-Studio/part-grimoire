@@ -107,29 +107,29 @@ test "a 1/4 grub screw has a hex key of 3.175 mm" { assert imperial_quarter().gr
 /// The diameter, the height, and the key of a head. For the tests.
 priv fn imperial_head(h: HeadSize) -> (f64, f64, f64) { (h.d, h.h, h.key) }
 
-test "a 1/4 socket head agrees with the Python version" { assert imperial_head(imperial_quarter().socket) == (9.525, 6.35, 4.775) }
+test "a 1/4 socket head agrees with version 1" { assert imperial_head(imperial_quarter().socket) == (9.525, 6.35, 4.775) }
 
-test "a 1/4 short socket head agrees with the Python version" { assert imperial_head(imperial_quarter().short_socket) == (9.525, 3.81, 3.962) }
+test "a 1/4 short socket head agrees with version 1" { assert imperial_head(imperial_quarter().short_socket) == (9.525, 3.81, 3.962) }
 
-test "a 1/4 button head agrees with the Python version" { assert imperial_head(imperial_quarter().button) == (11.1, 3.353, 3.962) }
+test "a 1/4 button head agrees with version 1" { assert imperial_head(imperial_quarter().button) == (11.1, 3.353, 3.962) }
 
-test "a 1/4 countersunk head agrees with the Python version" { assert imperial_head(imperial_quarter().countersunk) == (12.878, 3.755, 3.962) }
+test "a 1/4 countersunk head agrees with version 1" { assert imperial_head(imperial_quarter().countersunk) == (12.878, 3.755, 3.962) }
 
-test "a 1/4 hex nut agrees with the Python version" { assert imperial_quarter().hex_nut == (11.112, 5.556) }
+test "a 1/4 hex nut agrees with version 1" { assert imperial_quarter().hex_nut == (11.112, 5.556) }
 
-test "a 1/4 square nut agrees with the Python version" { assert imperial_quarter().square_nut == (11.112, 4.762) }
+test "a 1/4 square nut agrees with version 1" { assert imperial_quarter().square_nut == (11.112, 4.762) }
 
-test "a 1/4 washer agrees with the Python version" { assert imperial_quarter().washer == (7.137, 15.875, 1.651) }
+test "a 1/4 washer agrees with version 1" { assert imperial_quarter().washer == (7.137, 15.875, 1.651) }
 
-test "a 1/4 insert agrees with the Python version" { assert imperial_quarter().insert == (9.017, 7.62, 8.433) }
+test "a 1/4 insert agrees with version 1" { assert imperial_quarter().insert == (9.017, 7.62, 8.433) }
 
-test "the sums of the numbers of the imperial sizes agree with the Python version" {
+test "the sums of the numbers of the imperial sizes agree with version 1" {
     assert has_sums(imperial_sizes(), [997.4369, 1306.7876, 1595.2004, 1857.1932, 2108.1507, 2709.5233, 3263.7241])
 }
 
-test "the sum of the imperial lengths agrees with the Python version" { assert total_length(.Imperial)? == 19.6875 }
+test "the sum of the imperial lengths agrees with version 1" { assert total_length(.Imperial)? == 19.6875 }
 
-test "the heights of the imperial countersunk heads agree with the Python version" {
+test "the heights of the imperial countersunk heads agree with version 1" {
     assert [x.countersunk.h for x in imperial_sizes()] == [1.256, 1.651, 2.06, 2.454, 2.849, 3.755, 4.712]
 }
 

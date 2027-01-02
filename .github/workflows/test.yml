@@ -13,31 +13,26 @@ concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
 
-# The ruleset of main requires the jobs "Python 3.12", "Python 3.14", and "Installer". Keep these names.
+# The ruleset of main requires the jobs "Tools" and "Installer". Keep these names.
 jobs:
   tools:
-    name: Python ${{ matrix.python }}
+    name: Tools
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ["3.12", "3.14"]
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python }}
-
-      - name: Test the release script, the documentation, and the plugin
-        run: python -m pip install pytest && python -m pytest -q tests
+      - name: Get the compiler and the packages
+        run: container/setup.sh tools
+      - name: Test the tools for the releases, the documentation, and the pictures
+        run: container/run.sh 'cd tools && blood check && blood lint && blood test --all-reaching'
+      - name: Examine the documentation and the plugin
+        run: scripts/tools.sh check
 
   # This job puts the native libraries in the cache. Then the other jobs get them from the cache.
   native:
     name: Native libraries
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/native
@@ -68,7 +63,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Check the shell scripts
-        run: shellcheck install.sh bin/part-grimoire bin/blood container/*.sh scripts/*.sh parity/*.sh
+        run: shellcheck install.sh bin/part-grimoire bin/blood container/*.sh scripts/*.sh
 
       - uses: ./.github/actions/native
 
@@ -86,7 +81,7 @@ jobs:
           test -f examples/cable-clip/pages/cable-clip--cable-8/outlines/latch.dxf
 
       - name: Compile the code examples of the documentation
-        run: python3 parity/plugin.py
+        run: scripts/tools.sh check --with "$(command -v part-grimoire)"
 
       - name: Remove part-grimoire
         run: |

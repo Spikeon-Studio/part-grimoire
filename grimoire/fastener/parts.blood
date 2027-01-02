@@ -195,13 +195,13 @@ test "a rail nut goes out on the side of the tip in the exploded view" {
     }
 }
 
-test "the screw for a rail agrees with the Python version" {
+test "the screw for a rail agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(fastener_parts_rail()?[0].placed()?, 316.170495895, [57.0, 45.25, 5.25, 69.75, 54.75, 14.75])?
     }
 }
 
-test "the nut in a rail agrees with the Python version" {
+test "the nut in a rail agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(fastener_parts_rail()?[1].placed()?, 329.379502324, [54.9, 45.0, 4.7, 59.8, 55.0, 15.3])?
     }

@@ -1,0 +1,60 @@
+/// Start a different program, and wait for its end.
+namespace grimoire_tools
+
+/// The disk, the programs, and the variables of this computer.
+pub layer Computer = { std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv }
+
+/// A program that stopped. `text` is the output, and `errors` is the output for errors.
+pub struct Ran {
+    pub code: u64
+    pub text: str
+    pub errors: str
+}
+
+/// Start the program `words[0]` in a folder. A program that can not start, or that a signal stops, is an error.
+pub fn run_program(folder: str, words: Vec<str>, seconds: u64 = 60) -> Ran needs { std.sys.Process } fails { Error } {
+    let c = std.sys.command(words[0])
+    c.args = words[1..].to_vec()
+    c.cwd = folder.clone()
+    c.timeout_ns = seconds * 1_000_000_000
+    let out = try { std.sys.Process.run_status(c)? } catch { e => fail Error { message: "can not run ${words[0]}: $e" } }
+    let .Code { code } = out.status else { fail Error { message: "a signal stopped ${words[0]}" } }
+    Ran { code: code.to_u64(), text: out.stdout, errors: out.stderr }
+}
+
+/// The output of a program without the spaces at its ends. An exit code that is not 0 is an error.
+pub fn output_of(folder: str, words: Vec<str>) -> str needs { std.sys.Process } fails { Error } {
+    let r = run_program(folder, words)?
+    if r.code != 0 { fail Error { message: "${std.text.join(words, " ")}: ${std.text.trim(r.errors)}" } }
+    std.text.trim(r.text).clone()
+}
+
+/// The output of a shell script. For the tests.
+priv fn script_output(script: str) -> str needs { std.sys.Process } fails { Error } { output_of("/tmp", ["sh", "-c", script.clone()])? }
+
+test "the output of a program has no spaces at its ends" { provide { Computer } { assert script_output("echo; echo ' a b '; echo")? == "a b" } }
+
+test "a program starts in its folder" { provide { Computer } { assert script_output("pwd")? == "/tmp" } }
+
+test "a program with a different exit code is an error with its words and its message" {
+    provide { Computer } { assert message_of(try script_output("echo no >&2; exit 3")) == "sh -c echo no >&2; exit 3: no" }
+}
+
+test "the result of a program has its exit code, its output, and its errors" {
+    provide { Computer } {
+        let r = run_program("/tmp", ["sh", "-c", "echo a; echo b >&2; exit 3"])?
+        assert r.code == 3
+        assert r.text == "a\n"
+        assert r.errors == "b\n"
+    }
+}
+
+test "a program that does not exist is an error" {
+    provide { Computer } { assert message_of(try run_program("/tmp", ["no-such-program"])).starts_with("can not run no-such-program: ") }
+}
+
+test "a program that runs too long is an error" {
+    provide { Computer } { assert message_of(try run_program("/tmp", ["sleep", "20"], 1)).starts_with("can not run sleep: ") }
+}
+
+test "a program that a signal stops is an error" { provide { Computer } { assert message_of(try script_output("kill -9 $$$$")) == "a signal stopped sh" } }

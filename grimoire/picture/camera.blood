@@ -38,7 +38,7 @@ test "the top of a camera with the elevation 0 is +z" {
 }
 
 test "a camera at the left and above looks to the right and down" {
-    // the Python version gives the numbers of the camera (-50, 30)
+    // version 1 gives the numbers of the camera (-50, 30)
     let a = camera_axes((-50.0, 30.0))
     assert is_close(a.forward, (0.66341395, 0.5566704, -0.5))
 }

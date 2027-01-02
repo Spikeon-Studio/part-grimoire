@@ -1,7 +1,7 @@
 /// Change the size of a picture with the package `image`.
 namespace grimoire
 
-/// The picture with a different size. The result has the bytes of the method LANCZOS of the Python library Pillow.
+/// The picture with a different size. The result has the bytes of the method LANCZOS of the library Pillow.
 priv fn resize(p: Picture, width: u64, height: u64) -> Picture fails { Error } {
     if p.width == width && p.height == height { return p.clone() }
     try { picture_of(image.resample(image_of(p), width.to_u32(), height.to_u32(), .Lanczos)?) } catch { e => fail Error { message: "can not make a picture with $width × $height pixels: $e" } }

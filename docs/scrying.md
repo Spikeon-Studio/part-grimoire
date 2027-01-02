@@ -121,7 +121,7 @@ Jev is a decision model that reads images. With `--jev` or `auto = "jev"`, part-
 
 Jev scores each picture, and part-grimoire uses the camera with the best score. The sigil and the illuminations use the fit only, because the questions are about assembly steps.
 
-part-grimoire finds the Jev script at `~/.claude/skills/jev/scripts/jev.py`, or at the path in the environment variable `PART_GRIMOIRE_JEV`. If the script is not there or does not answer, the best fit camera stays, and the log says so. Jev is not necessary: the fit works alone.
+part-grimoire finds the Jev script at `~/.claude/skills/jev/scripts/jev.py`, or at the path in the environment variable `PART_GRIMOIRE_JEV`. The script must be executable. If the script is not there or does not answer, the best fit camera stays, and the log says so. Jev is not necessary: the fit works alone.
 
 ### `[scrying] auto`
 

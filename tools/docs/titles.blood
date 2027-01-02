@@ -1,0 +1,35 @@
+/// The titles of a Markdown page.
+namespace grimoire_tools
+
+/// The name of each title for a link, as GitHub makes it. A line of a code block is not a title.
+pub fn anchors_of(page: str) -> Vec<str> {
+    let (out, is_code): (Vec<str>, bool) = ([], false)
+    for line in page.lines() {
+        if line.starts_with("```") { is_code = !is_code }
+        let level = std.text.skip_bytes(line, 0, { b => b == '#' })
+        if !is_code && level > 0 && level < line.len() && line.byte(level) == ' ' { out.push(anchor_of(line[level + 1..])) }
+    }
+    out
+}
+
+/// The name of a title for a link: small letters, `-` in place of a space, and no other signs.
+priv fn anchor_of(title: str) -> str {
+    let out = ""
+    for c in std.text.ascii_lower_str(title).chars() {
+        let code: u32 = c
+        if c == ' ' { out.push("-") } else if c == '-' || regex.is_word_scalar(code) { out.push_char(c) }
+    }
+    out
+}
+
+test "the name of a title has small letters and `-` in place of each space" { assert anchor_of("The Page  Files") == "the-page--files" }
+
+test "the name of a title has no signs" { assert anchor_of("The option `--force`, and [page] (1.0)?") == "the-option---force-and-page-10" }
+
+test "the name of a title keeps digits, `_`, and letters that are not in ASCII" { assert anchor_of("A_1 é") == "a_1-é" }
+
+test "the titles of a page have each level" { assert anchors_of("# A\ntext\n## B c\n###### D") == ["a", "b-c", "d"] }
+
+test "a line without a space after the signs is not a title" { assert anchors_of("#a\n#\n##").is_empty() }
+
+test "a line of a code block is not a title" { assert anchors_of("# A\n```bash\n# b\n```\n# C") == ["a", "c"] }

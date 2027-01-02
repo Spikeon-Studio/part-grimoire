@@ -1,0 +1,96 @@
+/// The commands of the tools, and their options.
+namespace grimoire_tools
+
+/// Find the next version from the commits after the last tag, and print the decision as JSON.
+@derive(Copy, cli.Command)
+pub struct Release {
+    @cli.Command(help: "Also write the new version to the version files")
+    pub apply: bool
+}
+
+/// Examine the documentation and the Claude Code plugin.
+@derive(cli.Command)
+pub struct Check {
+    @cli.Command(help: "Also compare the pages with this part-grimoire, and cast each code example", default: "")
+    pub with: str
+}
+
+/// Make the sample pages of the examples again.
+@derive(cli.Command)
+pub struct Samples {
+    @cli.Command(positional, help: "The examples, or all of them if there is no name")
+    pub names: Vec<str>
+}
+
+/// Make the figures of the documentation again.
+@derive(cli.Command)
+pub struct Figures {
+    @cli.Command(positional, help: "The figures, or all of them if there is no name")
+    pub names: Vec<str>
+}
+
+/// Make the title pictures of the documentation again.
+@derive(cli.Command)
+pub struct Headers {
+    @cli.Command(positional, help: "The pages, or all of them if there is no name")
+    pub names: Vec<str>
+}
+
+@derive(cli.Command)
+@cli.Command(about: "Tools for work on part-grimoire itself")
+pub enum Command {
+    @cli.Command(help: "Find the next version, and print the decision as JSON")
+    Release(Release)
+    @cli.Command(help: "Examine the documentation and the Claude Code plugin")
+    Check(Check)
+    @cli.Command(help: "Write the references of the skill again from docs/")
+    References
+    @cli.Command(help: "Cast the examples again, and write their folders output")
+    Samples(Samples)
+    @cli.Command(help: "Make the figures of the documentation that come from real commands")
+    Figures(Figures)
+    @cli.Command(help: "Make the title picture of each page of the documentation")
+    Headers(Headers)
+}
+
+test "the command release reads the option --apply" {
+    let .Release(r) = cli.parse<Command>(["release", "--apply"])? else { assert false }
+    assert r.apply
+}
+
+test "the command release without --apply writes no files" {
+    let .Release(r) = cli.parse<Command>(["release"])? else { assert false }
+    assert !r.apply
+}
+
+test "the command check reads the option --with" {
+    let .Check(c) = cli.parse<Command>(["check", "--with", "a b"])? else { assert false }
+    assert c.with == "a b"
+}
+
+test "the command check without --with uses no program" {
+    let .Check(c) = cli.parse<Command>(["check"])? else { assert false }
+    assert c.with.is_empty()
+}
+
+test "the command references has no options" { assert cli.parse<Command>(["references"])? is .References }
+
+test "the command samples reads the names of the examples" {
+    let .Samples(x) = cli.parse<Command>(["samples", "demo", "mantis"])? else { assert false }
+    assert x.names == ["demo", "mantis"]
+}
+
+test "the command samples without names makes all the examples" {
+    let .Samples(x) = cli.parse<Command>(["samples"])? else { assert false }
+    assert x.names.is_empty()
+}
+
+test "the command figures reads the names of the figures" {
+    let .Figures(x) = cli.parse<Command>(["figures", "lore"])? else { assert false }
+    assert x.names == ["lore"]
+}
+
+test "the command headers reads the names of the pages" {
+    let .Headers(x) = cli.parse<Command>(["headers", "cli"])? else { assert false }
+    assert x.names == ["cli"]
+}

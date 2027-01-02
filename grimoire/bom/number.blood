@@ -64,7 +64,7 @@ test "the letters after Z have two characters, and the letters after ZZ have thr
     assert [letters_of(n) for n in list] == ["A", "Z", "AA", "AB", "ZZ", "AAA"]
 }
 
-/// The ritual of `numbered` in `test_reagents.py`: a block, a lid and three screws in the rite `s`, a spacer, and a jig that is a phantom.
+/// A ritual for the numbers of the parts: a block, a lid and three screws in the rite `s`, a spacer, and a jig that is a phantom.
 /// The result has the name and the number of each line. For the tests.
 priv fn numbers_of(tables: str, change: Vec<str> = []) -> Vec<(str, str)> needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
     let one = badbloodcad.cube(1.0, 1.0, 1.0)?

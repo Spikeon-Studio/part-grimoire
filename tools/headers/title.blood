@@ -1,0 +1,138 @@
+/// A title in metal letters on a scroll.
+namespace grimoire_tools
+
+/// The colors of the metal from the top of the letters to their bottom.
+priv const STEEL: [Color; 3] = [Color { r: 214, g: 216, b: 216 }, Color { r: 146, g: 148, b: 152 }, Color { r: 92, g: 94, b: 98 }]
+/// The color of the edge of the metal.
+priv const EDGE: Color = Color { r: 170, g: 116, b: 40 }
+/// The color of the line around the letters.
+priv const DARK: Color = Color { r: 30, g: 19, b: 10 }
+/// The left and the right end of the area for the text, as parts of the width of the scroll.
+priv const AREA: (f64, f64) = (0.065, 0.80)
+/// The size of the letters as a part of the height of the scroll.
+priv const HEIGHT: f64 = 0.36
+/// The additional distance between two letters as a part of their size.
+priv const GAP: f64 = 0.14
+
+/// The size of the letters with which the title fits into the width.
+priv fn title_size(font: Font, title: str, largest: f64, width: f64) -> f64 {
+    let size = largest
+    while font.width(title, size, GAP * size) + 0.5 * size > width && size > 10.0 { size -= 2.0 }
+    size
+}
+
+/// The color of the metal at a part of the height of the letters: 0 is the top, and 1 is the bottom.
+priv fn steel_at(part: f64) -> [f64; 3] {
+    let t = 2.0 * std.num.clamp(part, 0.0, 1.0)
+    let (from, to, along) = if t < 1.0 { (STEEL[0], STEEL[1], t) } else { (STEEL[1], STEEL[2], t - 1.0) }
+    mixed(channels(from), channels(to), along)
+}
+
+priv fn channels(c: Color) -> [f64; 3] { [c.r.to_f64(), c.g.to_f64(), c.b.to_f64()] }
+
+/// The color between two colors. The part 0 is the first one, and 1 is the second one.
+priv fn mixed(a: [f64; 3], b: [f64; 3], part: f64) -> [f64; 3] { [a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part, a[2] + (b[2] - a[2]) * part] }
+
+/// Put a color on a pixel. The pixel gets the opacity `part` or more.
+priv fn paint(mut p: image.Image, i: u64, color: [f64; 3], part: f64) {
+    let below = p.pixels[4 * i + 3].to_f64() / 255.0
+    let all = part + below * (1.0 - part)
+    if all <= 0.0 { return }
+    for k in 0..3u64 {
+        let c = (std.num.clamp(color[k], 0.0, 255.0) * part + p.pixels[4 * i + k].to_f64() * below * (1.0 - part)) / all
+        p.pixels[4 * i + k] = std.f64.round(c).to_u8()
+    }
+    p.pixels[4 * i + 3] = std.f64.round(255.0 * all).to_u8()
+}
+
+/// The scroll with the title on it.
+pub fn title_picture(scroll: image.Image, font: Font, title: str) -> image.Image fails { Error } {
+    let out = image.Image { w: scroll.w, h: scroll.h, pixels: scroll.pixels.clone() }
+    let (w, h) = (out.w.to_u64(), out.h.to_u64())
+    let (left, right) = (std.f64.round(AREA.0 * w.to_f64()), std.f64.round(AREA.1 * w.to_f64()))
+    let size = title_size(font, title, std.f64.round(h.to_f64() * HEIGHT), right - left)
+    let box = svg.path_bbox(font.path(title, 0.0, 0.0, size, GAP * size)?)
+    let path = font.path(title, left - box.min_x + 0.5 * size, h.to_f64() / 2.0 - (box.min_y + box.max_y) / 2.0 + 0.1 * size, size, GAP * size)?
+    let (top, bottom) = ((h.to_f64() - box.max_y + box.min_y) / 2.0 + 0.1 * size, (h.to_f64() + box.max_y - box.min_y) / 2.0 + 0.1 * size)
+
+    let outer = mask_of(w, h, path, std.num.max(2.0, std.f64.round(size * 0.055)))?
+    let cover = mask_of(w, h, path)?
+    let inner = cover.smaller(std.num.max(1, std.f64.round(size * 0.03).to_i64()))
+    // the height of the metal: the light comes from the top left
+    let relief = cover.soft(size * 0.045)
+    let grain = std.rand.seeded(7)
+    for y in 0..h {
+        let steel = steel_at((y.to_f64() - top) / (bottom - top))
+        for x in 0..w {
+            let (i, a, b) = (y * w + x, x.to_i64(), y.to_i64())
+            if outer.values[i] > 0.0 { paint(mut out, i, channels(DARK), outer.values[i]) }
+            let noise = 6.0 * grain.normal()
+            if cover.values[i] == 0.0 { continue }
+            let slope = (relief.at(a + 1, b) - relief.at(a - 1, b) + relief.at(a, b + 1) - relief.at(a, b - 1)) / 2.0
+            let light = std.num.clamp(-slope * size * 0.6, -1.0, 1.0)
+            let metal = mixed(steel, channels(EDGE), 0.85 * std.num.clamp(cover.values[i] - inner.values[i], 0.0, 1.0))
+            let lit = if light > 0.0 { mixed(metal, [255.0, 255.0, 255.0], 0.35 * light) } else { mixed(metal, [0.0, 0.0, 0.0], -0.28 * light) }
+            paint(mut out, i, [lit[0] + noise, lit[1] + noise, lit[2] + noise], cover.values[i])
+        }
+    }
+    out
+}
+
+/// An empty blue scroll of 400 x 100 pixels with the title. For the tests.
+priv fn test_title(title: str) -> image.Image needs { std.sys.Fs } fails { Error } { title_picture(Sheet.new(400, 100, BLUE)?.picture(), title_font()?, title)? }
+
+test "a short title has the largest size" { provide { Computer } { assert title_size(title_font()?, "n", 40.0, 200.0) == 40.0 } }
+
+test "a long title gets smaller until it fits" {
+    provide { Computer } {
+        let size = title_size(title_font()?, "nnnnnnnn", 40.0, 200.0)
+        assert size < 40.0
+        assert title_font()?.width("nnnnnnnn", size, GAP * size) + 0.5 * size <= 200.0
+    }
+}
+
+test "the letters do not become smaller than 10 pixels" { provide { Computer } { assert title_size(title_font()?, "nnnnnnnn", 40.0, 1.0) == 10.0 } }
+
+test "the metal goes from the light color to the dark color" {
+    assert steel_at(0.0) == [214.0, 216.0, 216.0] && steel_at(0.5) == [146.0, 148.0, 152.0] && steel_at(1.0) == [92.0, 94.0, 98.0]
+    assert steel_at(0.25) == [180.0, 182.0, 184.0]
+}
+
+test "the metal has one color above and below the letters" { assert steel_at(-3.0) == steel_at(0.0) && steel_at(9.0) == steel_at(1.0) }
+
+test "a color with a part of 1 covers the pixel" {
+    let p = Sheet.new(1, 1, BLUE)?.picture()
+    paint(mut p, 0, [10.0, 20.0, 30.0], 1.0)
+    assert p.pixels == [10, 20, 30, 255]
+}
+
+test "a color with a part of 0.5 mixes with the pixel" {
+    let p = Sheet.new(1, 1, BLUE)?.picture()
+    paint(mut p, 0, [100.0, 0.0, 0.0], 0.5)
+    assert p.pixels == [50, 0, 100, 255]
+}
+
+test "a color on a transparent pixel stays the same" {
+    let p = image.Image { w: 1, h: 1, pixels: [9, 9, 9, 0] }
+    paint(mut p, 0, [100.0, 50.0, 0.0], 0.5)
+    assert p.pixels == [100, 50, 0, 128]
+}
+
+test "a color that is too bright becomes white" {
+    let p = Sheet.new(1, 1, BLUE)?.picture()
+    paint(mut p, 0, [300.0, -5.0, 255.0], 1.0)
+    assert p.pixels == [255, 0, 255, 255]
+}
+
+test "the title is at the left of its area, and the other part of the scroll stays the same" {
+    provide { Computer } {
+        let p = test_title("n")?
+        assert p.w == 400 && p.h == 100
+        assert count_of(p, BLUE, (0, 30), (0, 100)) == 3000 && count_of(p, BLUE, (120, 400), (0, 100)) == 28000
+        assert count_of(p, BLUE, (30, 120), (0, 100)) < 9000
+    }
+}
+
+test "the letters have a dark line around them" { provide { Computer } { assert count_of(test_title("n")?, DARK, (30, 120), (0, 100)) > 20 } }
+
+test "the same title always gives the same picture" { provide { Computer } { assert test_title("n")?.pixels == test_title("n")?.pixels } }

@@ -78,14 +78,14 @@ test "a half of a magnet goes out on the side of the face in the exploded view" 
     }
 }
 
-test "the negative half of an imperial 1/4x1/8 magnet agrees with the Python version" {
+test "the negative half of an imperial 1/4x1/8 magnet agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         let i = install_magnet("1/4x1/8", InstallMagnet { system: .Imperial, ..magnet_down() })?
         assert is_near(i.parts()?[1].solid.volume()?, 49.911980192)
     }
 }
 
-test "the positive half of an entrapped magnet agrees with the Python version" {
+test "the positive half of an entrapped magnet agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(magnet_entrapped()?.parts()?[0].placed()?, 41.841260823, [-3.0, -7.3, 5.0, 3.0, -5.8, 11.0])?
     }

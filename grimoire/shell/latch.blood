@@ -27,7 +27,7 @@ priv fn latch_outline() -> badbloodcad.Shape needs { badbloodcad.Kernel } fails 
     shell(test_plan()?, height: 20.0)?.pocket.offset(2.0, join: .Round)?
 }
 
-test "the area of the slot of a latch agrees with the Python version" {
+test "the area of the slot of a latch agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert std.f64.abs(latch_slot(latch_outline()?, (0.0, -35.0), LATCH_SLOT)?.area()? - 74.517145868) < 1e-5
     }

@@ -74,13 +74,13 @@ priv fn test_plan() -> badbloodcad.Shape needs { badbloodcad.Kernel } fails { ba
 /// The shell of the test plan with these options. For the tests.
 priv fn shell_test(how: ShellOptions) -> Shell needs { badbloodcad.Kernel } fails { badbloodcad.Error } { shell(test_plan()?, how)? }
 
-test "a shell agrees with the Python version" {
+test "a shell agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(shell_test(ShellOptions { height: 20.0 })?.solid()?, 33824.601655736, [-55.0, -35.0, 0.0, 55.0, 35.0, 20.0])?
     }
 }
 
-test "the area of the pocket of a shell agrees with the Python version" {
+test "the area of the pocket of a shell agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_near(shell_test(ShellOptions { height: 20.0 })?.pocket.area()?, 6652.566370614)
     }
@@ -106,13 +106,13 @@ priv fn shell_flange() -> Shell needs { badbloodcad.Kernel } fails { badbloodcad
     shell(test_plan()?, height: 20.0, round: 6.0, keep: [badbloodcad.square(20.0, 20.0)?.translate(x: 20.0, y: 10.0)?], trim: .Some(trim))?
 }
 
-test "a shell with round corners, a solid square, and a flange agrees with the Python version" {
+test "a shell with round corners, a solid square, and a flange agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(shell_flange()?.solid()?, 59077.168267506, [-55.0, -35.0, 0.0, 55.0, 35.0, 20.0])?
     }
 }
 
-test "the pocket of a shell with round corners, a solid square, and a flange agrees with the Python version" {
+test "the pocket of a shell with round corners, a solid square, and a flange agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_near(shell_flange()?.pocket.area()?, 5249.646003294)
     }
@@ -163,13 +163,13 @@ priv fn shell_covered() -> Shell needs { badbloodcad.Kernel } fails { badbloodca
     s
 }
 
-test "a shell with a cover and bosses agrees with the Python version" {
+test "a shell with a cover and bosses agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(shell_covered()?.solid()?, 36051.185001546, [-55.0, -35.0, 0.0, 55.0, 35.0, 20.0])?
     }
 }
 
-test "the bosses of a shell with a cover agree with the Python version" {
+test "the bosses of a shell with a cover agree with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(shell_covered()?.boss_solid()?, 4869.468613064, [-53.0, -33.0, 3.0, 53.0, 33.0, 18.5])?
     }
@@ -188,7 +188,7 @@ priv fn shell_clipped() -> Shell needs { badbloodcad.Kernel } fails { badbloodca
     shell(test_plan()?, height: 20.0, cover: .Some(Cover { clip: .Some(clip_test()) }))?
 }
 
-test "a shell with a clip cover agrees with the Python version" {
+test "a shell with a clip cover agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(shell_clipped()?.solid()?, 31484.666757654, [-55.0, -35.0, 0.0, 55.0, 35.0, 20.0])?
     }

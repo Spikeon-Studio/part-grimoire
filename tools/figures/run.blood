@@ -1,0 +1,39 @@
+/// The command `figures`. It makes the figures that show the terminal, the files of a page, and the pictures of the first part.
+/// The other figures show parts. They do not change with the version, so the repository keeps only the pictures.
+namespace grimoire_tools
+
+priv const FIGURES: [str; 4] = ["getting-started", "page-files", "errors", "lore"]
+
+/// Make the figures again. Without names, the command makes all of them.
+pub fn run_figures(root: str, names: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Error } {
+    let wrong = only_in(names, FIGURES[..].to_vec())
+    if !wrong.is_empty() { fail Error { message: "unknown figure ${wrong[0]}: use one of ${std.text.join(FIGURES[..].to_vec(), ", ")}" } }
+    with_workshop(root, { w =>
+        let s = Studio { shop: Workshop { root: w.root.clone(), folder: w.folder.clone(), command: w.command.clone(), home: w.home.clone() }, fonts: terminal_fonts()?, out: "${w.root}/docs/assets/figures" }
+        for name in FIGURES {
+            if !names.is_empty() && !names.contains(name) { continue }
+            say(name)?
+            match name {
+                "getting-started" => s.getting_started()?,
+                "page-files" => s.page_files()?,
+                "errors" => s.errors()?,
+                _ => s.lore()?,
+            }
+        }
+    })?
+}
+
+test "an unknown figure is an error" {
+    provide { Computer, std.sys.Stdio.Capture } { assert message_of(try run_figures(".", ["lore", "box"])) == "unknown figure box: use one of getting-started, page-files, errors, lore" }
+}
+
+test "the command makes the figure with the name" {
+    provide { Computer, std.sys.Stdio.Capture } {
+        with_studio({ s =>
+            for file in ["DejaVuSansMono.ttf", "DejaVuSansMono-Bold.ttf"] { write_file("${s.out}/$file", read_bytes("../docs/assets/fonts/UncialAntiqua-Regular.ttf")?[..])? }
+            provide { std.sys.Env.Overlay(std.sys.EnvPatch.new().set("PART_GRIMOIRE_FONTS", s.out)?) } { run_figures(s.shop.root, ["lore"])? }
+            assert std.sys.Fs.exists("${s.shop.root}/docs/assets/figures/term-lore.png") ?? false
+        })?
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == "lore\n  term-lore.png  960x112\n"
+    }
+}

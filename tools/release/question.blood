@@ -1,0 +1,135 @@
+/// The question to Jev, and the level in its answer.
+namespace grimoire_tools
+
+priv const MODEL: str = "typesafe/jev-1.14"
+
+/// Jev must be this sure before the tool makes a major release. A wrong major release costs more than a wrong minor release.
+priv const MAJOR_CONFIDENCE: f64 = 0.6
+
+/// The number of bytes of the commits that Jev gets, at most.
+priv const MOST_CHANGES: u64 = 24000
+
+priv const INSTRUCTIONS: str = "These are the commits merged into a CAD tool since its last release. Which part of the version must increase?"
+
+/// One text for each level, the lowest level first.
+priv const CRITERIA: [str; 4] = [
+    "none: only documentation, tests, CI, examples, or code comments. The installed program works the same as before.",
+    "revision: a bug fix, or an internal change to the code. A user sees no new feature.",
+    "minor: a new feature, command, option, or part type. Old config files, part code, and commands work as before.",
+    "major: a breaking change. A user must change a config file, part code, or a command, or a feature is removed.",
+]
+
+@derive(std.Json)
+priv struct LevelQuestion {
+    @std.Json(rename: "type")
+    pub kind: str
+    pub instructions: str
+    pub criteria: Vec<str>
+}
+
+@derive(std.Json)
+priv struct Questions { pub level: LevelQuestion }
+
+@derive(std.Json)
+priv struct Request {
+    pub model: str
+    pub state: str
+    pub questions: Questions
+}
+
+/// The request to Jev as JSON.
+pub fn level_request(log: str, files: str) -> str {
+    let all = "Commits:\n$log\n\nFiles changed:\n$files"
+    let level = LevelQuestion { kind: "score", instructions: INSTRUCTIONS, criteria: [c.clone() for c in CRITERIA] }
+    std.json.encode(Request { model: MODEL, state: all[..all.floor_char_boundary(std.num.min(all.len(), MOST_CHANGES))].clone(), questions: Questions { level } })
+}
+
+/// The level and the confidence in the answer of Jev. The answer has a probability for each level, or only a score.
+pub fn level_of_answer(reply: str) -> (Level, f64) fails { Error } {
+    let bad = Error { message: "Jev gave an answer that the tool can not read" }
+    let json: Option<std.json.Value> = try std.json.Value.parse(reply)
+    let .Some(all) = json else { fail bad }
+    let .Some(answers) = all.get_view("answers") else { fail bad }
+    let .Some(answer) = answers.get_view("level") else { fail bad }
+    let (best, probability): (Option<u64>, f64) = (.None, 0.0)
+    if answer.get_view("probabilities") is .Some(list) {
+        for i in 0..CRITERIA.len() {
+            let .Some(p) = number_in(list, "$i") else { continue }
+            if best is .None || p > probability {
+                best = .Some(i)
+                probability = p
+            }
+        }
+    }
+    if best is .None { best = score_index(number_in(answer, "score") ?? fail bad) }
+    let confidence = number_in(answer, "confidence") ?? probability
+    let (level, _) = LEVELS[best ?? 0]
+    (if level == .Major && confidence < MAJOR_CONFIDENCE { .Minor } else { level }, confidence)
+}
+
+/// The position of the level that is nearest to the score.
+priv fn score_index(score: f64) -> Option<u64> { .Some(std.num.clamp(std.f64.round_ties_even(score), 0.0, 3.0).to_u64()) }
+
+priv fn number_in(v: std.json.Value, key: str) -> Option<f64> {
+    let .Some(n) = v.get_view(key) else { return .None }
+    n.as_f64()
+}
+
+/// An answer of Jev with these probabilities for none, revision, minor, and major. For the tests.
+priv fn jev_answer(none: f64, revision: f64, minor: f64, major: f64) -> str {
+    let most = std.num.max(std.num.max(none, revision), std.num.max(minor, major))
+    "{\"answers\":{\"level\":{\"type\":\"score\",\"score\":${revision + 2.0 * minor + 3.0 * major},\"confidence\":$most,\"probabilities\":{\"0\":$none,\"1\":$revision,\"2\":$minor,\"3\":$major}}}}"
+}
+
+test "the level with the highest probability is the answer" {
+    assert level_of_answer(jev_answer(0.9, 0.1, 0.0, 0.0))? == (.None, 0.9)
+    assert level_of_answer(jev_answer(0.1, 0.9, 0.0, 0.0))? == (.Revision, 0.9)
+    assert level_of_answer(jev_answer(0.0, 0.1, 0.8, 0.1))? == (.Minor, 0.8)
+    assert level_of_answer(jev_answer(0.0, 0.0, 0.1, 0.9))? == (.Major, 0.9)
+}
+
+test "a major answer that is not sure becomes minor" { assert level_of_answer(jev_answer(0.0, 0.2, 0.3, 0.5))? == (.Minor, 0.5) }
+
+test "a major answer with a confidence of 0.6 stays major" { assert level_of_answer(jev_answer(0.0, 0.0, 0.4, 0.6))? == (.Major, 0.6) }
+
+test "an answer without probabilities uses the nearest score" {
+    let cases: Vec<(f64, Level)> = [(0.4, .None), (1.4, .Revision), (1.6, .Minor), (9.0, .Major), (-2.0, .None)]
+    for (score, level) in cases {
+        assert level_of_answer("{\"answers\":{\"level\":{\"score\":$score,\"confidence\":0.7}}}")? == (level, 0.7)
+    }
+}
+
+test "an answer without a confidence uses the probability" {
+    assert level_of_answer("{\"answers\":{\"level\":{\"probabilities\":{\"1\":0.25,\"2\":0.75}}}}")? == (.Minor, 0.75)
+}
+
+test "a text that is not an answer of Jev is an error" {
+    for text in ["", "no", "{}", "{\"answers\":{}}", "{\"answers\":{\"level\":{}}}", "{\"answers\":{\"level\":{\"score\":\"2\"}}}"] {
+        assert message_of(try level_of_answer(text)) == "Jev gave an answer that the tool can not read"
+    }
+}
+
+/// The value of a key in the request for these commits. For the tests.
+priv fn request_value(log: str, files: str, key: str) -> std.json.Value fails { std.json.Bad, NotFound } { std.json.Value.parse(level_request(log, files))?.get(key)? }
+
+test "the request has the model" { assert request_value("a", "b", "model")?.as_str() == .Some("typesafe/jev-1.14") }
+
+test "the request has the commits and the changed files" {
+    assert request_value("Fix a", "a.txt | 2", "state")?.as_str() == .Some("Commits:\nFix a\n\nFiles changed:\na.txt | 2")
+}
+
+test "the request has one text for each level, in the sequence of the levels" {
+    let level = request_value("", "", "questions")?.get("level")?
+    assert level.get("type")?.as_str() == .Some("score")
+    assert level.get("instructions")?.as_str() == .Some(INSTRUCTIONS)
+    let criteria = level.get("criteria")?
+    assert criteria.len() == LEVELS.len()
+    for i in 0..LEVELS.len() { assert (criteria.at(i)?.as_str() ?? "").starts_with("${LEVELS[i].1}: ") }
+}
+
+/// The commits in the request for a long log of this letter. For the tests.
+priv fn long_state(letter: str) -> str fails { std.json.Bad, NotFound } { request_value(std.text.repeat(letter, 30000), "", "state")?.as_str() ?? "" }
+
+test "a long list of commits becomes shorter" { assert long_state("a")?.len() == MOST_CHANGES }
+
+test "the end of a long list of commits is a full letter" { assert long_state("é")?.ends_with("é") }

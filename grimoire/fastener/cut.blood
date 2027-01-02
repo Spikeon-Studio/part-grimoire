@@ -50,49 +50,49 @@ priv fn fastener_cut_down(end: End, head: Head) -> badbloodcad.Solid needs { bad
     install("M3", at: (1.0, 2.0, 15.0), direction: (0.0, 0.0, -1.0), length: 12.0, end: end.clone(), recess: 2.0, head: head)?.cut()?
 }
 
-test "the hole for a threaded screw has the volume of the Python version for each head" {
+test "the hole for a threaded screw has the volume of version 1 for each head" {
     provide { badbloodcad.Kernel.Exact } {
         let volumes: [f64; 5] = [107.571902370, 168.008291044, 168.008291044, 173.851653379, 234.968121227]
         for i in 0..5u64 { assert std.f64.abs(fastener_cut_down(.Threaded { grip: 3.0 }, HEADS[i])?.volume()? - volumes[i]) < 1e-3 }
     }
 }
 
-test "the hole for a through screw has the volume of the Python version for each head" {
+test "the hole for a through screw has the volume of version 1 for each head" {
     provide { badbloodcad.Kernel.Exact } {
         let volumes: [f64; 5] = [145.267244302, 205.703632975, 205.703632975, 211.546995311, 272.663463159]
         for i in 0..5u64 { assert std.f64.abs(fastener_cut_down(.Through { grip: 3.0 }, HEADS[i])?.volume()? - volumes[i]) < 1e-3 }
     }
 }
 
-test "the hole for a front insert has the volume of the Python version for each head" {
+test "the hole for a front insert has the volume of version 1 for each head" {
     provide { badbloodcad.Kernel.Exact } {
         let volumes: [f64; 5] = [166.887684944, 227.324073617, 227.324073617, 233.167435953, 294.283903801]
         for i in 0..5u64 { assert std.f64.abs(fastener_cut_down(.HeatSetInsert { grip: 3.0 }, HEADS[i])?.volume()? - volumes[i]) < 1e-3 }
     }
 }
 
-test "the hole for a back insert has the volume of the Python version for each head" {
+test "the hole for a back insert has the volume of version 1 for each head" {
     provide { badbloodcad.Kernel.Exact } {
         let volumes: [f64; 5] = [182.941223404, 243.377612077, 243.377612077, 249.220974413, 310.337442260]
         for i in 0..5u64 { assert std.f64.abs(fastener_cut_down(.HeatSetInsert { mount: .Back, recess: 1.0 }, HEADS[i])?.volume()? - volumes[i]) < 1e-3 }
     }
 }
 
-test "the hole for a hex nut has the volume of the Python version for each head" {
+test "the hole for a hex nut has the volume of version 1 for each head" {
     provide { badbloodcad.Kernel.Exact } {
         let volumes: [f64; 5] = [281.401642446, 341.838031120, 341.838031120, 347.681393455, 408.797861303]
         for i in 0..5u64 { assert std.f64.abs(fastener_cut_down(.Nut { recess: 2.0 }, HEADS[i])?.volume()? - volumes[i]) < 1e-3 }
     }
 }
 
-test "the hole for a square nut has the volume of the Python version for each head" {
+test "the hole for a square nut has the volume of version 1 for each head" {
     provide { badbloodcad.Kernel.Exact } {
         let volumes: [f64; 5] = [257.269635995, 317.706024669, 317.706024669, 323.549387004, 384.665854852]
         for i in 0..5u64 { assert std.f64.abs(fastener_cut_down(.Nut { shape: .Square, recess: 1.0 }, HEADS[i])?.volume()? - volumes[i]) < 1e-3 }
     }
 }
 
-test "the hole for an entrapped nut has the volume of the Python version for each head" {
+test "the hole for an entrapped nut has the volume of version 1 for each head" {
     provide { badbloodcad.Kernel.Exact } {
         let volumes: [f64; 5] = [204.255240605, 264.691629279, 264.691629279, 270.534991614, 331.651459462]
         for i in 0..5u64 { assert std.f64.abs(fastener_cut_down(.Nut { entrapped: true }, HEADS[i])?.volume()? - volumes[i]) < 1e-3 }
@@ -174,7 +174,7 @@ priv fn fastener_cut_nut_screw() -> Fastener fails { Error } {
     install("M4", at: ORIGIN, direction: (1.0, 0.0, 0.0), length: 16.0, end: .Nut {}, washer: true, spin: 10.0)?
 }
 
-test "the hole for a horizontal M4 screw with a nut agrees with the Python version" {
+test "the hole for a horizontal M4 screw with a nut agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(fastener_cut_nut_screw()?.cut()?, 412.238828842, [-1.0, -4.207485, -4.014735, 16.2, 4.207485, 4.014735])?
     }
@@ -188,7 +188,7 @@ test "the hole for a nut has the same turn as the nut" {
     }
 }
 
-test "the hole for a horizontal M5 screw in a rail agrees with the Python version" {
+test "the hole for a horizontal M5 screw in a rail agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         let g = install("M5", at: (67.0, 50.0, 10.0), direction: (-1.0, 0.0, 0.0), length: 10.0, end: .RailNut { grip: 7.0 }, head: .Button)?
         assert is_like(g.cut()?, 285.099533313, [56.0, 47.25, 7.25, 68.0, 52.75, 12.75])?

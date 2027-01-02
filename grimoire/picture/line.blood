@@ -7,7 +7,7 @@ priv struct Pen {
     priv color: (u8, u8, u8)
 }
 
-/// Draw one line with flat ends. The pixels are the same as in the Python library Pillow, for each width of 2 or more:
+/// Draw one line with flat ends. The pixels are the same as in the library Pillow, for each width of 2 or more:
 /// a line is a polygon with 4 corners, and each corner is in the middle of a pixel.
 priv fn draw_line(mut p: Picture, from: (f64, f64), to: (f64, f64), pen: Pen) {
     let c = corners_of((from.0.to_i64(), from.1.to_i64()), (to.0.to_i64(), to.1.to_i64()), pen.width)

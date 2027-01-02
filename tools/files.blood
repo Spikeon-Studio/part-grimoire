@@ -1,0 +1,55 @@
+/// Read and write text files.
+namespace grimoire_tools
+
+pub fn read_file(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    let text: Option<str> = try std.sys.Fs.read_text(path)
+    text ?? fail Error { message: "can not read $path as text" }
+}
+
+pub fn read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    try { std.sys.Fs.read(path)? } catch { e => fail Error { message: "can not read $path: $e" } }
+}
+
+/// Write a file, and make its folder if there is none.
+pub fn write_file(path: str, bytes: [u8]) needs { std.sys.Fs } fails { Error } {
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        std.sys.Fs.write(path, bytes.to_vec())?
+    } catch { e => fail Error { message: "can not write $path: $e" } }
+}
+
+test "a file has the text that the function wrote" {
+    provide { std.sys.MemFs } {
+        write_file("/a/b.txt", std.bytes.of_str("é\n")[..])?
+        assert read_file("/a/b.txt")? == "é\n"
+    }
+}
+
+test "the bytes of a file are the bytes that the function wrote" {
+    provide { std.sys.MemFs } {
+        write_file("/a", [1, 255])?
+        assert read_bytes("/a")? == [1, 255]
+    }
+}
+
+test "the bytes of a file that does not exist are an error with its path" {
+    provide { std.sys.MemFs } { assert message_of(try read_bytes("/a")).starts_with("can not read /a: ") }
+}
+
+test "a file that does not exist is an error with its path" {
+    provide { std.sys.MemFs } { assert message_of(try read_file("/a")) == "can not read /a as text" }
+}
+
+test "a file without text is an error with its path" {
+    provide { std.sys.MemFs } {
+        write_file("/a", [255])?
+        assert message_of(try read_file("/a")) == "can not read /a as text"
+    }
+}
+
+test "a path that is a folder can not become a file" {
+    provide { std.sys.MemFs } {
+        write_file("/a/b", [1])?
+        assert message_of(try write_file("/a", [1])).starts_with("can not write /a: ")
+    }
+}

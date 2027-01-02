@@ -65,7 +65,7 @@ priv fn test_block(size: f64, x: f64) -> badbloodcad.Mesh {
     }
 }
 
-/// A red block, a small green block, and a line. The Python version made the numbers of the tests with this scene.
+/// A red block, a small green block, and a line. Version 1 made the numbers of the tests with this scene.
 priv fn test_figures() -> Vec<Body> {
     [
         Body { name: "a", mesh: test_block(10.0, 0.0), color: "#ff0000" },

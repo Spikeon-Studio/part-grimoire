@@ -27,13 +27,13 @@ pub fn Shell.cover_plate(s: Shell) -> badbloodcad.Solid needs { badbloodcad.Kern
     if c.clip is .Some(clip) { clip_cover(outline, clip, c.recess - c.thickness, c.recess)? } else { slab(outline, c.recess - c.thickness, c.recess)? }
 }
 
-test "the cover of a shell agrees with the Python version" {
+test "the cover of a shell agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(shell_covered()?.cover_plate()?, 21990.796447372, [-54.0, -34.0, 0.0, 54.0, 34.0, 3.0])?
     }
 }
 
-test "the area of the cover of a shell agrees with the Python version" {
+test "the area of the cover of a shell agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_near(shell_covered()?.cover_outline()?.area()?, 7330.265482457)
     }
@@ -46,7 +46,7 @@ test "the cover of a shell does not touch the shell" {
     }
 }
 
-test "the clip cover of a shell agrees with the Python version" {
+test "the clip cover of a shell agrees with version 1" {
     provide { badbloodcad.Kernel.Exact } {
         assert is_like(shell_clipped()?.cover_plate()?, 21857.462033685, [-54.0, -34.8, 0.0, 54.0, 35.5, 3.0])?
     }

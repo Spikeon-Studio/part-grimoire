@@ -1,4 +1,4 @@
-/// Compare a solid with the solid of the Python version. For the tests.
+/// Compare a solid with the solid of version 1. For the tests.
 namespace grimoire
 
 /// True if the volume and the box agree. The box is x0, y0, z0, x1, y1, z1.

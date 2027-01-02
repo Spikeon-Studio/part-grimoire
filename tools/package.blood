@@ -1,0 +1,15 @@
+Package {
+    name: "grimoire_tools"
+    src: "."
+    entry: "grimoire_tools.main"
+    caps: [.Fs, .Stdio, .Env, .Process]
+    test_caps: [.Fs, .Stdio, .Env, .Process]
+    deps: [
+        Dep { name: "image", source: .Blood }
+        Dep { name: "regex", source: .Blood }
+        Dep { name: "semver", source: .Blood }
+        Dep { name: "svg", source: .Blood }
+        Dep { name: "text.font", source: .Blood }
+        Dep { name: "zip", source: .Blood }
+    ]
+}

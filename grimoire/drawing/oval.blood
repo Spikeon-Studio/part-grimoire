@@ -1,4 +1,4 @@
-/// Circles, rings, and rectangles in a picture. The pixels are the same as in the Python library Pillow.
+/// Circles, rings, and rectangles in a picture. The pixels are the same as in the library Pillow.
 namespace grimoire
 
 /// A rectangle of whole pixels. The corner `high` is in it.
