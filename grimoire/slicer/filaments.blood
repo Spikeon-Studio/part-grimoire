@@ -6,7 +6,7 @@ pub fn filament_settings(presets: Presets, order: PrintOrder) -> Vec<Fields> fai
     let out: Vec<Fields> = []
     for f in order.filaments {
         let base = first_component(f, order.filaments)?
-        let s = presets.full("filament", presets.pick("filament", base.profile, order.printer)?)?
+        let s = presets.flat("filament", presets.pick("filament", base.profile, order.printer)?)?
         s.set_text("from", "system")
         for key in base.settings.keys() { s.set_same(key, base.settings.text_of(key) ?? "") }
         for key in ["filament_colour", "default_filament_colour"] { s.set_texts(key, [f.color.clone()]) }
