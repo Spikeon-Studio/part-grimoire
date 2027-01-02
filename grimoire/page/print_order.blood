@@ -1,0 +1,361 @@
+/// The order for the slicer from a print of the function `prints`, and the files of its parts.
+namespace grimoire
+
+/// The order for the slicer. The print has no empty fields: see `filled_print`.
+priv fn composed_order(p: Print, m: Manifestation, folder: str, trapped: Vec<Trapped>) -> PrintOrder fails { Error } {
+    let settings = m.settings.clone()
+    settings.update(fields_of(p.settings))
+    let objects = [print_object(x, p.filaments)? for x in p.parts]
+    let stops: Vec<PrintStop> = []
+    for t in trapped {
+        let .Some(part) = p.parts.find({ x => x.name == t.talisman }) else { continue }
+        if part.settings.any({ s => s.0 == "layer_height" }) { fail Error { message: "the part ${quoted(part.name)} has its own layer_height, and part-grimoire can not calculate the pause for ${t.label}" } }
+        stops.push(PrintStop { part: stl_name(t.talisman), top: t.top, item: t.label.clone() })
+    }
+    PrintOrder {
+        slicer: m.familiar.clone(), printer: p.printer.clone(), process: p.process.clone(), filament: "", color: "", bed_type: p.bed_type.clone(),
+        arrange: m.arrange, orient: false, slice: m.slice, timeout: m.timeout, settings, folder: folder.clone(),
+        parts: [o.file.clone() for o in objects], plates: [PlateSpots { spots: [PlateSpot { name: stl_name(s.name), ..s.clone() } for s in plate.spots] } for plate in p.plates],
+        plate_names: [plate.name.clone() for plate in p.plates], stops, filaments: [print_filament(f, p.filaments)? for f in p.filaments], objects,
+    }
+}
+
+priv fn stl_name(part: str) -> str { "${slug(part)}.stl" }
+
+priv fn fields_of(settings: Vec<(str, str)>) -> Fields {
+    let out = Fields.new()
+    for s in settings { out.set_text(s.0, s.1) }
+    out
+}
+
+/// The number of a filament. The first one is 1.
+priv fn filament_number(all: Vec<Filament>, name: str, who: str) -> u64 fails { Error } {
+    let .Some(i) = all.find_index({ f => f.name == name }) else {
+        let names = [f.name.clone() for f in all]
+        fail Error { message: "$who has the filament ${quoted(name)}${hint(name, names)}, and the print has ${std.text.join(names, ", ")}" }
+    }
+    i + 1
+}
+
+priv fn print_filament(f: Filament, all: Vec<Filament>) -> OrderFilament fails { Error } {
+    if all.filter({ x => x.name == f.name }).len() > 1 { fail Error { message: "the print has two filaments with the name ${quoted(f.name)}" } }
+    if !f.color.is_empty() && (try badbloodcad.color_values(f.color)) is .Err(_) { fail Error { message: "the filament ${quoted(f.name)} has the color ${quoted(f.color)}, and a color has the form '#rrggbb'" } }
+    if f.mix.is_empty() { return OrderFilament { name: f.name.clone(), profile: f.profile.clone(), color: f.color.clone(), settings: fields_of(f.settings) } }
+    if f.mix.len() != 2 || f.mix.any({ m => !(m.1 > 0.0) }) { fail Error { message: "the mixture ${quoted(f.name)} must have two filaments, each with a quantity larger than 0" } }
+    if !f.settings.is_empty() || !f.profile.is_empty() { fail Error { message: "the mixture ${quoted(f.name)} has the settings of its two filaments, so it can not have a profile or settings" } }
+    let whole = f.mix[0].1 + f.mix[1].1
+    let parts = [MixPart { filament: filament_number(all, m.0, "the mixture ${quoted(f.name)}")?, ratio: m.1 / whole } for m in f.mix]
+    for x in parts { if !all[x.filament - 1].mix.is_empty() { fail Error { message: "the mixture ${quoted(f.name)} has a different mixture in it" } } }
+    let color = if f.color.is_empty() { mixed_color([(all[x.filament - 1].color.clone(), x.ratio) for x in parts])? } else { f.color.clone() }
+    OrderFilament { name: f.name.clone(), profile: "", color, settings: Fields.new(), mix: parts }
+}
+
+/// The color between some colors.
+priv fn mixed_color(parts: Vec<(str, f64)>) -> str fails { Error } {
+    let sum = [0.0f64, 0.0, 0.0]
+    for (color, ratio) in parts {
+        let .Ok(c) = try badbloodcad.color_values(color) else { fail Error { message: "${quoted(color)} is not a color of the form '#rrggbb'" } }
+        sum = [sum[0] + ratio * c.0, sum[1] + ratio * c.1, sum[2] + ratio * c.2]
+    }
+    let digits = "0123456789ABCDEF"
+    let out = "#"
+    for v in sum {
+        let n = std.f64.round_ties_even(v * 255.0).to_u64()
+        out.push(digits[n / 16..n / 16 + 1])
+        out.push(digits[n % 16..n % 16 + 1])
+    }
+    out
+}
+
+priv fn print_object(p: PrintPart, filaments: Vec<Filament>) -> OrderObject fails { Error } {
+    let bodies: Vec<OrderBody> = []
+    let base = slug(p.name)
+    for b in p.bodies {
+        let number = if b.filament.is_empty() { 0 } else { filament_number(filaments, b.filament, "the body ${quoted(b.name)} of ${quoted(p.name)}")? }
+        bodies.push(OrderBody { name: b.name.clone(), file: "$base-${bodies.len() + 1}.xml", is_modifier: false, filament: number, settings: fields_of(b.settings) })
+    }
+    for b in p.modifiers { bodies.push(OrderBody { name: b.name.clone(), file: "$base-${bodies.len() + 1}.xml", is_modifier: true, filament: 0, settings: fields_of(b.settings) }) }
+    OrderObject {
+        file: stl_name(p.name), filament: filament_number(filaments, p.filament, "the part ${quoted(p.name)}")?, settings: fields_of(p.settings),
+        paint: if p.paint is .Some(_) { "$base.paint" } else { "" }, bodies,
+    }
+}
+
+/// Write the files of the parts to the folder of the order.
+priv fn write_objects(p: Print, order: PrintOrder) needs { badbloodcad.Kernel, std.sys.Fs } fails { Error, badbloodcad.Error } {
+    for i in 0..p.parts.len() {
+        let (part, o) = (p.parts[i].clone(), order.objects[i].clone())
+        if part.paint is .Some(paint) {
+            let (mesh, names) = painted_mesh(paint, part.name)?
+            write_work_file("${order.folder}/${o.file}", badbloodcad.stl_bytes(mesh))?
+            write_work_file("${order.folder}/${o.paint}", paint_bytes(names, part, p.filaments)?)?
+        } else { write_work_file("${order.folder}/${o.file}", part.solid.stl()?)? }
+        let bodies = part.bodies.clone()
+        for b in part.modifiers { bodies.push(b.clone()) }
+        for k in 0..bodies.len() { write_work_file("${order.folder}/${o.bodies[k].file}", mesh_xml(bodies[k].solid.mesh()?))? }
+    }
+}
+
+/// The mesh of a paint, and the filament of each of its triangles.
+priv fn painted_mesh(paint: Paint, part: str) -> (badbloodcad.Mesh, Vec<str>) fails { Error } {
+    let count = paint.mesh.triangle_count()
+    if count != paint.filaments.len() { fail Error { message: "the paint of ${quoted(part)} has ${paint.filaments.len()} filaments, and its mesh has $count triangles" } }
+    clean_mesh(paint.mesh, paint.filaments)
+}
+
+/// One byte for each triangle: the number of its filament, or 0 for the filament of the part.
+priv fn paint_bytes(names: Vec<str>, part: PrintPart, filaments: Vec<Filament>) -> Vec<u8> fails { Error } {
+    let known: std.Map<str, u8> = std.Map.new()
+    let _ = known.put("", 0)
+    let _ = known.put(part.filament.clone(), 0)
+    let out: Vec<u8> = Vec.with_capacity(names.len())
+    for name in names {
+        if known.lookup_str(name) is .Some(n) { out.push(n) } else {
+            let n = filament_number(filaments, name, "the paint of ${quoted(part.name)}")?
+            if n > MAX_PAINT { fail Error { message: "the paint of ${quoted(part.name)} can use only the first $MAX_PAINT filaments" } }
+            let _ = known.put(name.clone(), n.to_u8())
+            out.push(n.to_u8())
+        }
+    }
+    out
+}
+
+/// A yellow filament, a black filament, and a mixture of them. For the tests.
+priv fn order_filaments() -> Vec<Filament> {
+    [Filament { name: "yellow", profile: "F", color: "#FFFF00" }, Filament { name: "black", profile: "G", color: "#000000", settings: [("fan", "9")] }, Filament { name: "shade", mix: [("black", 1.0), ("yellow", 3.0)] }]
+}
+
+/// A print with a part that has a body, a modifier, and a paint, and a second part. For the tests.
+priv fn order_print() -> Print needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let (big, small) = (badbloodcad.cube(10.0, 10.0, 10.0)?, badbloodcad.cube(4.0, 4.0, 4.0)?)
+    let mesh = big.mesh()?
+    let filaments: Vec<str> = ["" for _ in 0..mesh.triangle_count()]
+    filaments[1] = "shade"
+    let lid = PrintPart {
+        name: "Big Lid", solid: big, filament: "yellow", settings: [("wall_loops", "3")], paint: .Some(Paint { mesh, filaments }),
+        bodies: [PrintBody { name: "core", solid: small, filament: "black" }, PrintBody { name: "rim", solid: small }], modifiers: [PrintBody { name: "strong", solid: small, settings: [("wall_loops", "9")] }],
+    }
+    Print {
+        name: "a", printer: "P", process: "Q", bed_type: "B", settings: [("top", "5")], filaments: order_filaments(), parts: [lid, PrintPart { name: "pin", solid: small, filament: "black" }],
+        plates: [PrintPlate { name: "one", spots: [PlateSpot { name: "Big Lid", x: 50.0, y: 60.0, turn: 90.0 }, PlateSpot { name: "pin", x: 100.0, y: 60.0 }] }],
+    }
+}
+
+/// The order of a print for the slicer with the values of this table `[manifestation]`. For the tests.
+priv fn order_of_print(print: Print, keys: str) -> PrintOrder fails { Error } { composed_order(print, test_rubric("[manifestation]\n$keys")?.manifestation, "/s/w", test_trapped())? }
+
+/// The message of the error for the filaments of a print, or `ok`. For the tests.
+priv fn order_filament_error(last: Filament) -> str {
+    let all = order_filaments()
+    all.push(last.clone())
+    if (try print_filament(last, all)) is .Err(e) { e.message.clone() } else { "ok" }
+}
+
+test "a filament of an order has its profile, its color, and its settings" {
+    let f = print_filament(order_filaments()[1], order_filaments())?
+    assert f.profile == "G" && f.color == "#000000" && f.settings.text_of("fan") == .Some("9") && f.mix.is_empty()
+}
+
+test "the quantities of a mixture have the sum 1" {
+    let f = print_filament(order_filaments()[2], order_filaments())?
+    assert [(m.filament, m.ratio) for m in f.mix] == [(2, 0.25), (1, 0.75)]
+}
+
+test "a mixture without a color has the color between its filaments" { assert print_filament(order_filaments()[2], order_filaments())?.color == "#BFBF00" }
+
+test "a mixture can have its own color" { assert print_filament(Filament { color: "#123456", ..order_filaments()[2].clone() }, order_filaments())?.color == "#123456" }
+
+test "a mixed color with a wrong color is an error" { assert error_message(try mixed_color([("red", 1.0)])) == "'red' is not a color of the form '#rrggbb'" }
+
+test "two filaments with the same name are an error" { assert order_filament_error(Filament { name: "black" }) == "the print has two filaments with the name 'black'" }
+
+test "a filament with a wrong color is an error" { assert order_filament_error(Filament { name: "a", color: "red" }) == "the filament 'a' has the color 'red', and a color has the form '#rrggbb'" }
+
+test "a mixture of three filaments is an error" {
+    assert order_filament_error(Filament { name: "a", mix: [("yellow", 1.0), ("black", 1.0), ("black", 1.0)] }) == "the mixture 'a' must have two filaments, each with a quantity larger than 0"
+}
+
+test "a mixture with a quantity of 0 is an error" { assert order_filament_error(Filament { name: "a", mix: [("yellow", 0.0), ("black", 1.0)] }).ends_with("each with a quantity larger than 0") }
+
+test "a mixture with settings is an error" {
+    assert order_filament_error(Filament { name: "a", mix: [("yellow", 1.0), ("black", 1.0)], settings: [("fan", "1")] }) == "the mixture 'a' has the settings of its two filaments, so it can not have a profile or settings"
+}
+
+test "a mixture with a profile is an error" { assert order_filament_error(Filament { name: "a", mix: [("yellow", 1.0), ("black", 1.0)], profile: "F" }).ends_with("so it can not have a profile or settings") }
+
+test "a mixture that has a mixture in it is an error" { assert order_filament_error(Filament { name: "a", mix: [("yellow", 1.0), ("shade", 1.0)] }) == "the mixture 'a' has a different mixture in it" }
+
+test "a mixture with an unknown filament is an error" {
+    assert order_filament_error(Filament { name: "a", mix: [("yellow", 1.0), ("blak", 1.0)] }) == "the mixture 'a' has the filament 'blak' (did you mean \"black\"?), and the print has yellow, black, shade, a"
+}
+
+test "the number of the first filament is 1" { assert filament_number(order_filaments(), "yellow", "x")? == 1 }
+
+test "the file of a part has small letters and the sign `-`" { assert stl_name("Big Lid") == "big-lid.stl" }
+
+test "an order has the printer, the process, and the bed type of its print" {
+    provide { badbloodcad.Kernel.Exact } {
+        let o = order_of_print(order_print()?, "printer = 'X'")?
+        assert (o.printer.clone(), o.process.clone(), o.bed_type.clone()) == ("P", "Q", "B")
+    }
+}
+
+test "the settings of a print replace the settings of the rubric" {
+    provide { badbloodcad.Kernel.Exact } {
+        let o = order_of_print(order_print()?, "settings = { top = 2, infill = 3 }")?
+        assert o.settings.text_of("top") == .Some("5") && o.settings.text_of("infill") == .Some("3")
+    }
+}
+
+test "an order of a print does not turn the parts" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert !order_of_print(order_print()?, "orient = true")?.orient
+    }
+}
+
+test "an order of a print has the values of the rubric for the sliced file, the time limit, and the sequence" {
+    provide { badbloodcad.Kernel.Exact } {
+        let o = order_of_print(order_print()?, "slice = false\ntimeout = 7\narrange = false")?
+        assert !o.slice && !o.arrange && o.timeout == 7 && o.folder == "/s/w"
+    }
+}
+
+test "an order has the STL file and the filament of each part" {
+    provide { badbloodcad.Kernel.Exact } {
+        let o = order_of_print(order_print()?, "")?
+        assert o.parts == ["big-lid.stl", "pin.stl"] && [x.filament for x in o.objects] == [1, 2]
+    }
+}
+
+test "an order has the settings of a part" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert order_of_print(order_print()?, "")?.objects[0].settings.text_of("wall_loops") == .Some("3")
+    }
+}
+
+test "an order has the bodies of a part before its modifiers" {
+    provide { badbloodcad.Kernel.Exact } {
+        let list = order_of_print(order_print()?, "")?.objects[0].bodies
+        assert [(b.name.clone(), b.is_modifier, b.filament) for b in list] == [("core", false, 2), ("rim", false, 0), ("strong", true, 0)]
+    }
+}
+
+test "each body of an order has its own file" {
+    provide { badbloodcad.Kernel.Exact } {
+        let list = order_of_print(order_print()?, "")?.objects[0].bodies
+        assert [b.file.clone() for b in list] == ["big-lid-1.xml", "big-lid-2.xml", "big-lid-3.xml"]
+    }
+}
+
+test "an order has the settings of a modifier" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert order_of_print(order_print()?, "")?.objects[0].bodies[2].settings.text_of("wall_loops") == .Some("9")
+    }
+}
+
+test "an order has the file of a paint only for a painted part" {
+    provide { badbloodcad.Kernel.Exact } {
+        let o = order_of_print(order_print()?, "")?
+        assert [x.paint.clone() for x in o.objects] == ["big-lid.paint", ""]
+    }
+}
+
+test "the plates of an order name the STL files and keep the positions" {
+    provide { badbloodcad.Kernel.Exact } {
+        let o = order_of_print(order_print()?, "")?
+        assert o.plate_names == ["one"] && [(s.name.clone(), s.x, s.y, s.turn) for s in o.plates[0].spots] == [("big-lid.stl", 50.0, 60.0, 90.0), ("pin.stl", 100.0, 60.0, 0.0)]
+    }
+}
+
+test "an order of a print has a stop for each entrapped item" {
+    provide { badbloodcad.Kernel.Exact } {
+        let o = order_of_print(order_print()?, "")?
+        assert [(s.part.clone(), s.top, s.item.clone()) for s in o.stops] == [("big-lid.stl", 6.55, "nut")]
+    }
+}
+
+test "an order has no stop for a part that the print does not have" {
+    provide { badbloodcad.Kernel.Exact } {
+        let p = order_print()?
+        p.parts = [p.parts[1].clone()]
+        assert order_of_print(p, "")?.stops.is_empty()
+    }
+}
+
+test "a part with an entrapped item and its own layer height is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        let p = order_print()?
+        p.parts[0].settings.push(("layer_height", "0.1"))
+        assert error_message(try order_of_print(p, "")) == "the part 'Big Lid' has its own layer_height, and part-grimoire can not calculate the pause for nut"
+    }
+}
+
+test "a part with an unknown filament is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        let p = order_print()?
+        p.parts[1].filament = "blue"
+        assert error_message(try order_of_print(p, "")).starts_with("the part 'pin' has the filament 'blue'")
+    }
+}
+
+test "a body with an unknown filament is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        let p = order_print()?
+        p.parts[0].bodies[0].filament = "blue"
+        assert error_message(try order_of_print(p, "")).starts_with("the body 'core' of 'Big Lid' has the filament 'blue'")
+    }
+}
+
+/// The file with this name from the folder of the order of `order_print`. For the tests.
+priv fn order_work_file(name: str) -> Vec<u8> needs { badbloodcad.Kernel, std.sys.Fs } fails { Error, badbloodcad.Error, std.sys.IoError } {
+    let p = order_print()?
+    write_objects(p, order_of_print(p, "")?)?
+    std.sys.Fs.read("/s/w/$name")?
+}
+
+test "the folder of an order has the STL file of each part" {
+    provide { badbloodcad.Kernel.Exact, std.sim.SimDisk(), std.sys.SimFs } {
+        assert badbloodcad.read_stl(order_work_file("big-lid.stl")?)?.triangle_count() == 12
+        assert badbloodcad.read_stl(order_work_file("pin.stl")?)?.triangle_count() == 12
+    }
+}
+
+test "the folder of an order has the mesh of each body and of each modifier" {
+    provide { badbloodcad.Kernel.Exact, std.sim.SimDisk(), std.sys.SimFs } {
+        for i in 1..=3u64 { assert std.text.from_utf8_lossy(order_work_file("big-lid-$i.xml")?[..]).starts_with("<mesh><vertices>") }
+    }
+}
+
+test "the file of a paint has the number of the filament of each triangle" {
+    provide { badbloodcad.Kernel.Exact, std.sim.SimDisk(), std.sys.SimFs } {
+        assert order_work_file("big-lid.paint")? == [0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    }
+}
+
+test "a paint with a wrong quantity of filaments is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        let r = try painted_mesh(Paint { mesh: test_block(10.0, 0.0), filaments: ["a"] }, "lid")
+        assert r is .Err(e) && e.message == "the paint of 'lid' has 1 filaments, and its mesh has 12 triangles"
+    }
+}
+
+test "a paint with the filament of the part has the number 0" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert paint_bytes(["yellow", "", "black"], order_print()?.parts[0], order_filaments())? == [0, 0, 2]
+    }
+}
+
+test "a paint with an unknown filament is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert error_message(try paint_bytes(["blue"], order_print()?.parts[0], order_filaments())).starts_with("the paint of 'Big Lid' has the filament 'blue'")
+    }
+}
+
+test "a paint with a filament after the number 18 is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        let all = order_filaments()
+        for i in 4..=19u64 { all.push(Filament { name: "f$i" }) }
+        assert paint_bytes(["f18"], order_print()?.parts[0], all)? == [18]
+        assert error_message(try paint_bytes(["f19"], order_print()?.parts[0], all)) == "the paint of 'Big Lid' can use only the first 18 filaments"
+    }
+}

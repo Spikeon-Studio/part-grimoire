@@ -24,6 +24,7 @@ You write a part as a config file and CAD code. The code is in the language [Blo
 | [Shells and outlines](shells.md) | Hollow pieces from a DXF outline, back covers with screws or clips, knockouts, and panel holes |
 | [Interfaces](interfaces.md) | Connection shapes from STEP remix files, for example the Multiboard rails. You download the files. Add your own interfaces as plugins. |
 | [The familiar](familiar.md) | Bambu Studio: the backends, the profiles, and the print files |
+| [The prints](prints.md) | The function `prints()`: more filaments, modifiers, bodies, mixed filaments, and plates |
 | [The guide](guide.md) | The assembly guide as a PDF file: part numbers, warnings, wires, figures, and more pages |
 | [The page](page.md) | The output folder, the spell, the colophon, and the seal |
 | [Troubleshooting](troubleshooting.md) | Errors and their causes |

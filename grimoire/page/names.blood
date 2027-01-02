@@ -10,7 +10,7 @@ pub const GUIDE_PDF: str = "guide/assembly-guide.pdf"
 pub const GUIDE_HTML: str = "guide/assembly-guide.html"
 
 /// The print file of the page.
-priv fn print_project(rubric: Rubric) -> str { "print/${slug(rubric.chapter.name)}.3mf" }
+priv fn print_project(b: Build) -> str { if b.prints.is_empty() { "print/${slug(b.rubric.chapter.name)}.3mf" } else { b.prints[0].path.clone() } }
 
 /// The pins and the wires of a step.
 priv fn wiring_picture(n: u64, key: str) -> str { "images/wiring/${numbered(n, key)}.png" }
@@ -36,3 +36,13 @@ test "a figure has its name with small letters and `-`" { assert figure_picture(
 test "a number less than 10 in the name of a picture has 2 digits" { assert numbered(8, "a") == "09-a" }
 
 test "a number of 10 or more in the name of a picture has no more digits" { assert numbered(9, "a") == "10-a" }
+
+/// A build with the print files at these paths. For the tests.
+priv fn names_build(paths: Vec<str>) -> Build fails { Error, toml.Error } {
+    let prints = [PrintMade { path: p.clone(), report: PrintReport { backend: "fake", layers: Layers { first: 0.2, height: 0.2 } } } for p in paths]
+    Build { rubric: test_rubric("")?, aspect: Aspect { values: [] }, seal: "", warnings: [], prints }
+}
+
+test "the print project of a page has the name of the chapter" { assert print_project(names_build([])?) == "print/x.3mf" }
+
+test "the print project of a page with the function `prints` is the first print" { assert print_project(names_build(["print/a.3mf", "print/b.3mf"])?) == "print/a.3mf" }

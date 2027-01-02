@@ -4,7 +4,13 @@ namespace grimoire_cli
 /// The names of the profiles of one kind. An empty printer gives the profiles of all the printers.
 pub fn read_lore(kind: str, printer: str, familiar: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { grimoire.Error } {
     if !grimoire.PRESET_KINDS.any({ k => k == kind }) { fail grimoire.Error { message: "kind '$kind': use machine, process, or filament" } }
-    find_slicer(familiar, 600)?.presets()?.names_for(kind, printer)?
+    let first = slicer_for(familiar, printer, 600)?
+    let out = first.presets()?.names_for(kind, printer)?
+    if kind != "machine" { return out }
+    // a different form of the slicer on this computer can have more printers, and the cast finds it
+    for p in other_slicers(first, 600)? { for name in p.presets()?.names(kind) { if !out.contains(name) { out.push(name.clone()) } } }
+    out.sort()
+    out
 }
 
 /// The profiles of a false Bambu Studio, or the message of the error. The process `Other` is only for the printer `B`.
@@ -49,5 +55,14 @@ test "the lore refuses an unknown kind of profile" {
 test "the lore refuses an unknown slicer" {
     provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
         assert lore_in_test("machine", "", "x")?[0].contains("'x'")
+    }
+}
+
+test "the lore has the printers of all the forms of the slicer on the computer" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Env.Test } {
+        let folder = work_folder("/tmp")
+        backend_two_slicers(folder)?
+        assert read_lore("machine", "", "bambu")? == ["New", "Old"]
+        remove_folder(folder)?
     }
 }

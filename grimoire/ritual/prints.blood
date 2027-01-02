@@ -1,0 +1,73 @@
+/// The print files that an incantation describes with its function `prints`.
+namespace grimoire
+
+/// One print project, and its sliced file. An empty field has the value of the table `[manifestation]`.
+pub struct Print {
+    /// A word for the name of the files. An empty text is correct for only one print.
+    pub name: str = ""
+    /// The names of the profiles.
+    pub printer: str = ""
+    pub process: str = ""
+    pub bed_type: str = ""
+    /// The settings that replace the values of the process profile. They go over `[manifestation.settings]`.
+    pub settings: Vec<(str, str)> = []
+    /// The filaments in their order. The first one is for each part that names no filament.
+    pub filaments: Vec<Filament> = []
+    /// The parts of the print. An empty list: all the talismans.
+    pub parts: Vec<PrintPart> = []
+    /// The position of each part. An empty list: the slicer arranges the parts.
+    pub plates: Vec<PrintPlate> = []
+}
+
+/// A filament of the print, or a mixture of two filaments.
+pub struct Filament {
+    pub name: str
+    /// The name of the profile. An empty text: the filament of `[manifestation]`.
+    pub profile: str = ""
+    /// The color `#rrggbb`. An empty text: the color of `[manifestation]`, or the color of the mixture.
+    pub color: str = ""
+    /// The settings that replace the values of the profile.
+    pub settings: Vec<(str, str)> = []
+    /// Two other filaments with their quantities. The printer puts them in thin layers, one on the other.
+    pub mix: Vec<(str, f64)> = []
+}
+
+/// One object of the slicer. All its solids have the same coordinates.
+pub struct PrintPart {
+    pub name: str
+    /// The main body.
+    pub solid: badbloodcad.Solid
+    /// The name of the filament. An empty text: the first filament.
+    pub filament: str = ""
+    /// The settings of the part with all its bodies.
+    pub settings: Vec<(str, str)> = []
+    /// More bodies that print. A body can go through a different body. Then the last one in the list prints there.
+    pub bodies: Vec<PrintBody> = []
+    /// Solids that do not print. Each one changes the settings of the part in it.
+    pub modifiers: Vec<PrintBody> = []
+    pub paint: Option<Paint> = .None
+}
+
+/// A body of a part, or a modifier.
+pub struct PrintBody {
+    pub name: str
+    pub solid: badbloodcad.Solid
+    /// The name of the filament. An empty text: the filament of the part.
+    pub filament: str = ""
+    pub settings: Vec<(str, str)> = []
+}
+
+/// A filament for each triangle of the main body.
+pub struct Paint {
+    /// The print uses this mesh for the main body, so that the triangles do not change.
+    pub mesh: badbloodcad.Mesh
+    /// The name of the filament of each triangle. An empty text: the filament of the part.
+    pub filaments: Vec<str>
+}
+
+/// The parts of one plate.
+pub struct PrintPlate {
+    pub name: str = ""
+    /// The position of a part is the center of the box around all its bodies. A modifier is not in this box.
+    pub spots: Vec<PlateSpot>
+}

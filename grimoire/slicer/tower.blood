@@ -1,0 +1,116 @@
+/// The position of the prime tower.
+///
+/// The printer cleans the nozzle on the prime tower after each change of the filament. The slicer does not know the filaments of the
+/// bodies when it arranges a print, so part-grimoire finds the position. The slicer stops with an error if the tower touches a part.
+namespace grimoire
+
+/// The size of a cell of the search in mm.
+priv const TOWER_CELL: f64 = 2.0
+/// The distance from the position in the settings to the middle of the tower in mm. The slicer makes a brim and ribs around the tower.
+priv const TOWER_MIDDLE: f64 = 17.0
+
+/// The space that a tower needs: the side of a square, and the distance to the parts, in mm.
+@derive(Copy)
+priv struct TowerSpace {
+    priv side: f64
+    priv gap: f64
+}
+
+/// A soft filament needs a larger tower, and more distance from the parts.
+priv fn tower_space(has_soft: bool) -> TowerSpace { if has_soft { TowerSpace { side: 54.0, gap: 10.0 } } else { TowerSpace { side: 40.0, gap: 6.0 } } }
+
+/// The middle of the largest free square of a bed. `boxes` has the boxes of the triangles on the plate, and `blocked` has the areas that
+/// the printer does not permit.
+priv fn tower_middle(boxes: Vec<Bed>, blocked: Vec<Bed>, bed: Bed, space: TowerSpace) -> Option<(f64, f64)> {
+    let (nx, ny) = ((bed.width() / TOWER_CELL).to_u64(), (bed.depth() / TOWER_CELL).to_u64())
+    let used = Vec.filled(nx * ny, false)
+    for b in boxes { fill_cells(mut used, b, bed, nx, ny) }
+    let wide = Vec.filled(nx * ny, false)
+    let gap = std.f64.ceil(space.gap / TOWER_CELL).to_u64()
+    for y in 0..ny { for x in 0..nx {
+        if !used[y * nx + x] { continue }
+        for v in (if y > gap { y - gap } else { 0 })..std.num.min(ny, y + gap + 1) { for u in (if x > gap { x - gap } else { 0 })..std.num.min(nx, x + gap + 1) { wide[v * nx + u] = true } }
+    } }
+    for b in blocked { fill_cells(mut wide, b, bed, nx, ny) }
+    // the side of the largest free square whose last corner is the cell
+    let sides = Vec.filled(nx * ny, 0u64)
+    let (best, at) = (0u64, (0u64, 0u64))
+    for y in 0..ny { for x in 0..nx {
+        let i = y * nx + x
+        if wide[i] { continue }
+        sides[i] = if x == 0 || y == 0 { 1 } else { 1 + std.num.min(sides[i - 1], std.num.min(sides[i - nx], sides[i - nx - 1])) }
+        if sides[i] > best {
+            best = sides[i]
+            at = (x + 1, y + 1)
+        }
+    } }
+    if best.to_f64() * TOWER_CELL < space.side { return .None }
+    let half = best.to_f64() / 2.0
+    .Some((bed.x0 + TOWER_CELL * (at.0.to_f64() - half), bed.y0 + TOWER_CELL * (at.1.to_f64() - half)))
+}
+
+/// Mark the cells that a box touches.
+priv fn fill_cells(mut cells: Vec<bool>, b: Bed, bed: Bed, nx: u64, ny: u64) {
+    if b.x1 < bed.x0 || b.y1 < bed.y0 || b.x0 > bed.x1 || b.y0 > bed.y1 { return }
+    for y in cell_of(b.y0 - bed.y0)..std.num.min(ny, cell_of(b.y1 - bed.y0) + 1) { for x in cell_of(b.x0 - bed.x0)..std.num.min(nx, cell_of(b.x1 - bed.x0) + 1) { cells[y * nx + x] = true } }
+}
+
+priv fn cell_of(distance: f64) -> u64 { std.f64.max(0.0, std.f64.floor(distance / TOWER_CELL)).to_u64() }
+
+/// The areas that the printer does not permit, for example the corner with the blade. Four corners make one area.
+priv fn blocked_areas(machine: Fields) -> Vec<Bed> {
+    let points: Vec<(f64, f64)> = []
+    for text in machine.texts_of("bed_exclude_area") {
+        let v = [std.num.parse_f64(x) ?? 0.0 for x in text.split("x")]
+        if v.len() == 2 { points.push((v[0], v[1])) }
+    }
+    let out: Vec<Bed> = []
+    for k in 0..points.len() / 4 {
+        let (xs, ys) = ([points[4 * k + i].0 for i in 0..4u64], [points[4 * k + i].1 for i in 0..4u64])
+        xs.sort_by({ a, b => order_of(a, b) })
+        ys.sort_by({ a, b => order_of(a, b) })
+        out.push(Bed { x0: xs[0], y0: ys[0], x1: xs[3], y1: ys[3] })
+    }
+    out
+}
+
+/// A bed of 100 x 100 mm. For the tests.
+priv const TOWER_BED: Bed = Bed { x0: 0.0, y0: 0.0, x1: 100.0, y1: 100.0 }
+
+priv fn tower_found(boxes: Vec<Bed>, blocked: Vec<Bed>, bed: Bed) -> (f64, f64) { tower_middle(boxes, blocked, bed, TowerSpace { side: 40.0, gap: 6.0 }) ?? (-1.0, -1.0) }
+
+test "the tower is in the middle of an empty bed" { assert tower_found([], [], TOWER_BED) == (50.0, 50.0) }
+
+test "the tower of a bed that does not start at 0 is on the bed" {
+    assert tower_found([], [], Bed { x0: -50.0, y0: 10.0, x1: 50.0, y1: 110.0 }) == (0.0, 60.0)
+}
+
+test "the tower is in the largest free square" {
+    // the part is 30 mm wide at the left, and the gap has 6 mm more and a part of one cell
+    assert tower_found([Bed { x0: 0.0, y0: 0.0, x1: 29.0, y1: 99.0 }], [], TOWER_BED).0 > 65.0
+}
+
+test "the tower keeps its distance from the parts" {
+    let (x, _) = tower_found([Bed { x0: 0.0, y0: 0.0, x1: 29.0, y1: 99.0 }], [], TOWER_BED)
+    // the square is from 36 to 100
+    assert x == 68.0
+}
+
+test "the tower is not in an area that the printer does not permit" {
+    assert tower_found([], [Bed { x0: 0.0, y0: 0.0, x1: 99.0, y1: 49.0 }], TOWER_BED).1 == 75.0
+}
+
+test "a bed without space has no position for the tower" { assert tower_found([Bed { x0: 40.0, y0: 40.0, x1: 60.0, y1: 60.0 }], [], TOWER_BED) == (-1.0, -1.0) }
+
+test "a part on a different plate has no effect on the tower" { assert tower_found([Bed { x0: 140.0, y0: 40.0, x1: 160.0, y1: 60.0 }], [], TOWER_BED) == (50.0, 50.0) }
+
+test "a tower with a soft filament needs a larger square" { assert tower_space(true).side > tower_space(false).side }
+
+test "a tower with a soft filament needs more distance" { assert tower_space(true).gap > tower_space(false).gap }
+
+test "a printer without blocked areas has none" { assert blocked_areas(Fields.new()).is_empty() }
+
+test "a blocked area has the box of its four corners" {
+    let all = blocked_areas(test_fields("{\"bed_exclude_area\": [\"0x0\", \"18x0\", \"18x28\", \"0x28\"]}")?)
+    assert [(b.x0, b.y0, b.x1, b.y1) for b in all] == [(0.0, 0.0, 18.0, 28.0)]
+}

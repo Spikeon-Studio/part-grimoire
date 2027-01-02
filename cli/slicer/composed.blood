@@ -1,0 +1,188 @@
+/// Make the print files for an order from the function `prints`: some filaments, bodies, modifiers, and paint.
+namespace grimoire_cli
+
+/// Make the print files for an order with `filaments`. The files go to `folder`, as in `manifest`.
+///
+/// The slicer makes a project with only the main bodies. Then part-grimoire adds the other data, and the slicer slices the complete project
+/// without settings files. With settings files, the slicer replaces the data of the project.
+pub fn SlicerProgram.compose(p: SlicerProgram, order: grimoire.PrintOrder, folder: str) -> grimoire.PrintReport needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { grimoire.Error } {
+    for name in order.parts { check_part(name)? }
+    let presets = p.presets()?
+    let s = grimoire.slicer_settings(presets, grimoire.PrintOrder { filament: order.filaments[0].profile.clone(), ..order.clone() })?
+    grimoire.check_filaments(order, s.machine)?
+    let filaments = grimoire.filament_settings(presets, order)?
+    write_bytes("$folder/machine.json", std.bytes.of_str(s.machine.text()))?
+    write_bytes("$folder/process.json", std.bytes.of_str(s.process.text()))?
+    let paths = ["$folder/filament-${i + 1}.json" for i in 0..filaments.len()]
+    for i in 0..paths.len() { write_bytes(paths[i], std.bytes.of_str(filaments[i].text()))? }
+    let label = p.slicer.label.clone()
+    let raw_path = "$folder/raw.3mf"
+    let args: Vec<str> = ["--load-settings", "$folder/machine.json;$folder/process.json", "--load-filaments", std.text.join(paths, ";"), "--load-filament-ids", std.text.join(["1" for _ in order.parts], ",")]
+    if !order.bed_type.is_empty() { args.push("--curr-bed-type=${order.bed_type}") }
+    for a in ["--arrange", if order.arrange || !order.plates.is_empty() { "1" } else { "0" }, "--orient", "0", "--export-3mf", raw_path.clone()] { args.push(a.clone()) }
+    for n in order.parts { args.push("$folder/$n") }
+    let project = p.make_file(args, folder, raw_path, "$label did not make the print 3MF")?
+    project.compose(order, [read_object(o, folder)? for o in order.objects], filaments, s.machine, presets.bed(order.printer)?)?
+    let layers = grimoire.print_layers(s.process)
+    let pauses: Vec<grimoire.PlatePause> = []
+    if !order.stops.is_empty() { pauses = project.add_pauses(order.stops, layers, presets.pause_gcode(order.printer)?, label)? }
+    write_bytes(raw_path, project.to_bytes())?
+    let ignored = grimoire.ignored_settings(project, order.settings)?
+    let report = grimoire.PrintReport { backend: p.backend.text(), slicer: label.clone(), settings: grimoire.settings_text(s.process), ignored, pauses, layers, printer: order.printer.clone() }
+    finish_file(mut project, "$folder/${grimoire.PROJECT_FILE}", label, s.process)?
+    if !order.slice { return report }
+    let sliced_path = "$folder/${grimoire.SLICED_FILE}"
+    let sliced = p.make_file(["--slice", "0", "--export-3mf", sliced_path.clone(), raw_path], folder, sliced_path, "$label did not slice the print")?
+    finish_file(mut sliced, sliced_path, label, s.process)?
+    grimoire.check_nozzles(sliced, filaments, label)?
+    for x in grimoire.ignored_filament_settings(sliced, order.filaments)? { report.ignored.push(x.clone()) }
+    let times = grimoire.slice_times(sliced)?
+    if !order.plates.is_empty() && times is .Some(t) { check_kept(order.plates, t.each, label)? }
+    grimoire.PrintReport { times, filaments: grimoire.filament_uses(sliced, order.filaments)?, changes: grimoire.filament_changes(sliced)?, ..report }
+}
+
+/// Read the files of one part of the order.
+priv fn read_object(o: grimoire.OrderObject, folder: str) -> grimoire.ObjectFiles needs { std.sys.Fs } fails { grimoire.Error } {
+    let paint: Vec<u8> = if o.paint.is_empty() { [] } else { read_bytes(work_path(folder, o.paint)?)? }
+    grimoire.object_files(o.file, read_bytes("$folder/${o.file}")?, paint, [read_bytes(work_path(folder, b.file)?)? for b in o.bodies])?
+}
+
+/// The path of a file in the folder of the order. The page program can not select a file in a different folder.
+priv fn work_path(folder: str, name: str) -> str fails { grimoire.Error } {
+    if name.is_empty() || name.contains("/") || name.contains("\\") || name.starts_with(".") { fail grimoire.Error { message: "$name is not the name of a file of the print" } }
+    "$folder/$name"
+}
+
+priv fn read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { grimoire.Error } {
+    let .Ok(bytes) = try std.sys.Fs.read(path) else { fail grimoire.Error { message: "can not read $path" } }
+    bytes
+}
+
+test "a file of a print in a different folder is an error" {
+    for name in ["../a.xml", "a/b.xml", "", ".a"] { assert (try work_path("/f", name)) is .Err(_) }
+}
+
+test "a file of a print is in the folder of the order" { assert work_path("/f", "a-1.xml")? == "/f/a-1.xml" }
+
+/// The mesh of a tetrahedron as XML. For the tests.
+priv const COMPOSED_MESH: str = "<mesh><vertices><vertex x=\"0\" y=\"0\" z=\"0\"/><vertex x=\"10\" y=\"0\" z=\"0\"/><vertex x=\"0\" y=\"10\" z=\"0\"/><vertex x=\"0\" y=\"0\" z=\"10\"/></vertices><triangles><triangle v1=\"0\" v2=\"2\" v3=\"1\"/><triangle v1=\"0\" v2=\"1\" v3=\"3\"/><triangle v1=\"0\" v2=\"3\" v3=\"2\"/><triangle v1=\"1\" v2=\"2\" v3=\"3\"/></triangles></mesh>"
+
+/// The same mesh as an STL file with only the corners of its triangles. For the tests.
+priv fn composed_stl() -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for _ in 0..80u64 { out.push_byte(0) }
+    out.push_u32_le(4)
+    let corners: Vec<Vec<f64>> = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0], [0.0, 0.0, 10.0]]
+    let triangles: Vec<Vec<u64>> = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]
+    for t in triangles {
+        // the normal
+        for _ in 0..3u64 { out.push_u32_le(0) }
+        for k in t { for v in corners[k] { out.push_u32_le(v.to_f32().to_bits()) } }
+        out.push_u16_le(0)
+    }
+    std.bytes.Bytes.into_vec(out)
+}
+
+/// A false slicer that puts `a.stl` in the center of its plate, as Bambu Studio does. The sliced file prints 2 g of the first filament with
+/// one change of the filament. For the tests.
+priv fn composed_slicer(folder: str) -> SlicerProgram needs { std.sys.Env.TestControl, std.sys.Fs, std.sys.Process } fails { grimoire.Error, std.sys.IoError } {
+    std.sys.Env.TestControl.set("DISPLAY", ":0")
+    let p = fake_slicer(folder, "arachne")?
+    write_test_file("$folder/profiles/BBL/filament/Black.json", "{\"name\": \"Black\", \"filament_type\": [\"PLA\"]}")?
+    let f = grimoire.PrintFile.new()
+    let identity = "1 0 0 0 1 0 0 0 1"
+    for (name, text) in [
+        ("Metadata/project_settings.config", "{\"wall_generator\": \"arachne\", \"wall_loops\": \"2\", \"fan\": [\"1\", \"1\"], \"different_settings_to_system\": [\"wall_generator\", \"\", \"\", \"\"]}"),
+        ("Metadata/model_settings.config", "<config><object id=\"2\"><metadata key=\"name\" value=\"a.stl\"/><metadata key=\"extruder\" value=\"1\"/><part id=\"1\" subtype=\"normal_part\"/></object><plate><metadata key=\"plater_id\" value=\"1\"/><metadata key=\"plater_name\" value=\"\"/><model_instance><metadata key=\"object_id\" value=\"2\"/></model_instance></plate></config>"),
+        ("3D/3dmodel.model", "<model xmlns:p=\"p\"><resources><object id=\"2\" type=\"model\"><components><component p:path=\"/3D/Objects/a.model\" objectid=\"1\" transform=\"$identity 0 0 0\"/></components></object></resources><build><item objectid=\"2\" transform=\"$identity 128 128 0\"/></build></model>"),
+        ("3D/Objects/a.model", "<model><resources><object id=\"1\" type=\"model\">$COMPOSED_MESH</object></resources></model>"),
+    ] { f.put(name, std.bytes.of_str(text)[..])? }
+    write_bytes("$folder/project", f.to_bytes())?
+    f.put("Metadata/slice_info.config", std.bytes.of_str("<config><plate><metadata key=\"index\" value=\"1\"/><metadata key=\"prediction\" value=\"60\"/><metadata key=\"weight\" value=\"2\"/><object name=\"a.stl\"/><filament id=\"1\" used_g=\"2\"/></plate></config>")[..])?
+    f.put("Metadata/plate_1.gcode", std.bytes.of_str("; CP TOOLCHANGE START\n")[..])?
+    write_bytes("$folder/sliced", f.to_bytes())?
+    write_bytes("$folder/w/a.stl", composed_stl())?
+    write_bytes("$folder/w/a-1.xml", std.bytes.of_str(COMPOSED_MESH))?
+    p
+}
+
+/// An order with the yellow part `a.stl` and its black body `core`. For the tests.
+priv fn composed_order() -> grimoire.PrintOrder {
+    let core = grimoire.OrderBody { name: "core", file: "a-1.xml", is_modifier: false, filament: 2, settings: grimoire.Fields.new() }
+    let filaments: Vec<grimoire.OrderFilament> = [grimoire.OrderFilament { name: "yellow", profile: "PLA", color: "#FFFF00", settings: grimoire.Fields.new() }, grimoire.OrderFilament { name: "black", profile: "Black", color: "#000000", settings: grimoire.Fields.new() }]
+    grimoire.PrintOrder { filaments, objects: [grimoire.OrderObject { file: "a.stl", filament: 1, settings: grimoire.Fields.new(), bodies: [core] }], ..fake_order() }
+}
+
+/// The report of the false slicer for this order, and the contents of a file in the folder of the print. For the tests.
+priv fn composed_run(order: grimoire.PrintOrder, file: str) -> (grimoire.PrintReport, Vec<u8>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { grimoire.Error, std.sys.IoError } {
+    provide { std.sys.Env.Test } {
+        let folder = work_folder("/tmp")
+        let result = try composed_slicer(folder)?.manifest(order, "$folder/w")
+        let bytes: Option<Vec<u8>> = try std.sys.Fs.read("$folder/$file")
+        remove_folder(folder)?
+        match result {
+            .Ok(report) => (report, bytes ?? []),
+            .Err(e) => fail e,
+        }
+    }
+}
+
+/// The text of a file in the project of `composed_order`. For the tests.
+priv fn composed_text(name: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { grimoire.Error, std.sys.IoError } {
+    let (_, bytes) = composed_run(composed_order(), "w/print.3mf")?
+    std.text.from_utf8_lossy(grimoire.PrintFile.read(bytes[..], "x")?.bytes(name)?[..])
+}
+
+test "the slicer gets all the filaments for the project, and then slices the complete project without settings" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let (_, bytes) = composed_run(composed_order(), "args.txt")?
+        let lines = std.text.from_utf8_lossy(bytes[..]).split("\n")
+        assert lines.len() == 3
+        assert lines[0].contains("/w/filament-1.json;") && lines[0].contains("/w/filament-2.json --load-filament-ids 1 --arrange 1 --orient 0 ")
+        assert lines[1].starts_with("--slice 0 --export-3mf ") && lines[1].ends_with("/w/raw.3mf") && !lines[1].contains("--load")
+    }
+}
+
+test "the project of a composed print has the body with its filament" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let text = composed_text("Metadata/model_settings.config")?
+        assert text.contains("value=\"core\"") && text.contains("<metadata key=\"extruder\" value=\"2\"/>")
+    }
+}
+
+test "the project of a composed print uses Arachne" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let s = grimoire.Fields.parse(std.bytes.of_str(composed_text("Metadata/project_settings.config")?)[..], "x")?
+        assert s.text_of("wall_generator") == .Some("arachne")
+    }
+}
+
+test "the report of a composed print has the printer, the filaments, and the filament changes" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let (r, _) = composed_run(composed_order(), "x")?
+        assert r.printer == "Printer A" && [(u.name.clone(), u.grams) for u in r.filaments] == [("yellow", 2.0)] && r.changes == 1
+    }
+}
+
+test "a composed print that is not sliced has no time and no filaments in its report" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let (r, sliced) = composed_run(grimoire.PrintOrder { slice: false, ..composed_order() }, "w/print.gcode.3mf")?
+        assert r.times is .None && r.filaments.is_empty() && sliced.is_empty()
+    }
+}
+
+test "a composed print with an entrapped item has a pause" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let (r, _) = composed_run(grimoire.PrintOrder { stops: [grimoire.PrintStop { part: "a.stl", top: 1.0, item: "nut" }], ..composed_order() }, "x")?
+        assert r.pauses.len() == 1 && r.pauses[0].plate == 1
+    }
+}
+
+test "a setting of a filament that the sliced file does not use is in the report" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let order = composed_order()
+        order.filaments[1].settings.set_text("fan", "9")
+        let (r, _) = composed_run(order, "x")?
+        assert [(x.key.clone(), x.value.clone()) for x in r.ignored] == [("black: fan", "1")]
+    }
+}

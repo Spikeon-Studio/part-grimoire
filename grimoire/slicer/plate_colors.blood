@@ -1,0 +1,74 @@
+/// The colors of the objects in a plate picture.
+namespace grimoire
+
+/// An object of a plate. The pick picture shows its mesh, and the other pictures show its pieces.
+priv struct PlateObject {
+    priv mesh: badbloodcad.Mesh
+    /// The triangles of each filament, with the color of the filament.
+    priv pieces: Vec<(badbloodcad.Mesh, str)>
+}
+
+/// Divide a mesh into one piece for each filament. `colors` has the color of each filament of the file.
+priv fn plate_object(placed: PlacedMesh, colors: Vec<str>) -> PlateObject {
+    let mesh = placed.mesh.clone()
+    if colors.len() < 2 || placed.filaments.len() != mesh.triangle_count() { return PlateObject { mesh, pieces: [(placed.mesh.clone(), colors[0].clone())] } }
+    let lists: Vec<Vec<u64>> = [[] for _ in colors]
+    for t in 0..placed.filaments.len() {
+        let n = placed.filaments[t]
+        let k = if n >= 1 && n <= colors.len() { n - 1 } else { 0 }
+        for i in 0..3u64 { lists[k].push(mesh.triangles[3 * t + i]) }
+    }
+    let pieces: Vec<(badbloodcad.Mesh, str)> = []
+    for k in 0..colors.len() { if !lists[k].is_empty() { pieces.push((badbloodcad.Mesh { points: mesh.points.clone(), triangles: lists[k].clone() }, colors[k].clone())) } }
+    PlateObject { mesh, pieces }
+}
+
+/// The color of each filament. A filament with a wrong color is gray, and there is always one color.
+priv fn filament_colors(f: PrintFile) -> Vec<str> {
+    let gray = "#8f9296"
+    let .Ok(settings) = try print_settings(f) else { return [gray] }
+    let out = settings.texts_of("filament_colour")
+    // a file with one filament can have a text and not a list
+    if out.is_empty() { out.push(settings.text_of("filament_colour") ?? "") }
+    for i in 0..out.len() {
+        let color = out[i].clone()
+        out[i] = if (color.len() == 7 || color.len() == 9) && (try badbloodcad.color_values(color[..7])) is .Ok(_) { color[..7].clone() } else { gray.clone() }
+    }
+    out
+}
+
+/// The colors of the filaments for these project settings. For the tests.
+priv fn colors_of(settings: str) -> Vec<str> fails { Error } { filament_colors(test_print_file([(PROJECT_SETTINGS, settings.clone())])?) }
+
+test "the color of the filament has no alpha value" { assert colors_of("{\"filament_colour\": [\"#1E1E1EFF\"]}")? == ["#1E1E1E"] }
+
+test "the color of the filament can be a text and not a list" { assert colors_of("{\"filament_colour\": \"#102030\"}")? == ["#102030"] }
+
+test "a filament with the name of a color is gray" { assert colors_of("{\"filament_colour\": [\"red\"]}")? == ["#8f9296"] }
+
+test "a filament without a color is gray" { assert colors_of("{}")? == ["#8f9296"] }
+
+test "a filament is gray if the project settings are not valid" { assert colors_of("[")? == ["#8f9296"] }
+
+test "each filament of a file has its own color" { assert colors_of("{\"filament_colour\": [\"#102030\", \"#FFFFFF\"]}")? == ["#102030", "#FFFFFF"] }
+
+/// A block whose first triangle has the filament 2, and whose other triangles have the filament 1. For the tests.
+priv fn colors_example(colors: Vec<str>) -> PlateObject {
+    let filaments: Vec<u64> = Vec.filled(12, 1)
+    filaments[0] = 2
+    plate_object(PlacedMesh { mesh: test_block(10.0, 0.0), filaments }, colors)
+}
+
+test "an object has one piece for each of its filaments" {
+    let o = colors_example(["#000000", "#FFFFFF", "#FF0000"])
+    assert [(p.0.triangle_count(), p.1.clone()) for p in o.pieces] == [(11, "#000000"), (1, "#FFFFFF")]
+}
+
+test "an object in a file with one filament has one piece" {
+    let o = colors_example(["#000000"])
+    assert o.pieces.len() == 1 && o.pieces[0].0.triangle_count() == 12
+}
+
+test "a filament that the file does not have gets the color of the first filament" { assert colors_example(["#000000", "#FFFFFF"]).pieces[0].1 == "#000000" }
+
+test "the mesh of an object has all its triangles" { assert colors_example(["#000000", "#FFFFFF"]).mesh.triangle_count() == 12 }

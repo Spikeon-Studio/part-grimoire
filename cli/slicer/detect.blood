@@ -3,12 +3,26 @@ namespace grimoire_cli
 
 /// The first backend that this computer has.
 priv fn detect(s: grimoire.Slicer, image: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
-    if s.has_docker && works("docker", ["image", "inspect", image.clone()]) { return "docker" }
-    if works("flatpak", ["info", s.flatpak.clone()]) { return "flatpak" }
-    if has_program(s.command) { "native" } else { "none" }
+    for name in BACKENDS { if has_backend(s, image, name) { return name.clone() } }
+    "none"
+}
+
+/// The names of the backends in the order of the search.
+priv const BACKENDS: [str; 3] = ["docker", "flatpak", "native"]
+
+/// True if this computer has the slicer in this form.
+priv fn has_backend(s: grimoire.Slicer, image: str, name: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match name {
+        "docker" => s.has_docker && works("docker", ["image", "inspect", image.clone()]),
+        "flatpak" => works("flatpak", ["info", s.flatpak.clone()]),
+        _ => has_program(s.command),
+    }
 }
 
 priv fn has_program(name: str) -> bool needs { std.sys.Env, std.sys.Fs } { std.sys.which(name, .AllowScripts) is .Some(_) }
+
+/// The full path of a program in PATH, or its name if it is not there.
+priv fn program_path(name: str) -> str needs { std.sys.Env, std.sys.Fs } { std.sys.which(name, .AllowScripts) ?? name.clone() }
 
 /// True if this computer has the program, and the program ends with no error.
 priv fn works(name: str, args: Vec<str>) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {

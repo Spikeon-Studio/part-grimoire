@@ -1,0 +1,339 @@
+/// The stage that makes the print files of the function `prints`.
+namespace grimoire
+
+/// Ask the slicer for the files of each print, and give the pauses of the first print.
+pub fn Page.add_prints(mut p: Page, mut progress: Progress, prints: Vec<Print>, talismans: Talismans, trapped: Vec<Trapped>) -> Vec<Pause> needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error } {
+    let m = p.build.rubric.manifestation.clone()
+    let label = slicer_of(m.familiar)?.label
+    progress.stage("manifestation with the familiar ($label)")
+    check_print_names(prints)?
+    let notes: Vec<str> = []
+    for print in prints {
+        let print = filled_print(print, m, talismans)?
+        let order = composed_order(print, m, p.scratch, trapped)?
+        for t in trapped {
+            if !print.parts.any({ x => x.name == t.talisman }) { p.build.warnings.push("the print ${quoted(print.name)} has no pause for the entrapped ${t.label}, because it has no part ${quoted(t.talisman)}") }
+        }
+        if !print.plates.is_empty() {
+            let bed = Familiar.print_bed(BedOrder { slicer: order.slicer.clone(), printer: order.printer.clone() })?
+            check_gaps([PlateSpots { spots: x.spots.clone() } for x in print.plates], [(x.name.clone(), solids_of(x)) for x in print.parts], bed, m.gap)?
+        }
+        write_objects(print, order)?
+        let report = Familiar.make_print(order)?
+        let base = "print/${slug(p.build.rubric.chapter.name)}${if print.name.is_empty() { "" } else { "-${slug(print.name)}" }}"
+        p.files.push(file("$base.3mf", read_print("${order.folder}/$PROJECT_FILE")?, "$label project for ${order.printer}"))
+        for s in report.ignored { p.build.warnings.push("$base.3mf does not have the setting ${s.key} of the incantation (its value is ${s.value}); `part-grimoire lore` and the slicer show the correct names") }
+        if order.slice { p.files.push(file("$base.gcode.3mf", read_print("${order.folder}/$SLICED_FILE")?, "sliced plate (G-code 3MF), ready to print")) }
+        notes.push(if print.name.is_empty() { report.note() } else { "${print.name}: ${report.note()}" })
+        p.build.prints.push(PrintMade { path: "$base.3mf", report })
+    }
+    progress.done(std.text.join(notes, "; "))
+    let first = p.build.prints[0].report.clone()
+    p.build.print = .Some(first.clone())
+    pauses_of(trapped, .Some(first.layers))
+}
+
+/// Each print must have its own files.
+priv fn check_print_names(prints: Vec<Print>) fails { Error } {
+    let known: Vec<str> = []
+    for p in prints {
+        check_name(p.name, "print")?
+        let name = slug(p.name)
+        if known.contains(name) { fail Error { message: "the function `prints` makes two prints with the name ${quoted(p.name)}" } }
+        known.push(name)
+    }
+}
+
+/// The characters that a file system or the slicer does not permit in a name.
+priv fn check_name(name: str, what: str) fails { Error } {
+    for c in ["<", ">", ":", "/", "\\", "|", "?", "*", "\""] { if name.contains(c) { fail Error { message: "the $what ${quoted(name)} has the character $c in its name, and the slicer does not permit it" } } }
+}
+
+/// The print with the values of the rubric in its empty fields, and with all the talismans if it has no parts.
+priv fn filled_print(print: Print, m: Manifestation, talismans: Talismans) -> Print fails { Error } {
+    let out = print.clone()
+    if out.printer.is_empty() { out.printer = m.printer.clone() }
+    if out.process.is_empty() { out.process = m.process.clone() }
+    if out.bed_type.is_empty() { out.bed_type = m.bed_type.clone() }
+    if out.parts.is_empty() { out.parts = [PrintPart { name: t.name.clone(), solid: t.solid } for t in talismans.list] }
+    if out.filaments.is_empty() { out.filaments = [Filament { name: "filament" }] }
+    // the slicer needs the mixtures after the other filaments
+    let first = out.filaments[0].name.clone()
+    let (real, mixed) = ([f.clone() for f in out.filaments if f.mix.is_empty()], [f.clone() for f in out.filaments if !f.mix.is_empty()])
+    for f in mixed { real.push(f.clone()) }
+    out.filaments = real
+    for i in 0..out.parts.len() { if out.parts[i].filament.is_empty() { out.parts[i].filament = first.clone() } }
+    for i in 0..out.filaments.len() {
+        let f = out.filaments[i].clone()
+        if f.mix.is_empty() {
+            if f.profile.is_empty() { out.filaments[i].profile = m.filament.clone() }
+            if f.color.is_empty() { out.filaments[i].color = m.tincture.clone() }
+        }
+    }
+    check_parts(out)?
+    out
+}
+
+/// Stop if two parts have the same file, if a name is wrong, or if a plate has a wrong part.
+priv fn check_parts(p: Print) fails { Error } {
+    let known: Vec<str> = []
+    for x in p.parts {
+        check_name(x.name, "part")?
+        let name = slug(x.name)
+        if std.text.trim(x.name).is_empty() { fail Error { message: "a part of the print ${quoted(p.name)} has no name" } }
+        if known.contains(name) { fail Error { message: "the print ${quoted(p.name)} has two parts with the name ${quoted(x.name)}" } }
+        known.push(name)
+        for b in x.bodies { check_name(b.name, "body")? }
+        for b in x.modifiers {
+            check_name(b.name, "modifier")?
+            if !b.filament.is_empty() { fail Error { message: "the modifier ${quoted(b.name)} of ${quoted(x.name)} has a filament, and a modifier changes only settings; use `bodies` or `paint`" } }
+            if b.settings.is_empty() { fail Error { message: "the modifier ${quoted(b.name)} of ${quoted(x.name)} changes no settings" } }
+        }
+    }
+    if p.plates.is_empty() { return }
+    let placed: Vec<str> = []
+    for plate in p.plates {
+        check_name(plate.name, "plate")?
+        for s in plate.spots {
+            if !p.parts.any({ x => x.name == s.name }) { fail Error { message: "a plate of the print ${quoted(p.name)} has ${quoted(s.name)}, but the print has no such part" } }
+            if placed.contains(s.name) { fail Error { message: "the plates of the print ${quoted(p.name)} have ${quoted(s.name)} two times" } }
+            placed.push(s.name.clone())
+        }
+    }
+    let missing = [x.name.clone() for x in p.parts if !placed.contains(x.name)]
+    if !missing.is_empty() { fail Error { message: "the plates of the print ${quoted(p.name)} have no position for ${std.text.join(missing, ", ")}" } }
+}
+
+/// The main body and the other bodies that print.
+priv fn solids_of(p: PrintPart) -> Vec<badbloodcad.Solid> {
+    let out: Vec<badbloodcad.Solid> = [p.solid]
+    for b in p.bodies { out.push(b.solid) }
+    out
+}
+
+/// The talismans `Big Lid` and `pin`. For the tests.
+priv fn prints_talismans() -> Talismans needs { badbloodcad.Kernel } fails { badbloodcad.Error } { Talismans.of([("Big Lid", badbloodcad.cube(10.0, 10.0, 10.0)?), ("pin", badbloodcad.cube(4.0, 4.0, 4.0)?)]) }
+
+/// The page after the stage of these prints. For the tests.
+priv fn prints_made(prints: Vec<Print>, trapped: Vec<Trapped>) -> Page needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, badbloodcad.Error } {
+    let p = print_page("[manifestation]\nprinter = \"P\"\nfilament = \"F\"\ntincture = \"#010203\"")?
+    let _ = p.add_prints(mut Progress { total: 1 }, prints, prints_talismans()?, trapped)?
+    p
+}
+
+/// The message of the error of `prints_made`, or an empty text. For the tests.
+priv fn prints_error(prints: Vec<Print>) -> str needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    try {
+        let _ = prints_made(prints, [])?
+        ""
+    } catch {
+        Error { message } => message
+        badbloodcad.Error { message, .. } => message
+    }
+}
+
+/// A print with its parts from the values of the rubric. For the tests.
+priv fn prints_filled(print: Print) -> Print needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error, toml.Error } {
+    filled_print(print, test_rubric("[manifestation]\nprinter = \"P\"\nprocess = \"Q\"\nbed_type = \"B\"\nfilament = \"F\"\ntincture = \"#010203\"")?.manifestation, prints_talismans()?)?
+}
+
+/// The message of the error of `prints_filled`, or an empty text. For the tests.
+priv fn filled_error(print: Print) -> str needs { badbloodcad.Kernel } {
+    try {
+        let _ = prints_filled(print)?
+        ""
+    } catch {
+        Error { message } => message
+        badbloodcad.Error { message, .. } => message
+        toml.Error { .. } => "a wrong rubric"
+    }
+}
+
+/// The part `pin` with one modifier. For the tests.
+priv fn prints_modifier(filament: str, settings: Vec<(str, str)>) -> PrintPart needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let solid = badbloodcad.cube(4.0, 4.0, 4.0)?
+    PrintPart { name: "pin", solid, modifiers: [PrintBody { name: "strong", solid, filament: filament.clone(), settings: settings.clone() }] }
+}
+
+test "each print of a page has a project and a sliced file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        let p = prints_made([Print { name: "One" }, Print { name: "two" }], [])?
+        assert paths(p)[3..].to_vec() == ["print/x-one.3mf", "print/x-one.gcode.3mf", "print/x-two.3mf", "print/x-two.gcode.3mf"]
+    }
+}
+
+test "a print without a name has the name of the chapter" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        assert paths(prints_made([Print {}], [])?)[3..].to_vec() == ["print/x.3mf", "print/x.gcode.3mf"]
+    }
+}
+
+test "the build keeps the report of each print" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        let b = prints_made([Print { name: "a" }, Print { name: "b", printer: "P3" }], [])?.build
+        assert [(x.path.clone(), x.report.printer.clone()) for x in b.prints] == [("print/x-a.3mf", "P"), ("print/x-b.3mf", "P3")]
+    }
+}
+
+test "the report of the first print is the report of the page" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        let .Some(r) = prints_made([Print { name: "b", printer: "P3" }, Print { name: "a" }], [])?.build.print else { assert false }
+        assert r.printer == "P3"
+    }
+}
+
+test "the note of a project has the printer of the print" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        assert prints_made([Print { printer: "P3" }], [])?.files[3].note == "Bambu Studio project for P3"
+    }
+}
+
+test "the stage of the prints shows the time of each print" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        prints_made([Print { name: "a" }, Print { name: "b" }], [])?
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == "[1/1] manifestation with the familiar (Bambu Studio) — 0.0 s  a: fake, 0 h 1 min, 1.0 g; b: fake, 0 h 1 min, 1.0 g\n"
+    }
+}
+
+test "a setting that the print file does not have gives a warning with the name of the file" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        let p = prints_made([Print { name: "a", settings: [("unknown", "1")] }], [])?
+        assert p.build.warnings.len() == 1 && p.build.warnings[0].starts_with("print/x-a.3mf does not have the setting unknown of the incantation")
+    }
+}
+
+test "the pauses of a page are the pauses of its first print" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        let p = print_page("")?
+        let pauses = p.add_prints(mut Progress { total: 1 }, [Print {}], prints_talismans()?, test_trapped())?
+        assert pauses.len() == 1 && pauses[0].z == 6.8
+    }
+}
+
+test "a print without the part of an entrapped item gives a warning" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        let pin = PrintPart { name: "pin", solid: badbloodcad.cube(4.0, 4.0, 4.0)? }
+        let p = prints_made([Print { name: "a", parts: [pin] }], test_trapped())?
+        assert p.build.warnings == ["the print 'a' has no pause for the entrapped nut, because it has no part 'Big Lid'"]
+    }
+}
+
+test "two prints with the same name are an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        assert prints_error([Print { name: "a b" }, Print { name: "A-B" }]) == "the function `prints` makes two prints with the name 'A-B'"
+    }
+}
+
+test "a print whose name has a slash is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        assert prints_error([Print { name: "a/b" }]) == "the print 'a/b' has the character / in its name, and the slicer does not permit it"
+    }
+}
+
+test "a part that is not fully on its plate is an error" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        let plates: Vec<PrintPlate> = [PrintPlate { spots: [PlateSpot { name: "Big Lid", x: 3.0, y: 50.0 }, PlateSpot { name: "pin", x: 50.0, y: 50.0 }] }]
+        assert prints_error([Print { plates }]) == "Big Lid is not fully on plate 1: the bed is 256 x 256 mm"
+    }
+}
+
+test "the bodies of a part count for its position on the plate" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock, badbloodcad.Kernel.Exact, Familiar.Fake } {
+        let (pin, arm) = (badbloodcad.cube(4.0, 4.0, 4.0)?, badbloodcad.cube(40.0, 4.0, 4.0)?)
+        let part = PrintPart { name: "pin", solid: pin, bodies: [PrintBody { name: "arm", solid: arm }] }
+        let plates: Vec<PrintPlate> = [PrintPlate { spots: [PlateSpot { name: "pin", x: 10.0, y: 50.0 }] }]
+        assert prints_error([Print { parts: [part], plates }]) == "pin is not fully on plate 1: the bed is 256 x 256 mm"
+    }
+}
+
+test "an empty field of a print has the value of the rubric" {
+    provide { badbloodcad.Kernel.Exact } {
+        let p = prints_filled(Print {})?
+        assert (p.printer.clone(), p.process.clone(), p.bed_type.clone()) == ("P", "Q", "B")
+    }
+}
+
+test "a print can have its own printer, process, and bed type" {
+    provide { badbloodcad.Kernel.Exact } {
+        let p = prints_filled(Print { printer: "1", process: "2", bed_type: "3" })?
+        assert (p.printer.clone(), p.process.clone(), p.bed_type.clone()) == ("1", "2", "3")
+    }
+}
+
+test "a print without parts has all the talismans" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert [x.name.clone() for x in prints_filled(Print {})?.parts] == ["Big Lid", "pin"]
+    }
+}
+
+test "a print without filaments has the filament of the rubric" {
+    provide { badbloodcad.Kernel.Exact } {
+        let f = prints_filled(Print {})?.filaments
+        assert f.len() == 1 && f[0].profile == "F" && f[0].color == "#010203"
+    }
+}
+
+test "a filament can have its own profile and its own color" {
+    provide { badbloodcad.Kernel.Exact } {
+        let f = prints_filled(Print { filaments: [Filament { name: "a", profile: "G", color: "#ffffff" }] })?.filaments
+        assert f[0].profile == "G" && f[0].color == "#ffffff"
+    }
+}
+
+test "a part without a filament has the first filament of the list, and a mixture can be the first" {
+    provide { badbloodcad.Kernel.Exact } {
+        let filaments: Vec<Filament> = [Filament { name: "mix", mix: [("a", 1.0), ("b", 1.0)] }, Filament { name: "a" }, Filament { name: "b" }]
+        assert prints_filled(Print { filaments })?.parts[0].filament == "mix"
+    }
+}
+
+test "the mixtures come after the other filaments" {
+    provide { badbloodcad.Kernel.Exact } {
+        let filaments: Vec<Filament> = [Filament { name: "mix", mix: [("a", 1.0), ("b", 1.0)] }, Filament { name: "a" }, Filament { name: "b" }]
+        assert [f.name.clone() for f in prints_filled(Print { filaments })?.filaments] == ["a", "b", "mix"]
+    }
+}
+
+test "a modifier with a filament is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert filled_error(Print { parts: [prints_modifier("a", [("wall_loops", "9")])?] }) == "the modifier 'strong' of 'pin' has a filament, and a modifier changes only settings; use `bodies` or `paint`"
+    }
+}
+
+test "a modifier without settings is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert filled_error(Print { parts: [prints_modifier("", [])?] }) == "the modifier 'strong' of 'pin' changes no settings"
+    }
+}
+
+test "two parts with the same file name are an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        let solid = badbloodcad.cube(1.0, 1.0, 1.0)?
+        assert filled_error(Print { name: "p", parts: [PrintPart { name: "a b", solid }, PrintPart { name: "a-b", solid }] }) == "the print 'p' has two parts with the name 'a-b'"
+    }
+}
+
+test "a part without a name is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert filled_error(Print { name: "p", parts: [PrintPart { name: "", solid: badbloodcad.cube(1.0, 1.0, 1.0)? }] }) == "a part of the print 'p' has no name"
+    }
+}
+
+test "a plate with an unknown part is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert filled_error(Print { plates: [PrintPlate { spots: [PlateSpot { name: "nut", x: 1.0, y: 1.0 }] }] }) == "a plate of the print '' has 'nut', but the print has no such part"
+    }
+}
+
+test "a part that is on two plates is an error" {
+    provide { badbloodcad.Kernel.Exact } {
+        let plate = PrintPlate { spots: [PlateSpot { name: "pin", x: 1.0, y: 1.0 }] }
+        assert filled_error(Print { plates: [plate.clone(), plate] }) == "the plates of the print '' have 'pin' two times"
+    }
+}
+
+test "a part without a position is an error if the print has plates" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert filled_error(Print { plates: [PrintPlate { spots: [PlateSpot { name: "pin", x: 1.0, y: 1.0 }] }] }) == "the plates of the print '' have no position for Big Lid"
+    }
+}

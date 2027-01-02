@@ -6,11 +6,21 @@ priv const DOCKER_PROFILES: str = "/opt/bambu/squashfs-root/resources/profiles"
 
 /// Read all the profiles of the slicer.
 pub fn SlicerProgram.presets(p: SlicerProgram) -> grimoire.Presets needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { grimoire.Error } {
-    let root = if p.profiles.is_empty() { p.find_profiles()? } else { p.profiles.clone() }
+    let root = p.profile_folder()?
     let out = grimoire.Presets.new(p.slicer.label, if p.slicer.key == "bambu" { "" } else { " --familiar ${p.slicer.key}" })
     for kind in grimoire.PRESET_KINDS { let _: Option<()> = try add_presets(mut out, kind, "$root/${p.slicer.vendor}/$kind") }
     if out.is_empty() { fail grimoire.Error { message: "$root: no ${p.slicer.vendor} profiles" } }
     out
+}
+
+/// True if the slicer has the profile of a printer. The name of the file is the name of the printer, so this is faster than `presets`.
+pub fn SlicerProgram.has_printer(p: SlicerProgram, printer: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let .Ok(root) = try p.profile_folder() else { return false }
+    grimoire.is_file("$root/${p.slicer.vendor}/machine/$printer.json")
+}
+
+priv fn SlicerProgram.profile_folder(p: SlicerProgram) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { grimoire.Error } {
+    if p.profiles.is_empty() { p.find_profiles()? } else { p.profiles.clone() }
 }
 
 priv fn add_presets(mut out: grimoire.Presets, kind: str, folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -27,7 +37,7 @@ priv fn SlicerProgram.find_profiles(p: SlicerProgram) -> str needs { std.sys.Env
     match p.backend {
         .Docker => p.image_profiles()?,
         .Flatpak => {
-            let place = std.text.trim(run_words(["flatpak", "info", "--show-location", p.slicer.flatpak.clone()], "", 60)?.out_text()).clone()
+            let place = std.text.trim(run_words([program_path("flatpak"), "info", "--show-location", p.slicer.flatpak.clone()], "", 60)?.out_text()).clone()
             p.profiles_near(["$place/files"]) ?? fail grimoire.Error { message: "no ${p.slicer.label} profiles in $place/files/${p.slicer.profiles}" }
         }
         .Native => {
@@ -52,7 +62,7 @@ priv fn SlicerProgram.profiles_near(p: SlicerProgram, roots: Vec<str>) -> Option
 
 /// Copy the profiles out of the Docker image one time, to a folder with the number of the image.
 priv fn SlicerProgram.image_profiles(p: SlicerProgram) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { grimoire.Error } {
-    let image = run_words(["docker", "image", "inspect", "-f", "{{.Id}}", p.image.clone()], "", 60)?
+    let image = run_words([program_path("docker"), "image", "inspect", "-f", "{{.Id}}", p.image.clone()], "", 60)?
     if !image.is_good() { fail grimoire.Error { message: "the Docker image ${p.image} is not on this computer: run docker pull ${p.image}" } }
     let target = profile_cache(user_folder("XDG_CACHE_HOME", ".cache"), image.out_text())
     if std.sys.Fs.exists("$target/${p.slicer.vendor}") ?? false { return target }
@@ -192,5 +202,13 @@ priv fn profiles_near_program(backend: Backend) -> bool needs { std.sys.Env, std
 test "only the native backend uses the profiles near the program" {
     provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
         assert profiles_near_program(.Native)? && !profiles_near_program(.Docker)? && !profiles_near_program(.Flatpak)?
+    }
+}
+
+test "the slicer has a printer only if there is a profile with its name" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Test, std.sys.SystemProcess } {
+        write_test_file("/p/BBL/machine/Printer A.json", "{}")?
+        let p = SlicerProgram { profiles: "/p", ..test_program(.Native, "bambu")? }
+        assert p.has_printer("Printer A") && !p.has_printer("Printer B")
     }
 }

@@ -150,7 +150,7 @@ The DXF outlines of the talismans.
 
 ## [manifestation]
 
-The print files from the familiar (the slicer).
+The print files from the familiar (the slicer). If the incantation has the function `prints`, these values are the default values of its prints. See [The prints](prints.md).
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |

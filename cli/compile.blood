@@ -16,7 +16,7 @@ priv fn plan_of(rubric: grimoire.Rubric, sources: Vec<grimoire.ChapterFile>, nam
     let text = ""
     for s in sources { if s.path == file { text = s.text.clone() } }
     if !has_function(text, "talismans") { fail grimoire.Error { message: "$file: the incantation must have the function `pub fn talismans()`" } }
-    Plan { namespace_name: name.clone(), has_ritual: has_function(text, "ritual"), has_figures: has_function(text, "figures"), axes: rubric.aspects.clone(), is_exact: rubric.chapter.is_exact }
+    Plan { namespace_name: name.clone(), has_ritual: has_function(text, "ritual"), has_figures: has_function(text, "figures"), has_prints: has_function(text, "prints"), axes: rubric.aspects.clone(), is_exact: rubric.chapter.is_exact }
 }
 
 /// Cast a chapter on the real disk with the real compiler, and give the error, or an empty text. `body` is the code of
@@ -203,3 +203,7 @@ test "a chapter with a function that calls itself too many times gives a message
         assert message.contains("calls itself too many times") || message.contains("trap")
     }
 }
+
+test "an incantation with the function `prints` has prints" { assert plan_in_test("pub fn talismans() {}\npub fn prints() {}")?.has_prints }
+
+test "an incantation without the function `prints` has no prints" { assert !plan_in_test("pub fn talismans() {}\n")?.has_prints }

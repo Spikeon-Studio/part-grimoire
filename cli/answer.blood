@@ -25,11 +25,11 @@ priv fn do_question(line: str, scratch: str) -> str needs { std.sys.Env, std.sys
     if q.ask == "pdf" { return std.json.encode(make_pdf("$scratch/guide")) }
     if q.ask == "bed" {
         let .Ok(order) = try std.json.decode<grimoire.BedOrder>(q.data.encode()) else { fail grimoire.Error { message: "wrong order for the bed" } }
-        return std.json.encode(find_slicer(order.slicer, 600)?.presets()?.bed(order.printer)?)
+        return std.json.encode(slicer_for(order.slicer, order.printer, 600)?.presets()?.bed(order.printer)?)
     }
     if q.ask != "print" { fail grimoire.Error { message: "there is no question '${q.ask}'" } }
     let .Ok(order) = try std.json.decode<grimoire.PrintOrder>(q.data.encode()) else { fail grimoire.Error { message: "wrong order $line" } }
-    std.json.encode(find_slicer(order.slicer, order.timeout)?.manifest(order, scratch)?)
+    std.json.encode(slicer_for(order.slicer, order.printer, order.timeout)?.manifest(order, scratch)?)
 }
 
 /// Make a false slicer in `folder`, and use it as Bambu Studio. `more` goes to the end of the settings. For the tests.

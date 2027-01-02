@@ -331,6 +331,7 @@ The plugin is in [`claude/`](https://github.com/Spikeon-Studio/part-grimoire/tre
 | [Fasteners](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/fasteners.md) | Screws, nuts, washers, and inserts, and the holes that install them |
 | [Interfaces](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/interfaces.md) | Connection shapes from STEP remix files, for example the Multiboard rails, and plugins for your own |
 | [The familiar](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/familiar.md) | Bambu Studio and Anycubic Slicer Next: backends, profiles, and print settings |
+| [The prints](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/prints.md) | The function `prints()`: more filaments, modifiers, bodies, mixed filaments, and plates |
 | [The guide](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/guide.md) | The assembly guide as a PDF file: part numbers, warnings, wires, figures, and more pages |
 | [The page](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/page.md) | The outputs, the glyphs, the colophon, and the seal |
 | [Rubric reference](https://github.com/Spikeon-Studio/part-grimoire/blob/main/docs/rubric.md) | Each table and key, with its type and default |

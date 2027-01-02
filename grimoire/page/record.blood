@@ -12,6 +12,15 @@ pub struct Build {
     pub cameras: Vec<(str, ViewSpec)> = []
     /// What the slicer made.
     pub print: Option<PrintReport> = .None
+    /// The print files of the function `prints`. The first one is also in `print`.
+    pub prints: Vec<PrintMade> = []
+}
+
+/// The print files of one print of the function `prints`.
+pub struct PrintMade {
+    /// The path of the project in the page.
+    pub path: str
+    pub report: PrintReport
 }
 
 /// The text of `build.json`.
@@ -20,12 +29,15 @@ pub fn record_text(b: Build, files: Vec<PageFile>) -> str fails { std.json.Bad }
     let sums = [(f.path.clone(), std.json.encode(md5_text(f.bytes))) for f in files]
     let cameras = [(c.0.clone(), camera_text(c.1)) for c in b.cameras]
     let variant = [(e.key.clone(), json_value(e.value)) for e in b.aspect.values]
-    pretty_json(json_object([
+    let out: Vec<(str, str)> = [
         ("name", std.json.encode(c.name)), ("version", std.json.encode(c.version)), ("variant", json_object(variant)),
         ("build_hash", std.json.encode(b.seal)), ("author", std.json.encode(c.author)), ("license", std.json.encode(c.license)),
         ("part-grimoire", std.json.encode(VERSION)), ("auto", std.json.encode(b.rubric.scrying.auto)), ("cameras", json_object(cameras)),
         ("warnings", std.json.encode(b.warnings)), ("slice", if b.print is .Some(p) { p.record() } else { "null" }), ("files", json_object(sums)),
-    ]))?
+    ]
+    // a page without the function `prints` has the same record as before
+    if !b.prints.is_empty() { out.push(("prints", json_object([(p.path.clone(), p.report.record()) for p in b.prints]))) }
+    pretty_json(json_object(out))?
 }
 
 /// The camera of a picture as JSON text. All its numbers have a point, as in the Python version.
@@ -140,3 +152,16 @@ test "a decimal number of an axis is a JSON number with a point" { assert json_v
 test "`true` and `false` of an axis are the same words in JSON" { assert json_value(.Bool(true)) == "true" && json_value(.Bool(false)) == "false" }
 
 test "a list is not a value of an axis, so it is `null` in JSON" { assert json_value(.Array([.Int(1)])) == "null" }
+
+/// The record of a build with two prints. For the tests.
+priv fn record_prints() -> str fails { Error, toml.Error, std.json.Bad } {
+    let report = PrintReport { backend: "fake", filaments: [FilamentUse { name: "black", grams: 1.5 }], changes: 4, times: .Some(SliceTimes { seconds: 60.0, grams: 1.5, plates: 1 }), layers: Layers { first: 0.2, height: 0.2 } }
+    record_text(Build { prints: [PrintMade { path: "print/a.3mf", report: report.clone() }, PrintMade { path: "print/b.3mf", report }], ..record_build()? }, [])?
+}
+
+test "the build record has the filaments and their changes for each print" {
+    let text = std.json.encode(Fields.parse(std.bytes.of_str(record_prints()?)[..], "x")?)
+    for name in ["a", "b"] { assert text.contains("\"print/$name.3mf\":{\"seconds\":60.0,\"time\":\"0 h 1 min\",\"grams\":1.5,\"plates\":1,\"each\":[],\"filaments\":[{\"name\":\"black\",\"grams\":1.5}],\"filament_changes\":4}") }
+}
+
+test "the build record of a page without the function `prints` has no key `prints`" { assert !record_text(record_build()?, [])?.contains("\"prints\"") }

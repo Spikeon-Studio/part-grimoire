@@ -73,6 +73,7 @@ The demo example has the same structure, with four screws:
 | `talismans([aspect])` | Yes | The printed parts, each with its name, in their assembled positions |
 | `ritual(parts[, aspect])` | No | Each item in its assembled position, and the rites |
 | `figures(parts[, aspect])` | No | Pictures with labels for [the guide](guide.md#figures), each with its name. The cast calls it only if the rubric has a `[guide]` table. |
+| `prints(parts[, aspect])` | No | [The print files](prints.md) with two or more filaments, modifiers, or settings for one part. Without it, the rubric makes the print file. |
 
 - If the rubric has `[aspects]`, write a `pub struct Aspect` with one field for each axis. The cast makes one page for each value. The rubric sets the type of the field: `[16.0, 22.0]` and `[16, 22.5]` give `f64`, `[16, 22]` gives `i64`, `["a", "b"]` gives `str`, and `[true, false]` gives `bool`. For a dimension, write a decimal point in the rubric and use `f64`.
 
@@ -80,7 +81,7 @@ The demo example has the same structure, with four screws:
 
 *The cable-clip example has three aspects. The cast writes one page for each.*
 
-- If the rubric has no `[aspects]`, the functions are `talismans()`, `ritual(parts)`, and `figures(parts)`.
+- If the rubric has no `[aspects]`, the functions are `talismans()`, `ritual(parts)`, `figures(parts)`, and `prints(parts)`.
 - Write `needs` and `fails` as the functions use them. A function that makes a solid has `needs { badbloodcad.Kernel }` and `fails { badbloodcad.Error }`. A function that uses `grimoire` has `fails { grimoire.Error }`. If it does the two, write `fails { grimoire.Error, badbloodcad.Error }`.
 - If there is no `ritual`, the assembly is all the talismans, with no rites.
 

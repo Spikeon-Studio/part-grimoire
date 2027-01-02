@@ -1,0 +1,330 @@
+/// Add the bodies, the modifiers, the filaments, and the settings of the parts to a print project.
+///
+/// The slicer makes a project with one mesh for each part. An object of the main model has its meshes as `<component>` elements, and each
+/// one has a transform. The settings of the model have a `<part>` element for each mesh.
+namespace grimoire
+
+/// The contents of the files of one part of an order.
+pub struct ObjectFiles {
+    /// The mesh of the STL file.
+    pub mesh: badbloodcad.Mesh
+    /// The filament of each triangle of the mesh, or nothing.
+    pub paint: Vec<u8> = []
+    /// The mesh of each body as XML.
+    pub bodies: Vec<Vec<u8>> = []
+}
+
+/// The files of a part whose STL file is `stl`.
+pub fn object_files(name: str, stl: Vec<u8>, paint: Vec<u8>, bodies: Vec<Vec<u8>>) -> ObjectFiles fails { Error } {
+    let .Ok(mesh) = try badbloodcad.read_stl(stl) else { fail Error { message: "$name is not a correct STL file" } }
+    ObjectFiles { mesh, paint: paint.clone(), bodies: bodies.clone() }
+}
+
+/// A file as text.
+pub fn PrintFile.text(f: PrintFile, path: str) -> str fails { Error } { std.text.from_utf8_lossy(f.bytes(path)?[..]) }
+
+/// Add the data of each part. `files` has the files of each item of `objects`.
+pub fn PrintFile.add_objects(mut f: PrintFile, objects: Vec<OrderObject>, files: Vec<ObjectFiles>) fails { Error } {
+    let _ = f.trim_object_settings()?
+    let settings = print_settings(f)?
+    let root = parse_xml(f.bytes(MODEL_SETTINGS)?[..], MODEL_SETTINGS)?
+    let main = f.text(MAIN_MODEL)?
+    let known = read_model(std.bytes.of_str(main)[..], MAIN_MODEL)?
+    let id = f.largest_id()?
+    for i in 0..objects.len() {
+        let o = objects[i]
+        let .Some(k) = root.children.find_index({ e => e.name == "object" && (e.metadata("name") ?? "") == o.file }) else {
+            fail Error { message: "the slicer did not put ${o.file} in the print project" }
+        }
+        let owner = root.children[k].get("id") ?? ""
+        let parts: Vec<Part> = if known.objects.find({ x => x.id == owner }) is .Some(x) { x.parts.clone() } else { [] }
+        if parts.len() != 1 { fail Error { message: "the slicer made ${parts.len()} meshes from ${o.file}, and part-grimoire needs 1" } }
+        let path = std.text.trim_matches(parts[0].path, "/").clone()
+        let model = f.text(path)?
+        let made = read_model(std.bytes.of_str(model)[..], path)?
+        if made.objects.len() != 1 { fail Error { message: "the file $path of the slicer has ${made.objects.len()} meshes, and part-grimoire needs 1" } }
+        let move_by = mesh_move(files[i].mesh, made.objects[0].mesh, !files[i].paint.is_empty(), o.file)?
+        let place = combined(move_by, parts[0].place)
+        if !files[i].paint.is_empty() { model = with_paint(model, files[i].paint)? }
+        check_part_settings(o.settings, settings, true, o.file)?
+        set_metadata(mut root.children[k], "extruder", "${o.filament}")
+        for key in o.settings.keys() { set_metadata(mut root.children[k], key, o.settings.text_of(key) ?? "") }
+        let (meshes, links) = ("", "")
+        for j in 0..o.bodies.len() {
+            let b = o.bodies[j]
+            check_part_settings(b.settings, settings, false, "${o.file}/${b.name}")?
+            id += 1
+            let mesh = std.text.from_utf8_lossy(files[i].bodies[j][..])
+            meshes.push("<object id=\"$id\" type=\"model\">$mesh</object>\n")
+            links.push("<component p:path=\"/$path\" objectid=\"$id\" transform=\"${transform_text(place)}\"/>\n")
+            root.children[k].children.push(part_element(b, id, place, mesh.split("<triangle ").len() - 1))
+        }
+        f.put(path, std.bytes.of_str(with_text_before(model, "</resources>", "", meshes, path)?)[..])?
+        main = with_text_before(main, "</components>", "<object id=\"$owner\"", links, MAIN_MODEL)?
+    }
+    f.put(MAIN_MODEL, std.bytes.of_str(main)[..])?
+    f.put(MODEL_SETTINGS, std.bytes.of_str(root.file())[..])?
+}
+
+/// The transform as the text of a 3MF file.
+priv fn transform_text(t: Transform) -> str { std.text.join([if i < 9 { general(t.n[i]) } else { short(t.n[i]) } for i in 0..12u64], " ") }
+
+/// The largest number of an object in all the models of the file. Each number must be different.
+priv fn PrintFile.largest_id(f: PrintFile) -> u64 fails { Error } {
+    let out: u64 = 0
+    for path in f.names() {
+        if !path.ends_with(".model") { continue }
+        let pieces = f.text(path)?.split("<object id=\"")
+        for p in pieces[1..] { out = std.num.max(out, std.num.parse_u64(p[..std.text.find(p, "\"") ?? 0]) ?? 0) }
+    }
+    out
+}
+
+/// Put a text before the first `mark` after `from`.
+priv fn with_text_before(text: str, mark: str, from: str, more: str, path: str) -> str fails { Error } {
+    let start = std.text.find(text, from) ?? text.len()
+    let at = std.text.find_from(text, mark, start) ?? fail Error { message: "the file $path of the slicer has no $mark" }
+    "${text[..at]}$more${text[at..]}"
+}
+
+/// How much the slicer moved a mesh. The slicer puts the middle of each mesh at the origin. Each triangle must be at its position in the
+/// STL file. Without a paint, the order of the triangles is not important.
+priv fn mesh_move(stl: badbloodcad.Mesh, made: badbloodcad.Mesh, is_painted: bool, name: str) -> Transform fails { Error } {
+    let (a, b) = (mesh_box(stl), mesh_box(made))
+    let by = [b[i] - a[i] for i in 0..3u64]
+    let is_same_size = [3u64, 4, 5].all({ i => std.f64.abs(b[i] - a[i] - by[i - 3]) < SAME_POINT })
+    if !is_same_size || (is_painted && !has_same_corners(stl, made, by)) { fail Error { message: "the slicer changed the mesh of $name, so part-grimoire can not add its bodies and its filaments" } }
+    Transform { n: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, by[0], by[1], by[2]] }
+}
+
+/// The largest error of a point in mm.
+priv const SAME_POINT: f64 = 1e-3
+
+priv fn has_same_corners(a: badbloodcad.Mesh, b: badbloodcad.Mesh, by: Vec<f64>) -> bool {
+    if a.triangles.len() != b.triangles.len() { return false }
+    for i in 0..a.triangles.len() {
+        for k in 0..3u64 { if std.f64.abs(a.points[3 * a.triangles[i] + k] + by[k] - b.points[3 * b.triangles[i] + k]) > SAME_POINT { return false } }
+    }
+    true
+}
+
+/// The smallest x, y, and z of a mesh, and then the largest x, y, and z.
+priv fn mesh_box(m: badbloodcad.Mesh) -> [f64; 6] {
+    let out = [std.f64.INFINITY, std.f64.INFINITY, std.f64.INFINITY, std.f64.NEG_INFINITY, std.f64.NEG_INFINITY, std.f64.NEG_INFINITY]
+    for i in 0..m.points.len() {
+        out[i % 3] = std.f64.min(out[i % 3], m.points[i])
+        out[3 + i % 3] = std.f64.max(out[3 + i % 3], m.points[i])
+    }
+    out
+}
+
+/// The settings that the slicer uses only for a complete part. On a body or a modifier, it ignores them and shows no message.
+priv const PART_ONLY: [str; 11] = ["layer_height", "adaptive_layer_height", "brim_", "support_", "enable_support", "tree_support_", "raft_", "seam_position", "elefant_foot_compensation", "xy_hole_compensation", "xy_contour_compensation"]
+
+/// Make sure that the slicer knows each setting, and that it can use the setting for this item.
+priv fn check_part_settings(settings: Fields, project: Fields, is_part: bool, name: str) fails { Error } {
+    for key in settings.keys() {
+        if key == "wall_generator" && settings.text_of(key) != .Some(WALLS) { fail Error { message: "$name: each print file uses the wall generator 'arachne'; remove wall_generator" } }
+        if project.get(key) is .None { fail Error { message: "$name: the slicer has no setting ${quoted(key)}" } }
+        if !is_part && PART_ONLY.any({ k => key == k || (k.ends_with("_") && key.starts_with(k)) }) {
+            fail Error { message: "$name: the setting ${quoted(key)} is only for a complete part, and the slicer ignores it for a body or a modifier" }
+        }
+    }
+}
+
+priv fn metadata_element(key: str, value: str) -> Element { Element { name: "metadata", attributes: [("key", key.clone()), ("value", value.clone())] } }
+
+/// Set the value of a key. A new key comes after the last key of the element.
+priv fn set_metadata(mut e: Element, key: str, value: str) {
+    let at: u64 = 0
+    for i in 0..e.children.len() {
+        if e.children[i].is_metadata(key) {
+            e.children[i].set("value", value)
+            return
+        }
+        if e.children[i].name == "metadata" { at = i + 1 }
+    }
+    let _ = try e.children.insert(at, metadata_element(key, value))
+}
+
+/// The element of a body or a modifier in the settings of the model.
+priv fn part_element(b: OrderBody, id: u64, place: Transform, triangles: u64) -> Element {
+    let n = place.n
+    let matrix = "${std.text.join([general(rounded(n[3 * (i % 4) + i / 4], 5)) for i in 0..12u64], " ")} 0 0 0 1"
+    let out = Element { name: "part", attributes: [("id", "$id"), ("subtype", if b.is_modifier { "modifier_part" } else { "normal_part" })] }
+    out.children = [metadata_element("name", b.name), metadata_element("matrix", matrix)]
+    // a modifier with the filament 0 does not change the filament of the part
+    if b.is_modifier || b.filament > 0 { out.children.push(metadata_element("extruder", "${b.filament}")) }
+    for key in b.settings.keys() { out.children.push(metadata_element(key, b.settings.text_of(key) ?? "")) }
+    let counts: Vec<(str, str)> = [("face_count", "$triangles")]
+    for k in ["edges_fixed", "degenerate_facets", "facets_removed", "facets_reversed", "backwards_edges"] { counts.push((k.clone(), "0")) }
+    out.children.push(Element { name: "mesh_stat", attributes: counts })
+    out
+}
+
+/// The object `a.stl` on a plate 1 and the object `b.stl` on a plate 2, as the slicer makes them. Each one is a block of 10 mm. For the tests.
+priv fn parts_file() -> PrintFile fails { Error } {
+    let identity = "1 0 0 0 1 0 0 0 1"
+    let main = "<model xmlns:p=\"p\"><resources><object id=\"2\" type=\"model\"><components><component p:path=\"/3D/Objects/a.model\" objectid=\"1\" transform=\"$identity 0 0 1\"/></components></object><object id=\"4\" type=\"model\"><components><component p:path=\"/3D/Objects/b.model\" objectid=\"3\" transform=\"$identity 0 0 0\"/></components></object></resources><build><item objectid=\"2\" transform=\"$identity 50 40 0\"/><item objectid=\"4\" transform=\"$identity 170 40 0\"/></build></model>"
+    let object = "<object id=\"2\"><metadata key=\"name\" value=\"a.stl\"/><metadata key=\"extruder\" value=\"1\"/><part id=\"1\" subtype=\"normal_part\"/></object><object id=\"4\"><metadata key=\"name\" value=\"b.stl\"/><metadata key=\"extruder\" value=\"1\"/><part id=\"3\" subtype=\"normal_part\"/></object>"
+    let plates = std.text.join(["<plate><metadata key=\"plater_id\" value=\"$k\"/><metadata key=\"plater_name\" value=\"\"/><model_instance><metadata key=\"object_id\" value=\"${2 * k}\"/></model_instance></plate>" for k in 1..=2u64], "")
+    test_print_file([
+        (MAIN_MODEL, main), (MODEL_SETTINGS, "<config>$object$plates</config>"),
+        ("3D/Objects/a.model", "<model><resources><object id=\"1\" type=\"model\">${block_xml(10.0)}</object></resources></model>"),
+        ("3D/Objects/b.model", "<model><resources><object id=\"3\" type=\"model\">${block_xml(10.0)}</object></resources></model>"),
+        (PROJECT_SETTINGS, "{\"wall_loops\": \"2\", \"brim_type\": \"auto\", \"layer_height\": \"0.2\", \"wall_generator\": \"arachne\", \"fan\": [\"1\"], \"density\": [\"1.2\"], \"different_settings_to_system\": [\"wall_generator\", \"\", \"\"]}"),
+    ])?
+}
+
+/// A block of 10 mm whose corner in the STL file is at x = 5 mm. For the tests.
+priv fn parts_files(paint: Vec<u8>, bodies: Vec<Vec<u8>>) -> ObjectFiles { ObjectFiles { mesh: test_block(10.0, 5.0), paint: paint.clone(), bodies: bodies.clone() } }
+
+/// The part `a.stl` with these bodies. For the tests.
+priv fn parts_object(bodies: Vec<OrderBody>, settings: str) -> OrderObject fails { Error } { OrderObject { file: "a.stl", filament: 2, settings: test_fields(settings)?, paint: "", bodies: bodies.clone() } }
+
+/// The body `core` with the filament 3, and the modifier `strong` with 10 walls. For the tests.
+priv fn parts_bodies() -> Vec<OrderBody> fails { Error } {
+    [OrderBody { name: "core", file: "a-1.xml", is_modifier: false, filament: 3, settings: Fields.new() }, OrderBody { name: "strong", file: "a-2.xml", is_modifier: true, filament: 0, settings: test_fields("{\"wall_loops\": \"10\"}")? }]
+}
+
+/// The print file with the two bodies of `parts_bodies`. Each one is a block of 4 mm with its corner at x = 7 mm. For the tests.
+priv fn parts_example() -> PrintFile fails { Error } {
+    let f = parts_file()?
+    let small = mesh_xml(test_block(4.0, 7.0))
+    f.add_objects([parts_object(parts_bodies()?, "{\"wall_loops\": \"3\"}")?], [parts_files([], [small.clone(), small])])?
+    f
+}
+
+/// The element of `a.stl` in the settings of the model of `parts_example`. For the tests.
+priv fn parts_element() -> Element fails { Error } { parse_xml(parts_example()?.bytes(MODEL_SETTINGS)?[..], "x")?.children[0].clone() }
+
+/// The error for the part `a.stl` with these settings, or `ok`. For the tests.
+priv fn parts_message(settings: str, body: str) -> str fails { Error } {
+    let b = OrderBody { name: "core", file: "a-1.xml", is_modifier: false, filament: 0, settings: test_fields(body)? }
+    let f = parts_file()?
+    error_message(try f.add_objects([parts_object([b], settings)?], [parts_files([], [mesh_xml(test_block(4.0, 7.0))])]))
+}
+
+test "a body keeps its position in the part" {
+    let m = parts_example()?.meshes()?[0].1
+    // the block starts at x = 50 mm on the plate and at x = 5 mm in the STL file, and the body starts at x = 7 mm
+    assert m.points[24..27] == [52.0, 40.0, 1.0]
+}
+
+test "a body has a number that no other object has" {
+    let ids = [p.get("id") ?? "" for p in parts_element()?.children if p.name == "part"]
+    assert ids == ["1", "5", "6"]
+}
+
+test "the settings of the model have the kind of each body" {
+    let kinds = [p.get("subtype") ?? "" for p in parts_element()?.children if p.name == "part"]
+    assert kinds == ["normal_part", "normal_part", "modifier_part"]
+}
+
+test "a body has its name, its filament, and its settings" {
+    let parts = [p.clone() for p in parts_element()?.children if p.name == "part"]
+    assert parts[1].metadata("name") == .Some("core") && parts[1].metadata("extruder") == .Some("3")
+    assert parts[2].metadata("name") == .Some("strong") && parts[2].metadata("wall_loops") == .Some("10")
+}
+
+test "a modifier does not change the filament of the part" {
+    let parts = [p.clone() for p in parts_element()?.children if p.name == "part"]
+    assert parts[2].metadata("extruder") == .Some("0")
+}
+
+test "a body without a filament has no filament in the settings of the model" {
+    let b = OrderBody { name: "x", file: "x", is_modifier: false, filament: 0, settings: Fields.new() }
+    assert part_element(b, 5, NO_TRANSFORM, 12).metadata("extruder") is .None
+}
+
+test "the matrix of a body has its move in the last column" {
+    let b = OrderBody { name: "x", file: "x", is_modifier: false, filament: 0, settings: Fields.new() }
+    assert part_element(b, 5, transform_of("1 0 0 0 1 0 0 0 1 2 3 4"), 12).metadata("matrix") == .Some("1 0 0 2 0 1 0 3 0 0 1 4 0 0 0 1")
+}
+
+test "a body has the quantity of its triangles" {
+    let b = OrderBody { name: "x", file: "x", is_modifier: false, filament: 0, settings: Fields.new() }
+    let e = part_element(b, 5, NO_TRANSFORM, 12)
+    assert e.children[e.children.len() - 1].get("face_count") == .Some("12")
+}
+
+test "a part has its filament and its settings" { assert parts_element()?.metadata("extruder") == .Some("2") && parts_element()?.metadata("wall_loops") == .Some("3") }
+
+test "a part without data does not change" {
+    let all = parse_xml(parts_example()?.bytes(MODEL_SETTINGS)?[..], "x")?
+    assert all.children[1].metadata("extruder") == .Some("1")
+}
+
+test "the paint of a part is in its model" {
+    let f = parts_file()?
+    let paint: Vec<u8> = Vec.filled(12, 0)
+    paint[3] = 2
+    f.add_objects([parts_object([], "{}")?], [parts_files(paint, [])])?
+    assert f.text("3D/Objects/a.model")?.split("paint_color=").len() == 2
+}
+
+test "a part that the slicer did not put in the project is an error" {
+    let f = parts_file()?
+    let o = OrderObject { file: "c.stl", ..parts_object([], "{}")? }
+    assert error_message(try f.add_objects([o], [parts_files([], [])])) == "the slicer did not put c.stl in the print project"
+}
+
+test "a part whose size is different in the project is an error" {
+    let f = parts_file()?
+    let files = ObjectFiles { mesh: test_block(11.0, 0.0), ..parts_files([], []) }
+    assert error_message(try f.add_objects([parts_object([], "{}")?], [files])) == "the slicer changed the mesh of a.stl, so part-grimoire can not add its bodies and its filaments"
+}
+
+test "a painted part with a different sequence of triangles is an error" {
+    let (a, b) = (test_block(10.0, 0.0), test_block(10.0, 0.0))
+    b.triangles[0] = 2
+    b.triangles[1] = 0
+    assert (try mesh_move(a, b, true, "a")) is .Err(_) && (try mesh_move(a, b, false, "a")) is .Ok(_)
+}
+
+test "a part with a different quantity of triangles does not have the same corners" {
+    let b = test_block(10.0, 0.0)
+    b.triangles.truncate(33)
+    assert !has_same_corners(test_block(10.0, 0.0), b, [0.0, 0.0, 0.0])
+}
+
+test "a setting that the slicer does not know is an error for a part" { assert parts_message("{\"wall_loop\": \"3\"}", "{}")? == "a.stl: the slicer has no setting 'wall_loop'" }
+
+test "a setting that the slicer does not know is an error for a body" { assert parts_message("{}", "{\"wall_loop\": \"3\"}")? == "a.stl/core: the slicer has no setting 'wall_loop'" }
+
+test "a part can have its own layer height and its own brim" { assert parts_message("{\"layer_height\": \"0.1\", \"brim_type\": \"no_brim\"}", "{}")? == "ok" }
+
+test "a body can not have its own layer height" {
+    assert parts_message("{}", "{\"layer_height\": \"0.1\"}")? == "a.stl/core: the setting 'layer_height' is only for a complete part, and the slicer ignores it for a body or a modifier"
+}
+
+test "a body can not have its own brim" { assert parts_message("{}", "{\"brim_type\": \"no_brim\"}")?.contains("is only for a complete part") }
+
+test "a part with a classic wall generator is an error" {
+    assert parts_message("{\"wall_generator\": \"classic\"}", "{}")? == "a.stl: each print file uses the wall generator 'arachne'; remove wall_generator"
+}
+
+test "a part can name Arachne as its wall generator" { assert parts_message("{\"wall_generator\": \"arachne\"}", "{}")? == "ok" }
+
+test "a new key comes after the keys that are there" {
+    let e = test_xml("<object><metadata key=\"name\" value=\"a\"/><part/></object>")?
+    set_metadata(mut e, "wall_loops", "3")
+    assert e.children[1].is_metadata("wall_loops") && e.children[2].name == "part"
+}
+
+test "a new value replaces the value of a key" {
+    let e = test_xml("<object><metadata key=\"name\" value=\"a\"/></object>")?
+    set_metadata(mut e, "name", "b")
+    assert e.metadata("name") == .Some("b") && e.children.len() == 1
+}
+
+test "a text goes before the first mark after its start" { assert with_text_before("<a/><x><a/>", "<a/>", "<x>", "NEW", "f")? == "<a/><x>NEW<a/>" }
+
+test "a model without the mark is an error" { assert error_message(try with_text_before("<x>", "<a/>", "", "NEW", "f")) == "the file f of the slicer has no <a/>" }
+
+test "a file that is not an STL file is an error" { assert error_message(try object_files("a.stl", [1, 2], [], [])) == "a.stl is not a correct STL file" }
+
+test "the files of a part have the mesh of the STL file, the paint, and the bodies" {
+    let f = object_files("a.stl", badbloodcad.stl_bytes(test_block(10.0, 0.0)), [1], [[2]])?
+    assert f.mesh.triangle_count() == 12 && f.paint == [1] && f.bodies == [[2]]
+}

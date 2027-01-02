@@ -1,0 +1,106 @@
+/// The settings of the filaments of a print.
+namespace grimoire
+
+/// The settings file of each filament. The slicer reads the profile of the first component for a mixture.
+pub fn filament_settings(presets: Presets, order: PrintOrder) -> Vec<Fields> fails { Error } {
+    let out: Vec<Fields> = []
+    for f in order.filaments {
+        let base = first_component(f, order.filaments)?
+        let s = presets.full("filament", presets.pick("filament", base.profile, order.printer)?)?
+        s.set_text("from", "system")
+        for key in base.settings.keys() { s.set_same(key, base.settings.text_of(key) ?? "") }
+        for key in ["filament_colour", "default_filament_colour"] { s.set_texts(key, [f.color.clone()]) }
+        only_for(mut s, order.printer)
+        out.push(s)
+    }
+    out
+}
+
+/// The filament itself, or the first component of a mixture.
+priv fn first_component(f: OrderFilament, all: Vec<OrderFilament>) -> OrderFilament fails { Error } {
+    if f.mix.is_empty() { return f.clone() }
+    let k = f.mix[0].filament
+    if k < 1 || k > all.len() || !all[k - 1].mix.is_empty() { fail Error { message: "the mixture ${quoted(f.name)} has a wrong filament $k" } }
+    all[k - 1].clone()
+}
+
+/// The settings of the project for the mixtures. Without a mixture, there are none.
+priv fn mix_settings(filaments: Vec<OrderFilament>) -> Fields {
+    let out = Fields.new()
+    if filaments.all({ f => f.mix.is_empty() }) { return out }
+    out.set_texts("filament_is_mixed", [if f.mix.is_empty() { "0" } else { "1" } for f in filaments])
+    out.set_texts("filament_mixed_components", [std.text.join(["${m.filament}" for m in f.mix], ",") for f in filaments])
+    out.set_texts("filament_mixed_sublayer_ratios", [std.text.join([general(rounded(m.ratio, 4)) for m in f.mix], ",") for f in filaments])
+    out.set_text("enable_mixed_color_sublayer", "1")
+    out
+}
+
+/// The changed settings in the form of the slicer: one text for the process, for each filament, and for the machine.
+priv fn changed_settings(process: str, filaments: Vec<OrderFilament>) -> Vec<str> fails { Error } {
+    let out: Vec<str> = [process.clone()]
+    for f in filaments {
+        let keys = first_component(f, filaments)?.settings.keys()
+        keys.sort()
+        out.push(std.text.join(keys, ";"))
+    }
+    out.push("")
+    out
+}
+
+/// A yellow filament with a setting, a black filament, and a mixture of them. For the tests.
+priv fn test_filaments() -> Vec<OrderFilament> fails { Error } {
+    let yellow = OrderFilament { name: "yellow", profile: "Brand PLA @A", color: "#FFD400", settings: test_fields("{\"fan\": \"7\", \"density\": \"1.3\"}")? }
+    let black = OrderFilament { name: "black", profile: "Brand PLA @B", color: "#000000", settings: Fields.new() }
+    let shade = OrderFilament { name: "shade", color: "#AC8F00", mix: [MixPart { filament: 1, ratio: 0.67 }, MixPart { filament: 2, ratio: 0.33 }], ..black.clone() }
+    [yellow, black, shade]
+}
+
+/// The settings of the filaments of `test_filaments` for the printer A. For the tests.
+priv fn filaments_example() -> Vec<Fields> fails { Error } {
+    let p = test_presets("")
+    p.add("filament", "fan", std.bytes.of_str("{\"name\": \"Brand PLA @A\", \"fan\": [\"1\", \"2\"], \"compatible_printers\": [\"Printer A\"]}")[..])
+    filament_settings(p, PrintOrder { filaments: test_filaments()?, ..test_order() })?
+}
+
+test "each filament of an order has its own settings" { assert filaments_example()?.len() == 3 }
+
+test "a filament has its own color" { assert filaments_example()?[1].texts_of("filament_colour") == ["#000000"] }
+
+test "a filament has its default color" { assert filaments_example()?[0].texts_of("default_filament_colour") == ["#FFD400"] }
+
+test "a filament with the profile of a different printer has the profile of this printer" { assert filaments_example()?[1].text_of("name") == .Some("Brand PLA @A") }
+
+test "a setting of a filament replaces each value of the profile" { assert filaments_example()?[0].texts_of("fan") == ["7", "7"] }
+
+test "a filament without settings keeps the values of the profile" { assert filaments_example()?[1].texts_of("fan") == ["1", "2"] }
+
+test "a filament is for the printer of the order" { assert filaments_example()?[0].texts_of("compatible_printers") == ["Printer A"] }
+
+test "a mixture has the settings of its first filament" { assert filaments_example()?[2].texts_of("fan") == ["7", "7"] }
+
+test "a mixture has its own color" { assert filaments_example()?[2].texts_of("filament_colour") == ["#AC8F00"] }
+
+test "a mixture with a filament that is not in the order is an error" {
+    let bad = OrderFilament { mix: [MixPart { filament: 9, ratio: 1.0 }], ..test_filaments()?[2].clone() }
+    let .Err(e) = try first_component(bad, test_filaments()?) else { assert false }
+    assert e.message == "the mixture 'shade' has a wrong filament 9"
+}
+
+test "a mixture of a mixture is an error" {
+    let bad = OrderFilament { mix: [MixPart { filament: 3, ratio: 1.0 }], ..test_filaments()?[2].clone() }
+    assert (try first_component(bad, test_filaments()?)) is .Err(_)
+}
+
+test "the project names the filaments that are mixtures" { assert mix_settings(test_filaments()?).texts_of("filament_is_mixed") == ["0", "0", "1"] }
+
+test "the project has the components of each mixture" { assert mix_settings(test_filaments()?).texts_of("filament_mixed_components") == ["", "", "1,2"] }
+
+test "the project has the quantities of each mixture" { assert mix_settings(test_filaments()?).texts_of("filament_mixed_sublayer_ratios") == ["", "", "0.67,0.33"] }
+
+test "the project lets the slicer divide the layers of a mixture" { assert mix_settings(test_filaments()?).text_of("enable_mixed_color_sublayer") == .Some("1") }
+
+test "a project without mixtures has no settings for them" { assert mix_settings(test_filaments()?[..2].to_vec()).keys().is_empty() }
+
+test "the changed settings have a text for the process, for each filament, and for the machine" {
+    assert changed_settings("a;b", test_filaments()?)? == ["a;b", "density;fan", "", "density;fan", ""]
+}

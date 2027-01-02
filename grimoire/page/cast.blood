@@ -9,8 +9,8 @@ pub fn Job.start_ritual(mut j: Job, talismans: Talismans) needs { badbloodcad.Ke
 }
 
 /// Make the page, and write it to the disk. For a different work, find the cameras, or answer the requests of the glass.
-/// `figures` has the name of each figure of the guide.
-pub fn Job.finish(mut j: Job, talismans: Talismans, ritual: Ritual, figures: Vec<(str, Figure)> = []) needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { Error, badbloodcad.Error } {
+/// `figures` has the name of each figure of the guide, and `prints` has the print files that the incantation describes.
+pub fn Job.finish(mut j: Job, talismans: Talismans, ritual: Ritual, figures: Vec<(str, Figure)> = [], prints: Vec<Print> = []) needs { badbloodcad.Kernel, Familiar, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { Error, badbloodcad.Error } {
     if j.work == .Oracle { return serve_oracle(j, talismans, ritual)? }
     let rubric = j.page.build.rubric.clone()
     let bound = ritual.bind(rubric)?
@@ -22,7 +22,7 @@ pub fn Job.finish(mut j: Job, talismans: Talismans, ritual: Ritual, figures: Vec
     j.progress.done("${bound.items.len()} items, ${bound.rites.len()} rites$entrapped")
     if j.work == .Scry { return send_seen(look_at(j.aspect(), talismans, bound, rubric)?) }
     if j.work != .Page { return divine(j, bound, talismans, j.work == .AllCameras)? }
-    try { j.page.make(mut j.progress, talismans, bound, figures)? } catch {
+    try { j.page.make(mut j.progress, talismans, bound, figures, prints)? } catch {
         std.json.Bad { .. } => fail Error { message: "can not write a number as JSON" }
         Error { message } => fail Error { message }
         badbloodcad.Error { op, message } => fail badbloodcad.Error { op, message }

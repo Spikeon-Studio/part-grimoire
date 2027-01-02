@@ -36,6 +36,9 @@ pub fn Job.aspect(j: Job) -> Aspect { j.page.build.aspect.clone() }
 /// True if the page has a guide. Then the program calls the function `figures` of the incantation.
 pub fn Job.wants_figures(j: Job) -> bool { j.work == .Page && j.page.build.rubric.wants("guide") }
 
+/// True if the page has print files. Then the program calls the function `prints` of the incantation.
+pub fn Job.wants_prints(j: Job) -> bool { j.work == .Page && j.page.build.rubric.wants("manifestation") }
+
 /// The files that the incantation can use. It reads them with `grimoire.Files`.
 pub fn Job.files(j: Job) -> Vec<DataFile> needs { std.sys.Fs } fails { Error } { read_data_files(j.source, j.page.build.rubric.folder)? }
 
@@ -182,4 +185,21 @@ test "a job without a guide does not want the figures of the incantation" {
 
 test "a job that finds cameras does not want the figures of the incantation" {
     provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } { assert !Job.open(JobArgs { work: .Cameras, ..write_job(JOB_GUIDE)? }.to_list())?.wants_figures() }
+}
+
+/// True if the program of a job with these outputs calls the function `prints`. For the tests.
+priv fn job_wants_prints(outputs: str, work: Work) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, std.sys.IoError } {
+    Job.open(JobArgs { work, ..write_job(outputs)? }.to_list())?.wants_prints()
+}
+
+test "a job with print files wants the prints of the incantation" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } { assert job_wants_prints("'stl', 'manifestation'", .Page)? }
+}
+
+test "a job without print files does not want the prints of the incantation" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } { assert !job_wants_prints("'stl'", .Page)? }
+}
+
+test "a job that finds cameras does not want the prints of the incantation" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Stdio.Capture, std.sim.SimClockStore(), std.sim.SimClock } { assert !job_wants_prints("'stl', 'manifestation'", .Cameras)? }
 }

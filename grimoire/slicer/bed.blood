@@ -55,10 +55,18 @@ pub fn check_spots(plates: Vec<PlateSpots>, talismans: Talismans, bed: Bed, gap:
     }
     let missing = [t.name.clone() for t in talismans.list if !placed.contains(t.name)]
     if !missing.is_empty() { fail Error { message: "[[manifestation.plates]] has no position for ${std.text.join(missing, ", ")}" } }
+    check_gaps(plates, [(t.name.clone(), [t.solid]) for t in talismans.list], bed, gap)?
+}
+
+/// Stop if a part is not fully on the bed, or is nearer than `gap` to a different part. A part can have some solids, and the center of their
+/// common box is at the position.
+priv fn check_gaps(plates: Vec<PlateSpots>, parts: Vec<(str, Vec<badbloodcad.Solid>)>, bed: Bed, gap: f64) needs { badbloodcad.Kernel } fails { Error, badbloodcad.Error } {
     for k in 0..plates.len() {
         let shadows: Vec<Shadow> = []
         for s in plates[k].spots {
-            let new = shadow_of(s, talismans.solid(s.name)?, bed)?
+            let solids: Vec<badbloodcad.Solid> = []
+            for p in parts { if p.0 == s.name { for x in p.1 { solids.push(x) } } }
+            let new = shadow_of(s, solids, bed)?
             let b = new.box
             if b.x0 < bed.x0 - BED_ERROR || b.y0 < bed.y0 - BED_ERROR || b.x1 > bed.x1 + BED_ERROR || b.y1 > bed.y1 + BED_ERROR {
                 fail Error { message: "${s.name} is not fully on plate ${k + 1}: the bed is ${general(bed.width())} x ${general(bed.depth())} mm" }
@@ -71,11 +79,12 @@ pub fn check_spots(plates: Vec<PlateSpots>, talismans: Talismans, bed: Bed, gap:
     }
 }
 
-priv fn shadow_of(s: PlateSpot, solid: badbloodcad.Solid, bed: Bed) -> Shadow needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
-    let turned = if s.turn == 0.0 { solid } else { solid.rotate(z: s.turn)? }
-    let b = turned.bounds()?
+priv fn shadow_of(s: PlateSpot, solids: Vec<badbloodcad.Solid>, bed: Bed) -> Shadow needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
+    let turned = [if s.turn == 0.0 { x } else { x.rotate(z: s.turn)? } for x in solids]
+    let b = box_of(turned)?
+    let shape = if turned.len() == 1 { turned[0].project()? } else { badbloodcad.union_shapes([x.project()? for x in turned])? }
     let (x, y) = (bed.x0 + s.x - (b.x0 + b.x1) / 2.0, bed.y0 + s.y - (b.y0 + b.y1) / 2.0)
-    Shadow { name: s.name.clone(), box: Bed { x0: b.x0 + x, y0: b.y0 + y, x1: b.x1 + x, y1: b.y1 + y }, shape: turned.project()?.translate(x: x, y: y)? }
+    Shadow { name: s.name.clone(), box: Bed { x0: b.x0 + x, y0: b.y0 + y, x1: b.x1 + x, y1: b.y1 + y }, shape: shape.translate(x: x, y: y)? }
 }
 
 priv fn are_near(a: Shadow, b: Shadow, gap: f64) -> bool needs { badbloodcad.Kernel } fails { badbloodcad.Error } {
@@ -168,5 +177,35 @@ test "the check uses the outline of a talisman and not only its box" {
         let corner = badbloodcad.cube(40.0, 40.0, 5.0)?.cut(badbloodcad.cube(30.0, 30.0, 5.0)?.translate(x: 10.0, y: 10.0)?)?
         let parts = Talismans.of([("corner", corner), ("small", badbloodcad.cube(10.0, 10.0, 10.0)?)])
         check_spots(plates_of_text("[{ corner = [20, 20], small = [30, 30] }]")?, parts, Bed { x0: 0.0, y0: 0.0, x1: 100.0, y1: 100.0 }, 1.0)?
+    }
+}
+
+/// The message of the check for a part with a cube of 10 mm and an arm, and for a small cube, or `ok`. The arm goes from x = 10 mm to
+/// x = 30 mm. For the tests.
+priv fn solids_message(plates: str) -> str needs { badbloodcad.Kernel } fails { badbloodcad.Error, toml.Error } {
+    let cube = badbloodcad.cube(10.0, 10.0, 10.0)?
+    let arm = badbloodcad.cube(20.0, 4.0, 4.0)?.translate(x: 10.0)?
+    let spots = plates_of_text(plates)?
+    try {
+        check_gaps(spots, [("part", [cube, arm]), ("small", [cube])], Bed { x0: 0.0, y0: 0.0, x1: 100.0, y1: 80.0 }, 5.0)?
+        "ok"
+    } catch {
+        Error { message } => message
+        badbloodcad.Error { message, .. } => message
+    }
+}
+
+test "the center of a part with some solids is the center of their common box" {
+    provide { badbloodcad.Kernel.Exact } {
+        // the common box is 30 mm long
+        assert solids_message("[{ part = [15, 40] }]")? == "ok"
+        assert solids_message("[{ part = [14, 40] }]")? == "part is not fully on plate 1: the bed is 100 x 80 mm"
+    }
+}
+
+test "each solid of a part counts for the distance to a different part" {
+    provide { badbloodcad.Kernel.Exact } {
+        assert solids_message("[{ part = [20, 40], small = [46, 40] }]")? == "ok"
+        assert solids_message("[{ part = [20, 40], small = [42, 40] }]")? != "ok"
     }
 }

@@ -1,0 +1,83 @@
+/// The filaments that a sliced file uses.
+namespace grimoire
+
+/// The mass of each filament in all the plates. A filament that the print does not use is not in the list.
+pub fn filament_uses(sliced: PrintFile, filaments: Vec<OrderFilament>) -> Vec<FilamentUse> fails { Error } {
+    let grams = Vec.filled(filaments.len(), 0.0f64)
+    for e in slice_elements(sliced, "filament")? {
+        let k = std.num.parse_u64(e.get("id") ?? "") ?? 0
+        if k > 0 && k <= grams.len() { grams[k - 1] += std.num.parse_f64(e.get("used_g") ?? "") ?? 0.0 }
+    }
+    [FilamentUse { name: filaments[i].name.clone(), grams: rounded(grams[i], 2) } for i in 0..filaments.len() if grams[i] > 0.0]
+}
+
+/// The comment that the slicer writes before each change of the filament.
+priv const CHANGE_MARK: str = "; CP TOOLCHANGE START"
+
+/// How many times the printer changes the filament in all the plates.
+pub fn filament_changes(sliced: PrintFile) -> u64 fails { Error } {
+    let out: u64 = 0
+    for path in sliced.names() {
+        if !path.ends_with(".gcode") { continue }
+        let text = std.text.from_utf8_lossy(sliced.bytes(path)?[..])
+        let at: Option<u64> = try std.text.find(text, CHANGE_MARK)
+        while at is .Some(i) {
+            out += 1
+            at = try std.text.find_from(text, CHANGE_MARK, i + CHANGE_MARK.len())
+        }
+    }
+    out
+}
+
+/// The settings of the filaments that a print file does not have. A setting has one value for each filament, or some values for each one.
+pub fn ignored_filament_settings(f: PrintFile, filaments: Vec<OrderFilament>) -> Vec<IgnoredSetting> fails { Error } {
+    let out: Vec<IgnoredSetting> = []
+    let s = print_settings(f)?
+    let owners = s.texts_of("filament_self_index")
+    for i in 0..filaments.len() {
+        for key in filaments[i].settings.keys() {
+            let want = filaments[i].settings.text_of(key) ?? ""
+            let all = s.texts_of(key)
+            let own: Vec<str> = if all.len() == filaments.len() { [all[i].clone()] }
+                else if all.len() == owners.len() { [all[k].clone() for k in 0..all.len() if owners[k] == "${i + 1}"] }
+                else { all.clone() }
+            if !own.is_empty() && own.all({ v => do_agree(setting_words(.Str { value: v.clone() }), setting_words(.Str { value: want.clone() })) }) { continue }
+            out.push(IgnoredSetting { key: "${filaments[i].name}: $key", value: if own.is_empty() { "None" } else { own[0].clone() } })
+        }
+    }
+    out
+}
+
+/// A sliced file with two plates. For the tests.
+priv fn usage_example() -> PrintFile fails { Error } {
+    test_print_file([
+        ("Metadata/slice_info.config", "<config><plate><filament id=\"1\" used_g=\"2.5\"/><filament id=\"2\" used_g=\"1\"/></plate><plate><filament id=\"1\" used_g=\"0.25\"/></plate></config>"),
+        ("Metadata/plate_1.gcode", "a\n$CHANGE_MARK\nb\n$CHANGE_MARK\n"),
+        ("Metadata/plate_2.gcode", "$CHANGE_MARK\n"),
+        ("Metadata/note.txt", "$CHANGE_MARK\n"),
+        (PROJECT_SETTINGS, "{\"fan\": [\"7\", \"7\", \"1\", \"2\"], \"density\": [\"1.30\", \"1.2\", \"1\"], \"filament_self_index\": [\"1\", \"1\", \"2\", \"3\"]}"),
+    ])?
+}
+
+test "the mass of a filament is from all the plates" { assert filament_uses(usage_example()?, test_filaments()?)?[0].grams == 2.75 }
+
+test "a filament that the print does not use has no mass" { assert [u.name.clone() for u in filament_uses(usage_example()?, test_filaments()?)?] == ["yellow", "black"] }
+
+test "the filament changes are from the G-code of all the plates" { assert filament_changes(usage_example()?)? == 3 }
+
+test "a file without G-code has no filament changes" { assert filament_changes(PrintFile.new())? == 0 }
+
+/// The settings of this filament that the file of `usage_example` does not have. For the tests.
+priv fn usage_ignored(settings: str) -> Vec<(str, str)> fails { Error } {
+    let all = test_filaments()?
+    all[0].settings = test_fields(settings)?
+    [(s.key.clone(), s.value.clone()) for s in ignored_filament_settings(usage_example()?, all)?]
+}
+
+test "a setting with some values for one filament is in the file" { assert !usage_ignored("{\"fan\": \"7\"}")?.any({ s => s.0 == "yellow: fan" }) }
+
+test "a setting with one value for each filament is in the file" { assert !usage_ignored("{\"density\": \"1.3\"}")?.any({ s => s.0 == "yellow: density" }) }
+
+test "a setting with a different value for the filament is not in the file" { assert usage_ignored("{\"fan\": \"1\"}")?[0] == ("yellow: fan", "7") }
+
+test "a setting of a filament that the file does not have has no value" { assert usage_ignored("{\"odd\": \"1\"}")?[0] == ("yellow: odd", "None") }

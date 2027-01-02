@@ -19,7 +19,9 @@ pub fn PrintFile.add_pauses(mut f: PrintFile, stops: Vec<PrintStop>, layers: Lay
     }
     out.sort_by({ a, b => if a.plate == b.plate { order_of(a.z, b.z) } else { order_of(a.plate.to_f64(), b.plate.to_f64()) } })
     for i in 0..out.len() { out[i].items.sort() }
-    f.put("Metadata/custom_gcode_per_layer.xml", std.bytes.of_str(pauses_xml(out, gcode))[..])?
+    let settings: Option<Fields> = try print_settings(f)
+    let has_many = settings is .Some(s) && s.texts_of("filament_colour").len() > 1
+    f.put("Metadata/custom_gcode_per_layer.xml", std.bytes.of_str(pauses_xml(out, gcode, if has_many { "MultiExtruder" } else { "SingleExtruder" }))[..])?
     out
 }
 
@@ -36,7 +38,8 @@ priv fn plates_of(settings: Element) -> std.Map<str, u64> {
     out
 }
 
-priv fn pauses_xml(pauses: Vec<PlatePause>, gcode: str) -> str {
+/// `mode` tells the slicer if the print has one filament or some filaments.
+priv fn pauses_xml(pauses: Vec<PlatePause>, gcode: str, mode: str) -> str {
     let root = Element { name: "custom_gcodes_per_layer" }
     let last: u64 = 0
     for p in pauses {
@@ -52,7 +55,7 @@ priv fn pauses_xml(pauses: Vec<PlatePause>, gcode: str) -> str {
             ]
         })
     }
-    for i in 0..root.children.len() { root.children[i].children.push(Element { name: "mode", attributes: [("value", "SingleExtruder")] }) }
+    for i in 0..root.children.len() { root.children[i].children.push(Element { name: "mode", attributes: [("value", mode.clone())] }) }
     root.file()
 }
 
@@ -149,3 +152,16 @@ test "a pause for a part that is on no plate is an error" {
 test "the items of a pause are in alphabetical order with their quantities" { assert counted(["b", "a", "b"]) == "1 x a, 2 x b" }
 
 test "a pause without items has an empty text" { assert counted([]) == "" }
+
+/// The mode of the first plate for a print with these colors of the filaments. For the tests.
+priv fn pauses_mode(colors: str) -> str fails { Error } {
+    let f = test_print_file([(MODEL_SETTINGS, TWO_PLATES), (PROJECT_SETTINGS, "{\"filament_colour\": [$colors]}")])?
+    let _ = f.add_pauses([test_stop("base.stl", 2.0, "nut")], Layers { first: 0.2, height: 0.2 }, "G", "L")?
+    let root = test_xml(std.text.from_utf8_lossy(f.bytes("Metadata/custom_gcode_per_layer.xml")?[..]))?
+    for e in root.children[0].children { if e.name == "mode" { return e.get("value") ?? "" } }
+    ""
+}
+
+test "a print with one filament has the pause mode for one filament" { assert pauses_mode("\"#000000\"")? == "SingleExtruder" }
+
+test "a print with two filaments has the pause mode for more filaments" { assert pauses_mode("\"#000000\", \"#FFFFFF\"")? == "MultiExtruder" }

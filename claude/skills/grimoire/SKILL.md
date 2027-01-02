@@ -72,7 +72,7 @@ A page is in `<chapter>/pages/<name>[--<aspect>]/`, for example `pages/box--size
 
 | File | Contents |
 | --- | --- |
-| `build.json` | The seal, the cameras, the `warnings`, the `slice` data (print time, filament weight, plates), and the checksum of each file. |
+| `build.json` | The seal, the cameras, the `warnings`, the `slice` data (print time, filament weight, plates), and the checksum of each file. With the function `prints`, `prints` has the data of each print file. |
 | `bom.json` | The reagent list: each talisman and reagent, the count, and the price. |
 | `README.md` | The page text: the description, the reagents, and the rites. |
 | `images/thumbnail.png`, `images/exploded.png` | The assembled part, and the exploded view of all the rites. |
@@ -91,7 +91,7 @@ Show each picture that you open to the user. If you have a tool that sends a fil
 
 ## Write an incantation
 
-The incantation has two public functions, and `figures(parts)` for the pictures of a guide. [references/incantation.md](references/incantation.md) gives all the details.
+The incantation has two public functions. It can also have `figures(parts)` for the pictures of a guide, and `prints(parts)` for the print files. [references/incantation.md](references/incantation.md) gives all the details.
 
 - `talismans()` gives the printed parts in their assembled positions. Each incantation must have it.
 - `ritual(parts)` puts each talisman and each reagent in its assembled position and adds the rites. It is optional. Without it, the page has no exploded views.
@@ -108,6 +108,7 @@ Rules:
 - For screws, nuts, inserts, and magnets, use `grimoire.install` and `grimoire.install_magnet`. They make the holes and the reagents. See [references/fasteners.md](references/fasteners.md).
 - For a connection from a STEP file, for example a Multiboard rail, use `grimoire.Interface`. See [references/interfaces.md](references/interfaces.md).
 - For a hollow part, an outline from a DXF file, or a cover with clips, see [references/shells.md](references/shells.md).
+- For two or more filaments, a modifier, settings for one part, or two print files, write the function `prints`. Do not change the `.3mf` file with a different tool. See [references/prints.md](references/prints.md).
 - For assembly instructions, a PDF guide, a wire table, or a picture with labels, use the `[guide]` table, `r.wiring`, and `figures`. Do not write a different document. See [references/guide.md](references/guide.md).
 - For an assembly with sub-assemblies or cables, see [references/incantation.md](references/incantation.md#control-the-pictures).
 - A chapter can not read files, start programs, or use the network. The compiler refuses such a chapter.

@@ -1,0 +1,99 @@
+/// A mesh as the XML of a 3MF file.
+namespace grimoire
+
+/// A mesh without triangles that have two equal corners in an STL file. The slicer removes such triangles, and then the filaments of
+/// `names` are on the wrong triangles. `names` has one text for each triangle, or it is empty.
+pub fn clean_mesh(m: badbloodcad.Mesh, names: Vec<str>) -> (badbloodcad.Mesh, Vec<str>) {
+    let (triangles, kept): (Vec<u64>, Vec<str>) = ([], [])
+    for t in 0..m.triangle_count() {
+        let c = [corner_bits(m, m.triangles[3 * t + k]) for k in 0..3u64]
+        if c[0] == c[1] || c[1] == c[2] || c[2] == c[0] { continue }
+        for k in 0..3u64 { triangles.push(m.triangles[3 * t + k]) }
+        if t < names.len() { kept.push(names[t].clone()) }
+    }
+    (badbloodcad.Mesh { points: m.points.clone(), triangles }, kept)
+}
+
+/// The position of a point in an STL file, which has numbers of 32 bits.
+priv fn corner_bits(m: badbloodcad.Mesh, i: u64) -> (u32, u32, u32) {
+    (m.points[3 * i].to_f32().to_bits(), m.points[3 * i + 1].to_f32().to_bits(), m.points[3 * i + 2].to_f32().to_bits())
+}
+
+/// The element `<mesh>`. Points at the same position become one point, so the slicer sees a closed mesh. The numbers have 5 decimals.
+pub fn mesh_xml(m: badbloodcad.Mesh) -> Vec<u8> {
+    let (points, triangles) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+    let known: std.Map<str, u64> = std.Map.new()
+    let number: Vec<u64> = []
+    for i in 0..m.points.len() / 3 {
+        let text = "x=\"${short(m.points[3 * i])}\" y=\"${short(m.points[3 * i + 1])}\" z=\"${short(m.points[3 * i + 2])}\""
+        if known.lookup_str(text) is .Some(k) { number.push(k) } else {
+            let k = known.len()
+            let _ = known.put(text.clone(), k)
+            number.push(k)
+            points.push_str("<vertex $text/>")
+        }
+    }
+    for t in 0..m.triangle_count() {
+        let (a, b, c) = (number[m.triangles[3 * t]], number[m.triangles[3 * t + 1]], number[m.triangles[3 * t + 2]])
+        if a != b && b != c && c != a { triangles.push_str("<triangle v1=\"$a\" v2=\"$b\" v3=\"$c\"/>") }
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str("<mesh><vertices>")
+    out.push_bytes(points)
+    out.push_str("</vertices><triangles>")
+    out.push_bytes(triangles)
+    out.push_str("</triangles></mesh>")
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// A number with 5 decimals and no zeros at its end.
+priv fn short(value: f64) -> str {
+    let text = fixed(value, 5)
+    let end = text.len()
+    while text.byte(end - 1) == '0' { end -= 1 }
+    if text.byte(end - 1) == '.' { end -= 1 }
+    if text[..end] == "-0" { "0" } else { text[..end].clone() }
+}
+
+/// Two triangles that have their own copies of the points (1, 0, 0) and (0, 1, 0). For the tests.
+priv fn mesh_two() -> badbloodcad.Mesh {
+    badbloodcad.Mesh { points: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.5], triangles: [0, 1, 2, 3, 5, 4] }
+}
+
+test "the XML of a mesh has one point for each position" {
+    let text = std.text.from_utf8_lossy(mesh_xml(mesh_two())[..])
+    assert text.split("<vertex ").len() - 1 == 4
+}
+
+test "the triangles in the XML of a mesh use the common points" {
+    let text = std.text.from_utf8_lossy(mesh_xml(mesh_two())[..])
+    assert text.ends_with("<triangles><triangle v1=\"0\" v2=\"1\" v3=\"2\"/><triangle v1=\"1\" v2=\"3\" v3=\"2\"/></triangles></mesh>")
+}
+
+test "the XML of a mesh is valid" { assert parse_xml(mesh_xml(mesh_two())[..], "x")?.children.len() == 2 }
+
+test "the XML of a mesh has no triangle without an area" {
+    let m = badbloodcad.Mesh { points: [0.0, 0.0, 0.0, 0.000001, 0.0, 0.0, 0.0, 1.0, 0.0], triangles: [0, 1, 2] }
+    assert !std.text.from_utf8_lossy(mesh_xml(m)[..]).contains("<triangle ")
+}
+
+test "a number in the XML of a mesh has 5 decimals" { assert short(1.234567) == "1.23457" }
+
+test "a number in the XML of a mesh has no zeros at its end" { assert short(2.5) == "2.5" }
+
+test "a whole number in the XML of a mesh has no point" { assert short(20.0) == "20" }
+
+test "a very small negative number in the XML of a mesh is 0" { assert short(-0.000001) == "0" }
+
+/// A mesh whose first triangle has two corners at the same position for an STL file. For the tests.
+priv fn mesh_sliver() -> badbloodcad.Mesh {
+    badbloodcad.Mesh { points: [100.0, 0.0, 0.0, 100.000000001, 0.0, 0.0, 0.0, 1.0, 0.0, 5.0, 5.0, 5.0], triangles: [0, 1, 2, 0, 3, 2] }
+}
+
+test "a clean mesh has no triangle with two equal corners" { assert clean_mesh(mesh_sliver(), []).0.triangles == [0, 3, 2] }
+
+test "a clean mesh keeps its points" { assert clean_mesh(mesh_sliver(), []).0.points.len() == 12 }
+
+test "each triangle of a clean mesh keeps its filament" { assert clean_mesh(mesh_sliver(), ["a", "b"]).1 == ["b"] }
+
+test "a mesh without filaments has no filaments after the cleaning" { assert clean_mesh(mesh_sliver(), []).1.is_empty() }
