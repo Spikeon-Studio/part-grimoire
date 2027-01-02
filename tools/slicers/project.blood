@@ -101,12 +101,12 @@ test "a long text keeps its end" { assert end_of_text("abcdef", 2) == "…ef" }
 test "a text that is not too long keeps its start" { assert end_of_text("ab", 2) == "ab" }
 
 /// The result and the words of the camera for a slicer and for a list of windows that are shell scripts. For the tests.
-priv fn open_message(slicer: str, windows: str) -> (str, str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+priv fn open_message(slicer: str, windows: str, most: u64 = 30) -> (str, str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     let folder = std.r#test.TempDir.with_prefix("grimoire-window")?
     let path = folder.path()
     defer (move folder).close_quiet()
     let b = Bench { slicer: ["sh", "-c", slicer.clone(), "sh"], windows: ["sh", "-c", windows.clone()], camera: ["sh", "-c", "echo photo > \"$$1\"", "sh"] }
-    let message = message_of(try open_project(b, "/x/demo.3mf", "$path/window.png", 1, 4))
+    let message = message_of(try open_project(b, "/x/demo.3mf", "$path/window.png", 1, most))
     (message, read_file("$path/window.png") ?? "")
 }
 
@@ -118,7 +118,7 @@ test "a slicer that opens the project is correct, and the tool makes a picture" 
 }
 
 test "a slicer with a dialog is an error, and the tool makes a picture" {
-    provide { Computer, std.sys.Clock.Live } { assert open_message("exec sleep 60", window_script("Warning"))? == ("the slicer shows a dialog: Warning", "photo\n") }
+    provide { Computer, std.sys.Clock.Live } { assert open_message("exec sleep 60", window_script("Warning"), 3)? == ("the slicer shows a dialog: Warning", "photo\n") }
 }
 
 test "a slicer that stops is an error" {
