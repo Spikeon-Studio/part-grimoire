@@ -47,7 +47,6 @@ pub fn Arguments.bind(a: Arguments, function: str, names: Vec<str>) -> Bound fai
 
 priv fn Bound.what(b: Bound, name: str) -> str { "$name of ${b.function}()" }
 
-/// The value that the spec gives. None is the same as no value.
 /// The value of an argument. An argument with the value `None` is the same as no argument.
 pub fn Bound.value(b: Bound, name: str) -> Option<Value> {
     if b.given(name) is .Some(v) { if v is .Nothing { .None } else { .Some(v) } } else { .None }
