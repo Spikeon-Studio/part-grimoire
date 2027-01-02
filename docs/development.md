@@ -73,6 +73,22 @@ The same tool lists the parameters that no test examines. The last argument sele
 NEAR=1 ROOT=. PACKAGES=grimoire,cli python3 ../badbloodcad/tools/gaps.py parameters 9999 grimoire/bom/
 ```
 
+## Open the print files in the slicers
+
+`scripts/check_slicers.py` makes a print file for each printer, slices it with the command line of the slicer, and opens it in the window of the slicer. The window is on a hidden display, with an empty home folder and without a network. A dialog is an error. The script needs the Flatpak of the slicer, and the packages `xvfb`, `x11-utils`, and `imagemagick`:
+
+```bash
+python3 scripts/check_slicers.py check bambu --printer "Bambu Lab P1S 0.4 nozzle"
+```
+
+Without `--printer`, the script examines all the printers with a 0.4 mm nozzle. The pictures of the windows and the print files go to `out/slicers`. For the other slicer, write `anycubic`.
+
+The Slicers workflow runs this script after a change of the code for the slicers, and each week. On `main`, it writes the result of each printer to the branch `badges`. The table in `README.md` shows these results. If a slicer gets a new printer, the workflow shows a warning. Then write the table again:
+
+```bash
+python3 scripts/check_slicers.py table
+```
+
 ## The comparison with version 1
 
 Version 1 was a Python program. Version 1.3.0 is its last release. These scripts compare this version with it. They get version 1.3.0 from the history of this repository.
@@ -134,7 +150,7 @@ PATH="$PWD/bin:$PATH" claude --plugin-dir claude
 | `examples` | The example chapters. `roll-holder` needs the STEP files of Multiboard, which are not in this repository |
 | `glass` | The scrying glass, a window in Rust |
 | `parity` | The comparison with version 1 |
-| `scripts` | The release, the archive, and the pictures |
+| `scripts` | The release, the archive, the pictures, and the check of the slicers |
 
 ## How a cast runs a chapter
 

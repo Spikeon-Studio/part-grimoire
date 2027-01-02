@@ -1,0 +1,115 @@
+name: Slicers
+
+# For each printer that part-grimoire knows, make a print file, slice it, and open it in the window of its slicer.
+# On main, the last job writes one status badge for each printer to the branch `badges`. README.md shows the badges.
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - .github/workflows/slicers.yml
+      - scripts/check_slicers.py
+      - examples/demo/**
+      - container/**
+      - cli/slicer/**
+      - grimoire/slicer/**
+  pull_request:
+    paths: *paths
+  # A new version of a slicer can find an error in a print file that did not change.
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: slicers-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: ${{ matrix.label }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - slicer: bambu
+            label: Bambu Studio
+            app: com.bambulab.BambuStudio
+            remote: flathub
+          - slicer: anycubic
+            label: Anycubic Slicer Next
+            app: com.anycubic.AnycubicSlicer
+            remote: anycubic-slicer-next
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/native
+
+      - name: Install the slicer
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy flatpak xvfb x11-utils imagemagick
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak remote-add --user --if-not-exists --from anycubic-slicer-next https://develonrails.github.io/anycubic-slicer-next/anycubic-slicer-next.flatpakrepo
+          flatpak install --user --noninteractive ${{ matrix.remote }} ${{ matrix.app }}
+
+      - name: Build part-grimoire
+        run: |
+          container/setup.sh
+          container/run.sh 'blood build grimoire_cli.main -o out/grimoire --release'
+
+      - name: Open a print file for each printer
+        run: dbus-run-session -- python3 scripts/check_slicers.py check ${{ matrix.slicer }}
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: results-${{ matrix.slicer }}
+          path: out/slicers/results
+          if-no-files-found: ignore
+
+      # the print files, the logs, and a picture of each window
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: files-${{ matrix.slicer }}
+          path: |
+            out/slicers/*/window.png
+            out/slicers/*/cast.log
+            out/slicers/*/demo/pages/demo/print
+          if-no-files-found: ignore
+
+  badges:
+    name: Badges
+    needs: check
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: results-*
+          path: out/results
+
+      - name: Write the badges to the branch `badges`
+        run: |
+          mkdir -p out/results
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch -q --depth 1 origin badges; then
+            git worktree add -q --detach out/badges FETCH_HEAD
+          else
+            git worktree add -q --orphan -b badges out/badges
+          fi
+          python3 scripts/check_slicers.py badges out/results out/badges
+          cd out/badges
+          git add -A
+          git diff --cached --quiet || git commit -qm "Update the badges of the printers"
+          git push -q origin HEAD:refs/heads/badges
